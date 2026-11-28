@@ -44,7 +44,7 @@ typedef int SOCKET;
 #endif
 
 extern const char* ini_value(const char*, const char*);
-static u32 online_host_ip(void);
+u32 online_host_ip(void);
 #define plat_sleep_ms(ms) plat_sleep_ns((i64)(ms)*1000000)
 
 /* ============================================================ adapter */
@@ -697,6 +697,8 @@ int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
       if(setsockopt(g_fd[fd].s,hl,on,v,vl)){ static int said; if(said<20){ said++; LOG("lan: setsockopt %d/%d ignored (error %d)\n",lv,on,SOCK_ERR); } }
       bsd_ret(c,0,0); return 0; }
     case 22: if(!fd_ok(fd)){ bsd_ret(c,-1,9); return 0; }
+      /* SWR_DUMP_GRPC=1: the status text of the last gRPC calls when a connection to the server is shut down */
+      if(g_fd[fd].online && getenv("SWR_DUMP_GRPC")){ void grpc_status_dump(void); LOG("lan: socket %u to the server shut down; last gRPC statuses:\n",fd); grpc_status_dump(); }
       /* SWR_ONLINE_BT=1: who shuts a connection to the host server down (the game gives up on it) */
       if(g_fd[fd].online && getenv("SWR_ONLINE_BT")){ static int said; if(said<80){ said++; LOG("lan: socket %u to the server shut down by:\n",fd); extern void ipc_backtrace(IpcCtx*); ipc_backtrace(c); } }
       shutdown(g_fd[fd].s,(int)in32(c,4)); bsd_ret(c,0,0); return 0;
@@ -758,7 +760,7 @@ int lan_menu_ifaces(char labels[][128], char ips[][20], int max){
    every *.nintendo.net name points at the host's game (online_host= in the .ini, empty = this PC), which plays
    Nintendo's servers for everyone on the ZeroTier network; any other name uses the PC's own DNS. answers use the
    packed addrinfo of the real service: big-endian header 0xBEEFCAFE, then the address as Ryujinx writes it */
-static u32 online_host_ip(void){ const char* h=ini_value("online_host",""); u32 ip= *h? parse_ip(h) : 0; return ip? ip : (lan_ip()? lan_ip() : 0x7F000001u); }
+u32 online_host_ip(void){ const char* h=ini_value("online_host",""); u32 ip= *h? parse_ip(h) : 0; return ip? ip : (lan_ip()? lan_ip() : 0x7F000001u); }
 
 static void be32w(u8* p, u32 v){ p[0]=(u8)(v>>24); p[1]=(u8)(v>>16); p[2]=(u8)(v>>8); p[3]=(u8)v; }
 

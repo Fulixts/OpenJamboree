@@ -684,6 +684,23 @@ static void hle_fn_trace(CPU* RESTRICT c, u64 entry){
 /* SWR_TRACE_DYN=lo-hi,clo-chi (hex): logs dynamic calls (through the dispatch table) to entries in [lo,hi) made
    from return addresses in [clo,chi), e.g. an NRO calling into main. Each target is logged once. */
 static u64 g_td_lo, g_td_hi, g_td_clo, g_td_chi; static GuestFn* g_td_orig; static u8* g_td_seen;
+/* SWR_DUMP_GRPC: where each call's RECV_STATUS_ON_CLIENT op will write its result (grpc_op data at +16:
+   trailing_metadata*, status*, status_details (grpc_slice*), error_string (const char**)), so the status text of a
+   call that failed inside the client can be printed later */
+static struct { u64 call, status, details, errstr; } g_gst[32]; static int g_gst_n;
+/* readable guest memory (mapped, not freed): the saved pointers may be stale */
+static int gok(u64 a, u64 n){ if(a<AS_BASE || a+n>AS_SIZE) return 0; MemBlock b; mem_query(a,&b); return b.state!=MS_FREE && b.state!=MS_INACCESSIBLE && a+n<=b.addr+b.size; }
+static void gslice_str(u64 sl, char* o, int cap){ o[0]=0; if(!gok(sl,32)) return;
+  u64 rc=gr64(sl), len; u64 bp;
+  if(!rc){ len=*GP(sl+8); bp=sl+9; } else { len=gr64(sl+8); bp=gr64(sl+16); }
+  if(len>(u64)cap-1) len=(u64)cap-1; if(!gok(bp,len? len : 1)) return; const u8* q=GP(bp); for(u64 i=0;i<len;i++) o[i]= q[i]>=0x20 && q[i]<0x7f? (char)q[i] : '.'; o[len]=0; }
+void grpc_status_dump(void){
+  for(int k=0;k<32 && k<g_gst_n;k++){ int j=(g_gst_n-1-k)&31; char d[200]="", e[200]="";
+    u32 st= gok(g_gst[j].status,4)? gr32(g_gst[j].status) : 0xFFFFFFFFu;
+    gslice_str(g_gst[j].details,d,sizeof d);
+    if(gok(g_gst[j].errstr,8)){ u64 ep=gr64(g_gst[j].errstr);
+      if(gok(ep,1)){ const u8* q=GP(ep); int i=0; while(i<199 && q[i]){ e[i]= q[i]>=0x20 && q[i]<0x7f? (char)q[i] : '.'; i++; } e[i]=0; } }
+    LOG("grpc: call %llx status %u details '%s' error '%s'\n",(unsigned long long)g_gst[j].call,st,d,e); } }
 static void hle_dyn_trace(CPU* RESTRICT c, u64 entry){
   u64 i=(entry-g_td_lo)/4; u64 lr=c->x[30];
   /* SWR_POKE_LOGLEVEL=gotaddr,value (hex,dec): on the first traced call, store value in the u32 the GOT entry at
@@ -698,6 +715,7 @@ static void hle_dyn_trace(CPU* RESTRICT c, u64 entry){
         /* SWR_BEX_BT=text: the guest stack when a message containing text is logged (who decided it) */
         { const char* bt=getenv("SWR_BEX_BT"); static int nb; if(bt && k && strstr(s,bt) && nb<4){ nb++; void guest_backtrace_ext(CPU*); guest_backtrace_ext(c);
             LOG("[bex]   x19..x28: %llx %llx %llx %llx %llx %llx %llx %llx %llx %llx\n",(unsigned long long)c->x[19],(unsigned long long)c->x[20],(unsigned long long)c->x[21],(unsigned long long)c->x[22],(unsigned long long)c->x[23],(unsigned long long)c->x[24],(unsigned long long)c->x[25],(unsigned long long)c->x[26],(unsigned long long)c->x[27],(unsigned long long)c->x[28]);
+            { void grpc_status_dump(void); grpc_status_dump(); }
             u64 p=c->x[28]; if(p>=AS_BASE && p+8<=AS_SIZE){ u64 im=gr64(p); if(im>=AS_BASE && im+0x10e0<=AS_SIZE) LOG("[bex]   result field (impl+0x10d8) = %u\n",gr32(im+0x10d8)); } } } }
       return; } }
   static int mx=-1; if(mx<0){ const char* e=getenv("SWR_TRACE_DYN_MAX"); mx= e? atoi(e) : 4; if(mx>250) mx=250; }
@@ -710,16 +728,18 @@ static void hle_dyn_trace(CPU* RESTRICT c, u64 entry){
      two 32-byte grpc_slice (refcount==0: inlined length u8 @+8, bytes @+9; else length @+8, bytes* @+16) + 32) */
   if(show && getenv("SWR_DUMP_GRPC")){
     u64 ops=c->x[2], nops=c->x[3];   /* CoreCodegen::grpc_call_start_batch(this, call, ops, nops, ...) */
+    if(ops<AS_BASE || ops>=AS_SIZE) nops=0;
     for(u64 k=0;k<nops && k<8;k++){ u32 op; memcpy(&op,GP(ops+k*0x50),4); u32 fl; memcpy(&fl,GP(ops+k*0x50+4),4);
       LOG("grpc: op %u flags %x\n",op,fl);
+      if(op==6){ int j=g_gst_n&31; g_gst[j].call=c->x[1]; g_gst[j].status=gr64(ops+k*0x50+24); g_gst[j].details=gr64(ops+k*0x50+32); g_gst[j].errstr=gr64(ops+k*0x50+40); g_gst_n++; }
       if(op!=0) continue;
-      u64 cnt,md; memcpy(&cnt,GP(ops+k*0x50+16),8); memcpy(&md,GP(ops+k*0x50+24),8);
+      u64 cnt,md; memcpy(&cnt,GP(ops+k*0x50+16),8); memcpy(&md,GP(ops+k*0x50+24),8); if(md<AS_BASE || md>=AS_SIZE || cnt>64) continue;   /* a bad pointer here would crash the host */
       LOG("grpc: %llu metadata at %llx\n",(unsigned long long)cnt,(unsigned long long)md);
       for(u64 r=0;r<cnt*96 && r<4*96;r+=32){ u64 w[4]; memcpy(w,GP(md+r),32);
         LOG("grpc:   +%03llx %016llx %016llx %016llx %016llx\n",(unsigned long long)r,(unsigned long long)w[0],(unsigned long long)w[1],(unsigned long long)w[2],(unsigned long long)w[3]); }
       for(u64 m=0;m<cnt && m<32;m++){ char kv[2][200];
         for(int h=0;h<2;h++){ u64 sl=md+m*96+h*32, rc; memcpy(&rc,GP(sl),8); u64 len; const u8* p;
-          if(!rc){ len=*GP(sl+8); p=GP(sl+9); } else { u64 bp; memcpy(&len,GP(sl+8),8); memcpy(&bp,GP(sl+16),8); p=GP(bp); }
+          if(!rc){ len=*GP(sl+8); p=GP(sl+9); } else { u64 bp; memcpy(&len,GP(sl+8),8); memcpy(&bp,GP(sl+16),8); if(bp<AS_BASE || bp>=AS_SIZE || len>4096) len=0, bp=sl; p=GP(bp); }
           int o=0; for(u64 q=0;q<len && o<190;q++){ u8 ch=p[q]; if(ch>=0x20 && ch<0x7F) kv[h][o++]=(char)ch; else o+=snprintf(kv[h]+o,8,"\\x%02x",ch); } kv[h][o]=0; }
         LOG("grpc:   [%llu] '%s' = '%s'\n",(unsigned long long)m,kv[0],kv[1]); } } }
   g_td_orig[i](c,entry);

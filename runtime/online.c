@@ -63,7 +63,8 @@ static int tls_init(void){
 
 /* ============================================================ one connection */
 typedef struct Stream { int32_t id; char path[160], auth[2048]; u8* body; size_t n, cap; u8* resp; size_t rn, ro; int status;
-  void* track; int fin, deferred; struct Stream* next; } Stream;   /* track: a server stream (npln_stream_open) */
+  void* track; int fin, deferred, bidi; size_t used; struct Stream* next; } Stream;   /* track: a server stream (npln_stream_open); bidi: messages
+                                                     come in as DATA arrives (npln_bidi_*), used = bytes of body already handed over */
 typedef struct { SOCKET s; mbedtls_ssl_context ssl; nghttp2_session* h2; Stream* st; int nfr; } Conn;
 
 static int bio_send(void* ctx, const unsigned char* b, size_t n){ int r=send(*(SOCKET*)ctx,(const char*)b,(int)n,0); return r<0? MBEDTLS_ERR_NET_SEND_FAILED : r; }
@@ -72,6 +73,9 @@ static int bio_recv(void* ctx, unsigned char* b, size_t n){ int r=recv(*(SOCKET*
 extern void* npln_stream_open(const char* path, const u8* req, size_t n);
 extern int npln_stream_poll(void* h, u8** out, size_t* outn, int* fin);
 extern void npln_stream_close(void* h);
+extern void* npln_bidi_open(const char* path);
+extern void npln_bidi_msg(void* h, const u8* msg, size_t n);
+extern void npln_bidi_end(void* h);
 
 static Stream* stream_get(Conn* c, int32_t id, int make){
   for(Stream* s=c->st;s;s=s->next) if(s->id==id) return s;
@@ -140,7 +144,21 @@ static int on_header(nghttp2_session* h, const nghttp2_frame* f, const uint8_t* 
   return 0; }
 static int on_data(nghttp2_session* h, uint8_t fl, int32_t id, const uint8_t* d, size_t n, void* u){ (void)h; (void)fl;
   Stream* s=stream_get((Conn*)u,id,0); if(!s) return 0;
-  if(s->n+n>s->cap){ s->cap=(s->n+n)*2+256; s->body=realloc(s->body,s->cap); } memcpy(s->body+s->n,d,n); s->n+=n; return 0; }
+  if(s->n+n>s->cap){ s->cap=(s->n+n)*2+256; s->body=realloc(s->body,s->cap); } memcpy(s->body+s->n,d,n); s->n+=n;
+  /* a bidirectional call: hand over every complete gRPC message (5-byte prefix) right away */
+  if(s->bidi && s->track){
+    while(s->n-s->used>=5){ const u8* p=s->body+s->used; size_t ml=(size_t)p[1]<<24|(size_t)p[2]<<16|(size_t)p[3]<<8|p[4];
+      if(s->n-s->used<5+ml) break; npln_bidi_msg(s->track,p+5,ml); s->used+=5+ml; }
+    if(s->used==s->n){ s->n=s->used=0; }
+    stream_tick((Conn*)u,s); }
+  return 0; }
+/* the request headers of a bidirectional call: answer the headers now, the messages follow both ways */
+static void bidi_start(Conn* c, Stream* s){
+  npln_set_caller(s->auth); s->track=npln_bidi_open(s->path); if(!s->track) return;
+  s->bidi=1; LOG("online: grpc %s opened (bidirectional)\n",s->path);
+  nghttp2_nv hd[]={ NV(":status","200"), NV("content-type","application/grpc") };
+  nghttp2_data_provider2 dp; dp.source.ptr=s; dp.read_callback=resp_read;
+  stream_tick(c,s); nghttp2_submit_response2(c->h2,s->id,hd,2,&dp); }
 static int on_frame(nghttp2_session* h, const nghttp2_frame* f, void* u){ (void)h;
   /* SWR_ONLINE_FRAMES=1: every HTTP/2 frame the game sends (the first 16 of each connection) */
   { static int on=-1; if(on<0) on=getenv("SWR_ONLINE_FRAMES")!=NULL; Conn* c=u;
@@ -150,9 +168,11 @@ static int on_frame(nghttp2_session* h, const nghttp2_frame* f, void* u){ (void)
       else LOG("online: frame type %u flags %x stream %d length %u\n",f->hd.type,f->hd.flags,f->hd.stream_id,(unsigned)f->hd.length); } }
   if(f->hd.type==NGHTTP2_HEADERS && !(f->hd.flags&NGHTTP2_FLAG_END_STREAM)){
     Stream* s=stream_get((Conn*)u,f->hd.stream_id,0); if(s && strstr(s->path,"gamesync") && !strstr(s->path,"KeepUserSession")) LOG("online: request %s (headers, body follows)\n",s->path);
-    if(s && strstr(s->path,"KeepUserSession")) LOG("online: grpc %s opened (bidirectional, not served yet)\n",s->path); }
+    if(s && !s->bidi && strstr(s->path,"KeepUserSession")) bidi_start((Conn*)u,s); }
   if((f->hd.type==NGHTTP2_HEADERS || f->hd.type==NGHTTP2_DATA) && (f->hd.flags&NGHTTP2_FLAG_END_STREAM)){
-    Stream* s=stream_get((Conn*)u,f->hd.stream_id,0); if(s) grpc_call((Conn*)u,s); }
+    Stream* s=stream_get((Conn*)u,f->hd.stream_id,0);
+    if(s && s->bidi){ if(s->track) npln_bidi_end(s->track); stream_tick((Conn*)u,s); }
+    else if(s) grpc_call((Conn*)u,s); }
   return 0; }
 static int on_send(nghttp2_session* h, const nghttp2_frame* f, void* u){ (void)h; (void)u;
   static int on=-1; if(on<0) on=getenv("SWR_ONLINE_FRAMES")!=NULL;
@@ -223,6 +243,23 @@ static void listen_thread(void* arg){ (void)arg;
     setsockopt(s,IPPROTO_TCP,TCP_NODELAY,(const char*)&one,sizeof one);
     Conn* c=calloc(1,sizeof *c); c->s=s; plat_thread(conn_thread,c,1<<20); } }
 
+/* ============================================================ STUN (RFC 5389), for AllocateIceServerSet
+   a Binding request (type 0x0001, magic 0x2112A442, 12-byte transaction id) gets a Binding success response with the
+   XOR-MAPPED-ADDRESS the request came from: how each player learns its address as the host sees it */
+static void stun_thread(void* arg){ (void)arg;
+  extern const char* ini_value(const char*, const char*); u16 port=(u16)atoi(ini_value("online_stun_port","3478"));
+  SOCKET s=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP); struct sockaddr_in a={0}; a.sin_family=AF_INET; a.sin_port=htons(port); a.sin_addr.s_addr=INADDR_ANY;
+  if(bind(s,(struct sockaddr*)&a,sizeof a)){ LOG("online: STUN port %u is busy\n",port); return; }
+  LOG("online: STUN on UDP %u\n",port);
+  for(;;){ u8 b[548]; struct sockaddr_in f; socklen_t fl=sizeof f; int n=recvfrom(s,(char*)b,sizeof b,0,(struct sockaddr*)&f,&fl);
+    if(n<20 || b[0]!=0x00 || b[1]!=0x01 || b[4]!=0x21 || b[5]!=0x12 || b[6]!=0xA4 || b[7]!=0x42) continue;
+    u16 xp=(u16)(ntohs(f.sin_port)^0x2112); u32 xi=ntohl(f.sin_addr.s_addr)^0x2112A442u;
+    u8 r[32]={0x01,0x01,0x00,0x0C}; memcpy(r+4,b+4,16);                        /* success, length 12, magic + transaction id */
+    u8* at=r+20; at[0]=0x00; at[1]=0x20; at[2]=0x00; at[3]=0x08; at[4]=0; at[5]=0x01;
+    at[6]=(u8)(xp>>8); at[7]=(u8)xp; at[8]=(u8)(xi>>24); at[9]=(u8)(xi>>16); at[10]=(u8)(xi>>8); at[11]=(u8)xi;
+    sendto(s,(const char*)r,32,0,(struct sockaddr*)&f,fl);
+    static int said; if(said<6){ said++; LOG("online: STUN binding from %s:%u\n",inet_ntoa(f.sin_addr),ntohs(f.sin_port)); } } }
+
 /* ============================================================ Pia's NAT check
    (nn::pia NatPropertyDetecter, the nncs1/nncs2 servers, resolved to the host): 16-byte requests whose first
    big-endian word is the kind, 101 and 102 to nncs1, 103 to nncs2, on UDP 10025 and 10125. the answer is the kind,
@@ -257,4 +294,5 @@ void online_server_start(void){
   if(!tls_init()) return;
   g_tls_ok=1;
   plat_thread(listen_thread,NULL,1<<20);
-  plat_thread(nat_thread,NULL,1<<20); }
+  plat_thread(nat_thread,NULL,1<<20);
+  plat_thread(stun_thread,NULL,1<<20); }

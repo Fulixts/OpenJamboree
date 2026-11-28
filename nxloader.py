@@ -62,6 +62,11 @@ BUILTIN_PATCHES = [
     # a match. online play only ever reaches the host (lan.c resolves Nintendo's names to it)
     ('main', 'D70CE1726C979E45ED4200E9C2B23B2A258FDC18', 0xACA000, 0x340002C0, 0xD503201F,
      'Super Mario Party Jamboree: gRPC peer name check passes for the online host (cbz w0 -> nop)'),
+    # the Gamesync calls carry call credentials, and gRPC's client auth filter refuses to send them when the channel's
+    # auth context has no (or too low a) security level property: the calls fail as UNAVAILABLE without leaving the
+    # game. the "no property" branch becomes a jump straight to the path that runs the credentials plugin
+    ('main', 'D70CE1726C979E45ED4200E9C2B23B2A258FDC18', 0xACBF64, 0xB4000680, 0x1400000C,
+     'Super Mario Party Jamboree: gRPC call credentials skip the security level check (cbz x0 -> b)'),
 ]
 
 
