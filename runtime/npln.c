@@ -144,8 +144,10 @@ static __thread u64 t_caller;
 #endif
 /* the user id: "sub" in the access token's payload (base64url between the two dots) */
 static int b64v(char c){ return c>='A'&&c<='Z'? c-'A' : c>='a'&&c<='z'? c-'a'+26 : c>='0'&&c<='9'? c-'0'+52 : c=='-'||c=='+'? 62 : c=='_'||c=='/'? 63 : -1; }
+static char t_gs[48];   /* the Gamesync user session of the call ("userSessions/00"), from its token */
 void npln_set_caller(const char* a){
-  t_caller=0; if(!a) return;
+  t_caller=0; t_gs[0]=0; if(!a) return;
+  { const char* g=strstr(a,"ojam-gs-"); if(g){ snprintf(t_gs,sizeof t_gs,"%s",g+8); return; } }
   const char* p=strchr(a,'.'); if(!p) return; p++; const char* e=strchr(p,'.'); if(!e) return;
   char js[1000]; size_t k=0; u32 acc=0; int bits=0;
   for(const char* q=p;q<e && k<sizeof js-1;q++){ int v=b64v(*q); if(v<0) break; acc=acc<<6|(u32)v; bits+=6; if(bits>=8){ bits-=8; js[k++]=(char)(acc>>bits); } }
@@ -199,6 +201,8 @@ static void props_merge(Session* s, const u8* def, size_t dn){
   o=0; while(pb_next(at,an,1,&o,&kv,&kn)){ pb_bytes(&out,1,kv,kn); if(kv_key(kv,kn,key,sizeof key)) LOG("online: room %s takes %s from the search\n",s->name,key); }
   free(s->props); s->props=out.p; s->propn=out.n; }
 
+static void gs_room_docs(const Session* s);   /* Gamesync: the user session documents of a room (below) */
+
 /* settles pending tickets (lock held; called from every stream poll) */
 static void mm_tick(void){
   i64 now=(i64)time(NULL);
@@ -207,7 +211,7 @@ static void mm_tick(void){
       Session* s=calloc(1,sizeof *s); s->id=g_ssid++; s->born=now; snprintf(s->config,sizeof s->config,"%s",t->config);
       snprintf(s->name,sizeof s->name,"%s/gameSessions/%08x",*t->parent? t->parent : "tenants/current",s->id);
       if(t->propn){ s->props=malloc(t->propn); memcpy(s->props,t->props,t->propn); s->propn=t->propn; }
-      ss_add(s,t); s->next=g_ss; g_ss=s; t->state=2; t->session=s->id;
+      ss_add(s,t); s->next=g_ss; g_ss=s; t->state=2; t->session=s->id; gs_room_docs(s);
       LOG("online: matchmaking opened room %s for %s\n",s->name,t->user[0]); continue; }
   }
   /* matchmaking tickets searching with the same config are grouped: at once when they fill a room, or when two or
@@ -228,6 +232,7 @@ static void mm_tick(void){
       snprintf(s->name,sizeof s->name,"%s/gameSessions/%08x",*t->parent? t->parent : "tenants/current",s->id); s->next=g_ss; g_ss=s; }
     if(ng && grp[0]->nu) props_merge(s,grp[0]->defs[0],grp[0]->defn[0]);
     for(int i=0;i<ng;i++){ ss_add(s,grp[i]); grp[i]->state=3; grp[i]->session=s->id; }
+    gs_room_docs(s);
     LOG("online: matchmaking put %d player(s) in room %s (%d/%d)\n",users,s->name,s->nu,mm_size()); } }
 
 /* a JWT-shaped matchmaking id token (unsigned placeholder signature): the SDK may decode it */
@@ -294,6 +299,19 @@ static int ticket_new(int kind, const u8* q, size_t n, PB* out){
 
 static int gamesession(const char* m, const u8* q, size_t n, PB* out){
   if(!strcmp(m,"ListLatencyMeasurementServers")) return 0;                 /* none: latencies stay empty */
+  if(!strcmp(m,"CreateGameSessionShortAlias")){ const u8* a; size_t an; char gs[96]="", nm[128];
+    /* {parent 1, game_session_short_alias 2 {game_session 2}} -> GameSessionShortAlias {name 1, game_session 2, expire_time 3} */
+    if(pb_get(q,n,2,&a,&an,NULL)) pb_getstr(a,an,2,gs,sizeof gs);
+    u32 h=(u32)fnv(gs,strlen(gs)); snprintf(nm,sizeof nm,"tenants/current/gameSessionShortAliases/%08u",h%100000000u);
+    pb_str(out,1,nm); pb_str(out,2,gs); pb_seconds(out,3,(i64)time(NULL)+3600); LOG("online: short alias %s for %s\n",nm,gs); return 0; }
+  if(!strcmp(m,"GetGameSessionShortAlias")){ return 5; }
+  if(!strcmp(m,"AllocateIceServerSet")){
+    /* IceServerSet {name 1, stun_server 2 {host 1, port 2, protocol 3 (1 udp)}, turn_servers 3, ttl 4, update_time 5,
+       client_cache_duration 6}: STUN on the host itself (online.c answers Binding requests on online_stun_port) */
+    extern u32 online_host_ip(void); u32 ip=online_host_ip(); char host[32]; snprintf(host,sizeof host,"%u.%u.%u.%u",ip>>24,(ip>>16)&255,(ip>>8)&255,ip&255);
+    PB st={0}; pb_str(&st,1,host); pb_int(&st,2,(u64)atoi(ini_value("online_stun_port","3478"))); pb_int(&st,3,1);
+    pb_str(out,1,"tenants/current/iceServerSets/ojam"); pb_msg(out,2,&st); pb_seconds(out,4,3600); pb_seconds(out,5,(i64)time(NULL)); pb_seconds(out,6,3600);
+    LOG("online: ICE servers: STUN %s\n",host); return 0; }
   if(!strcmp(m,"CreateGameSessionCreationTicket")) return ticket_new(0,q,n,out);
   if(!strcmp(m,"CancelGameSessionCreationTicket")){ char nm[96]; pb_getstr(q,n,1,nm,sizeof nm);
     mmlk(); Ticket* t=tk_find(nm); if(t && t->state==1) t->state=3; pm_unlock(&g_mmlk); LOG("online: room ticket %s cancelled\n",nm); return 0; }
@@ -314,20 +332,136 @@ static int matchmaker(const char* m, const u8* q, size_t n, PB* out){
 
 /* server streams (Track*Ticket): the ticket now, then again whenever its state changes; the stream ends after a
    final state. npln_stream_poll is called by online.c a few times a second */
-typedef struct { char name[96]; int sent; } Track;
+/* ============================================================ Gamesync documents
+   one store on the host for the room being played: documents by name ("docs/__us/01"), each a MapValue of fields.
+   the "__us/<user session>" documents are the server's own (one per player: uid, ussid, ucsid, st, att, ltc, tn, the
+   fields bex reads back); the players write the rest. a new room clears the store */
+typedef struct GDoc { char name[160]; u8* f; size_t fn; i64 ct, ut; struct GDoc* next; } GDoc;
+static GDoc* g_gd; static PMutex g_gslk; static int g_gslk_init; static int g_gs_room;
+static void gslk(void){ if(!g_gslk_init){ pm_init(&g_gslk); g_gslk_init=1; } pm_lock(&g_gslk); }
+static GDoc* gd_find(const char* nm){ for(GDoc* d=g_gd;d;d=d->next) if(!strcmp(d->name,nm)) return d; return NULL; }
+/* Value {integer 3 | string 7 | map 10} and KeyValue {key 1, value 2} */
+static void kv_int(PB* m, const char* k, i64 v){ PB val={0}; pb_key(&val,3,0); pb_varint(&val,(u64)v); PB kv={0}; pb_str(&kv,1,k); pb_msg(&kv,2,&val); pb_msg(m,1,&kv); }
+static void kv_str(PB* m, const char* k, const char* v){ PB val={0}; pb_bytes(&val,7,v,strlen(v)); PB kv={0}; pb_str(&kv,1,k); pb_msg(&kv,2,&val); pb_msg(m,1,&kv); }
+static void kv_map(PB* m, const char* k){ PB val={0}; pb_bytes(&val,10,"",0); PB kv={0}; pb_str(&kv,1,k); pb_msg(&kv,2,&val); pb_msg(m,1,&kv); }
+static void kv_bool(PB* m, const char* k, int v){ PB val={0}; pb_key(&val,2,0); pb_varint(&val,v? 1 : 0); PB kv={0}; pb_str(&kv,1,k); pb_msg(&kv,2,&val); pb_msg(m,1,&kv); }
+static void kv_arr(PB* m, const char* k){ PB val={0}; pb_bytes(&val,9,"",0); PB kv={0}; pb_str(&kv,1,k); pb_msg(&kv,2,&val); pb_msg(m,1,&kv); }
+static void kv_mapraw(PB* m, const char* k, const u8* map, size_t n){ PB val={0}; pb_bytes(&val,10,map? map : (const u8*)"",n); PB kv={0}; pb_str(&kv,1,k); pb_msg(&kv,2,&val); pb_msg(m,1,&kv); }
+/* Document {name 1, fields 2, create_time 3, update_time 4} */
+static void gd_msg(PB* out, const GDoc* d){ pb_str(out,1,d->name); pb_bytes(out,2,d->f? d->f : (const u8*)"",d->fn); pb_seconds(out,3,d->ct); pb_seconds(out,4,d->ut); }
+static void gs_notify(const GDoc* d, const char* name, int type);   /* to every watch on that document (below) */
+static void fields_str(const u8* f, size_t fn, char* o, size_t cap){
+  size_t a=0, w=0; const u8* kv; size_t kn; o[0]=0;
+  while(pb_next(f,fn,1,&a,&kv,&kn) && w+80<cap){ char key[48]; pb_getstr(kv,kn,1,key,sizeof key); const u8* v; size_t vn; u64 x=0;
+    if(!pb_get(kv,kn,2,&v,&vn,NULL)){ w+=snprintf(o+w,cap-w,"%s=? ",key); continue; }
+    const u8* d; size_t dn;
+    if(pb_get(v,vn,3,&d,&dn,&x)) w+=snprintf(o+w,cap-w,"%s=%lld ",key,(long long)x);
+    else if(pb_get(v,vn,2,&d,&dn,&x)) w+=snprintf(o+w,cap-w,"%s=%s ",key,x? "true" : "false");
+    else if(pb_get(v,vn,7,&d,&dn,NULL)) w+=snprintf(o+w,cap-w,"%s='%.*s' ",key,(int)(dn>40? 40 : dn),(const char*)d);
+    else if(pb_get(v,vn,8,&d,&dn,NULL)) w+=snprintf(o+w,cap-w,"%s=bytes[%u] ",key,(unsigned)dn);
+    else if(pb_get(v,vn,9,&d,&dn,NULL)) w+=snprintf(o+w,cap-w,"%s=array[%u] ",key,(unsigned)dn);
+    else if(pb_get(v,vn,10,&d,&dn,NULL)) w+=snprintf(o+w,cap-w,"%s=map[%u] ",key,(unsigned)dn);
+    else if(pb_get(v,vn,6,&d,&dn,NULL)) w+=snprintf(o+w,cap-w,"%s=time ",key);
+    else w+=snprintf(o+w,cap-w,"%s=other ",key); } }
+static void gd_put(const char* nm, const u8* f, size_t fn){   /* lock held */
+  GDoc* d=gd_find(nm); i64 now=(i64)time(NULL); int isnew=!d;
+  if(!d){ d=calloc(1,sizeof *d); snprintf(d->name,sizeof d->name,"%s",nm); d->ct=now; d->next=g_gd; g_gd=d; }
+  free(d->f); d->f=malloc(fn+1); memcpy(d->f,f,fn); d->fn=fn; d->ut=now;
+  gs_notify(d,nm,isnew? 1 : 2); }
+static void gd_del(const char* nm){
+  for(GDoc** pp=&g_gd;*pp;pp=&(*pp)->next) if(!strcmp((*pp)->name,nm)){ GDoc* d=*pp; *pp=d->next; gs_notify(NULL,nm,3); free(d->f); free(d); return; } }
+static void gs_room_docs(const Session* s){
+  gslk();
+  if(s->id!=g_gs_room){ while(g_gd){ GDoc* d=g_gd; g_gd=d->next; free(d->f); free(d); } g_gs_room=s->id; }
+  for(int i=0;i<s->nu;i++){ char nm[64]; snprintf(nm,sizeof nm,"docs/__us/%02x",i);
+    PB m={0}; kv_str(&m,"uid",s->user[i]); kv_int(&m,"ussid",i+1); kv_int(&m,"ucsid",i+1); kv_int(&m,"st",2); kv_map(&m,"att"); kv_map(&m,"ltc"); kv_str(&m,"tn","");
+    gd_put(nm,m.p? m.p : (const u8*)"",m.n); free(m.p); }
+  /* the room's own documents, read by the game's P2P plugin: __gs/f "fixed data" (gsid, addr, p, mcn, maxu, rs:
+     strings, port, config, max users, a list) and __gs/s "mutable data" (cp, ip, pw, ebf, bfmin, bfmax, prp: can
+     participate, public, password, backfill on/min/max, properties). types from the game's readers */
+  { extern u32 online_host_ip(void); u32 ip=online_host_ip(); char host[32]; snprintf(host,sizeof host,"%u.%u.%u.%u",ip>>24,(ip>>16)&255,(ip>>8)&255,ip&255);
+    PB f={0}; kv_str(&f,"gsid",s->name); kv_str(&f,"addr",host); kv_int(&f,"p",443); kv_str(&f,"mcn",s->config); kv_int(&f,"maxu",mm_size()); kv_arr(&f,"rs");
+    gd_put("docs/__gs/f",f.p? f.p : (const u8*)"",f.n); free(f.p);
+    PB m={0}; kv_bool(&m,"cp",s->nu<mm_size()); kv_bool(&m,"ip",0); kv_str(&m,"pw",""); kv_bool(&m,"ebf",1); kv_int(&m,"bfmin",2); kv_int(&m,"bfmax",mm_size());
+    kv_mapraw(&m,"prp",s->props,s->propn);
+    gd_put("docs/__gs/s",m.p? m.p : (const u8*)"",m.n); free(m.p); }
+  pm_unlock(&g_gslk);
+  LOG("online: gamesync room %s: %d user session document(s)\n",s->name,s->nu); }
+
+/* kind 0: Track*Ticket. kind 1: Gamesync KeepUserSession, a bidirectional stream: requests come in through
+   npln_bidi_msg, the answers wait in the outbox until npln_stream_poll hands them over */
+typedef struct Outmsg { u8* p; size_t n; struct Outmsg* next; } Outmsg;
+typedef struct GTarget { char id[160]; int coll; char docs[8][160]; int nd; } GTarget;   /* coll: docs[0] is a collection */
+typedef struct Track { int kind; char name[96]; int sent; Outmsg* out; Outmsg** tail; int ended;
+  GTarget tg[16]; int ntg; struct Track* next; } Track;
+static Track* g_watch;   /* every open KeepUserSession (g_gslk) */
 void* npln_stream_open(const char* path, const u8* req, size_t n){
   if(!strstr(path,"/TrackGameSessionCreationTicket") && !strstr(path,"/TrackMatchmakingTicket")) return NULL;
   Track* k=calloc(1,sizeof *k); pb_getstr(req,n,1,k->name,sizeof k->name); k->sent=-1;
   LOG("online: tracking %s\n",k->name); return k; }
+static void out_push(Track* k, PB* m){ Outmsg* o=calloc(1,sizeof *o); o->p=m->p; o->n=m->n; m->p=NULL; m->n=m->cap=0;
+  if(!k->tail) k->tail=&k->out; *k->tail=o; k->tail=&o->next; }
+static void hexlog(const char* what, const u8* q, size_t n){
+  char hx[3*160+1]={0}; size_t sh= n>160? 160 : n; for(size_t i=0;i<sh;i++) sprintf(hx+i*3,"%02x ",q[i]);
+  LOG("online: %s (%u bytes): %s\n",what,(unsigned)n,hx); }
+void* npln_bidi_open(const char* path){
+  if(!strstr(path,"/KeepUserSession")) return NULL;
+  Track* k=calloc(1,sizeof *k); k->kind=1; k->tail=&k->out; snprintf(k->name,sizeof k->name,"%s",*t_gs? t_gs : "?");
+  gslk(); k->next=g_watch; g_watch=k; pm_unlock(&g_gslk); return k; }
+/* a document matches a target: named in it, or a direct child of its collection */
+/* the target_id the responses carry: the last part of the target name ("userSessions/current/targets/1" -> "1") */
+static const char* tg_id(const char* full){ const char* p=strrchr(full,'/'); return p? p+1 : full; }
+static int tg_match(const GTarget* t, const char* nm){
+  if(t->coll){ size_t l=strlen(t->docs[0]); return !strncmp(nm,t->docs[0],l) && nm[l]=='/' && !strchr(nm+l+1,'/'); }
+  for(int i=0;i<t->nd;i++) if(!strcmp(t->docs[i],nm)) return 1; return 0; }
+/* DocumentChange {target_id 1, type 2 (1 exist, 2 updated, 3 deleted), document 3} in a KeepUserSessionResponse */
+static void push_change(Track* k, const char* tid, int type, const GDoc* d, const char* name){
+  PB dc={0}; pb_str(&dc,1,tid); pb_int(&dc,2,(u64)type);
+  PB doc={0}; if(d) gd_msg(&doc,d); else pb_str(&doc,1,name); pb_msg(&dc,3,&doc);
+  PB r={0}; pb_msg(&r,2,&dc); out_push(k,&r); }
+static void gs_notify(const GDoc* d, const char* name, int type){   /* g_gslk held */
+  for(Track* k=g_watch;k;k=k->next) for(int i=0;i<k->ntg;i++) if(tg_match(&k->tg[i],name)){
+    push_change(k,tg_id(k->tg[i].id),type,d,name); LOG("online: gamesync %s -> %s (%s)\n",name,k->name,type==3? "deleted" : type==1? "new" : "updated"); } }
+/* KeepUserSessionRequest {name 1, echo 2 | update_target 3 {target 1 {name 1, documents 2 {documents 1[]},
+   collection 3 {collection 1}}} | delete_target 4 {name 1}} -> KeepUserSessionResponse {echo 1 | document_change 2 |
+   target_change 3 {target_id 1, type 2 (1 updated, 2 listed, 3 deleted, 4 failed)}} */
+void npln_bidi_msg(void* h, const u8* q, size_t n){
+  Track* k=h; const u8* d; size_t dn; char nm[160];
+  pb_getstr(q,n,1,nm,sizeof nm);
+  hexlog("gamesync KeepUserSession in",q,n);
+  if(pb_get(q,n,2,&d,&dn,NULL)){ PB r={0}; pb_bytes(&r,1,d,dn); gslk(); out_push(k,&r); pm_unlock(&g_gslk); return; }   /* echo */
+  if(pb_get(q,n,3,&d,&dn,NULL)){ const u8* t; size_t tn; GTarget g; memset(&g,0,sizeof g);
+    if(pb_get(d,dn,1,&t,&tn,NULL)){ const u8* x; size_t xn; pb_getstr(t,tn,1,g.id,sizeof g.id);
+      if(pb_get(t,tn,2,&x,&xn,NULL)){ size_t o=0; const u8* e; size_t en;
+        while(g.nd<8 && pb_next(x,xn,1,&o,&e,&en)){ size_t l= en<159? en : 159; memcpy(g.docs[g.nd],e,l); g.docs[g.nd][l]=0; g.nd++; } }
+      else if(pb_get(t,tn,3,&x,&xn,NULL)){ g.coll=1; g.nd=1; pb_getstr(x,xn,1,g.docs[0],sizeof g.docs[0]); } }
+    gslk();
+    int slot=-1; for(int i=0;i<k->ntg;i++) if(!strcmp(k->tg[i].id,g.id)) slot=i;
+    if(slot<0 && k->ntg<16) slot=k->ntg++;
+    if(slot>=0) k->tg[slot]=g;
+    { PB tu={0}; pb_str(&tu,1,tg_id(g.id)); pb_int(&tu,2,1); PB r0={0}; pb_msg(&r0,3,&tu); out_push(k,&r0); }   /* the target is registered (updated) */
+    int sent=0; for(GDoc* dd=g_gd;dd;dd=dd->next) if(tg_match(&g,dd->name)){ push_change(k,tg_id(g.id),1,dd,dd->name); sent++; }
+    pm_unlock(&g_gslk);
+    LOG("online: gamesync %s watches %s (%s%s, %d existing)\n",k->name,g.id,g.coll? "collection " : "",g.nd? g.docs[0] : "?",sent);
+    PB tc={0}; pb_str(&tc,1,tg_id(g.id)); pb_int(&tc,2,2); PB r={0}; pb_msg(&r,3,&tc); gslk(); out_push(k,&r); pm_unlock(&g_gslk); return; }   /* listed */
+  if(pb_get(q,n,4,&d,&dn,NULL)){ char tid[160]; pb_getstr(d,dn,1,tid,sizeof tid);
+    gslk(); for(int i=0;i<k->ntg;i++) if(!strcmp(k->tg[i].id,tid)){ k->tg[i]=k->tg[--k->ntg]; break; } pm_unlock(&g_gslk);
+    PB tc={0}; pb_str(&tc,1,tid); pb_int(&tc,2,3); PB r={0}; pb_msg(&r,3,&tc); gslk(); out_push(k,&r); pm_unlock(&g_gslk); return; } }   /* deleted */
+void npln_bidi_end(void* h){ ((Track*)h)->ended=1; }
 /* 1 = a new message in *out (caller frees); *fin = 1 when the stream should end (after this message, if any) */
 int npln_stream_poll(void* h, u8** out, size_t* outn, int* fin){
-  Track* k=h; *fin=0; mmlk(); mm_tick(); Ticket* t=tk_find(k->name); int r=0;
+  Track* k=h; *fin=0;
+  if(k->kind==1){ gslk(); if(k->out){ Outmsg* o=k->out; k->out=o->next; if(!k->out) k->tail=&k->out; *out=o->p; *outn=o->n; free(o); pm_unlock(&g_gslk); return 1; }
+    pm_unlock(&g_gslk); if(k->ended) *fin=1; return 0; }
+  mmlk(); mm_tick(); Ticket* t=tk_find(k->name); int r=0;
   if(!t){ *fin=1; pm_unlock(&g_mmlk); return 0; }
   if(t->state!=k->sent){ PB b={0}; ticket_msg(&b,t); *out=b.p; *outn=b.n; k->sent=t->state; r=1;
     LOG("online: ticket %s -> state %d\n",t->name,t->state); }
   if(t->state!=1) *fin=1;
   pm_unlock(&g_mmlk); return r; }
-void npln_stream_close(void* h){ free(h); }
+void npln_stream_close(void* h){ Track* k=h;
+  if(k->kind==1){ gslk(); for(Track** pp=&g_watch;*pp;pp=&(*pp)->next) if(*pp==k){ *pp=k->next; break; } pm_unlock(&g_gslk); }
+  while(k->out){ Outmsg* o=k->out; k->out=o->next; free(o->p); free(o); } free(k); }
 
 /* ============================================================ nn.npln.gamesync.v1.Gamesync
    Pia's mesh runs through it after matchmaking: a document store shared by the players of one game session */
@@ -335,6 +469,62 @@ static int gamesync(const char* m, const u8* q, size_t n, PB* out){
   if(!strcmp(m,"IssueToken") || !strcmp(m,"RefreshToken")){ char us[160]; pb_getstr(q,n,1,us,sizeof us);
     PB t={0}; pb_str(&t,1,us); char a[200]; snprintf(a,sizeof a,"ojam-gs-%s",us); pb_str(&t,2,a); pb_str(&t,3,a); pb_seconds(&t,4,28800);
     pb_msg(out,1,&t); LOG("online: gamesync token for %s\n",us); return 0; }
+  if(!strcmp(m,"GetDocument")){ char nm[160]; pb_getstr(q,n,1,nm,sizeof nm);
+    gslk(); GDoc* d=gd_find(nm); if(d) gd_msg(out,d); pm_unlock(&g_gslk);
+    LOG("online: gamesync get %s -> %s\n",nm,d? "found" : "missing"); return d? 0 : 5; }
+  if(!strcmp(m,"ReadDocuments")){ size_t o=0; const u8* e; size_t en; gslk();
+    while(pb_next(q,n,1,&o,&e,&en)){ char nm[160]; size_t l= en<159? en : 159; memcpy(nm,e,l); nm[l]=0;
+      GDoc* d=gd_find(nm); PB rr={0}; if(d){ PB doc={0}; gd_msg(&doc,d); pb_msg(&rr,1,&doc); } else pb_str(&rr,2,nm); pb_msg(out,1,&rr); }
+    pm_unlock(&g_gslk); pb_seconds(out,2,(i64)time(NULL)); return 0; }
+  if(!strcmp(m,"ListDocuments")){ char par[160]; pb_getstr(q,n,1,par,sizeof par); size_t l=strlen(par); gslk();
+    for(GDoc* d=g_gd;d;d=d->next) if(!strncmp(d->name,par,l) && d->name[l]=='/' && !strchr(d->name+l+1,'/')){ PB doc={0}; gd_msg(&doc,d); pb_msg(out,1,&doc); }
+    pm_unlock(&g_gslk); return 0; }
+  if(!strcmp(m,"QueryCollectionIds")){ char par[160]; pb_getstr(q,n,1,par,sizeof par); size_t l=strlen(par); char seen[16][64]; int ns=0; gslk();
+    for(GDoc* d=g_gd;d;d=d->next) if(!strncmp(d->name,par,l) && d->name[l]=='/'){ const char* c=d->name+l+1; const char* e=strchr(c,'/'); if(!e) continue;
+      char id[64]; size_t cl=(size_t)(e-c)<63? (size_t)(e-c) : 63; memcpy(id,c,cl); id[cl]=0; int dup=0; for(int i=0;i<ns;i++) if(!strcmp(seen[i],id)) dup=1;
+      if(!dup && ns<16){ snprintf(seen[ns++],64,"%s",id); pb_str(out,1,id); } }
+    pm_unlock(&g_gslk); return 0; }
+  if(!strcmp(m,"BeginTransaction")){ pb_bytes(out,1,"ojam",4); return 0; }
+  if(!strcmp(m,"RollbackTransaction")) return 0;
+  if(!strcmp(m,"WriteDocuments") || !strcmp(m,"CommitTransaction") || !strcmp(m,"LazyWriteDocuments")){
+    /* WriteOperation {update_document 1 {document 1} | merge_document 2 {document 1} | transform_document 3 {name 1}
+       | delete_document 4 {name 1}}; each gets a WriteResult {update 1 | transform 2 | delete 3} */
+    size_t o=0; const u8* op; size_t on; int lazy=!strcmp(m,"LazyWriteDocuments"); gslk();
+    while(pb_next(q,n,1,&o,&op,&on)){ const u8* r; size_t rn; const u8* doc; size_t dn; char nm[160]; PB wr={0};
+      int upd= !lazy && pb_get(op,on,1,&r,&rn,NULL), mrg= pb_get(op,on,lazy? 1 : 2,&r,&rn,NULL) && !upd;
+      if(upd || mrg){ if(upd) pb_get(op,on,1,&r,&rn,NULL);
+        if(pb_get(r,rn,1,&doc,&dn,NULL)){ const u8* f; size_t fn; pb_getstr(doc,dn,1,nm,sizeof nm);
+          if(!pb_get(doc,dn,2,&f,&fn,NULL)){ f=(const u8*)""; fn=0; }
+          if(mrg){ GDoc* d=gd_find(nm); PB nf={0}; size_t a=0; const u8* kv; size_t kn;
+            while(d && pb_next(d->f,d->fn,1,&a,&kv,&kn)){ char key[64]; pb_getstr(kv,kn,1,key,sizeof key); size_t b=0; const u8* kv2; size_t kn2; int dup=0;
+              while(pb_next(f,fn,1,&b,&kv2,&kn2)){ char k2[64]; pb_getstr(kv2,kn2,1,k2,sizeof k2); if(!strcmp(k2,key)) dup=1; }
+              if(!dup) pb_bytes(&nf,1,kv,kn); }
+            pb_need(&nf,fn); memcpy(nf.p+nf.n,f,fn); nf.n+=fn; gd_put(nm,nf.p? nf.p : (const u8*)"",nf.n); free(nf.p); }
+          else gd_put(nm,f,fn);
+          { char fs[700]; fields_str(f,fn,fs,sizeof fs); LOG("online: gamesync %s %s by %s: %s\n",mrg? "merge" : "write",nm,*t_gs? t_gs : "?",fs); } }
+        PB e={0}; pb_msg(&wr,1,&e); }
+      else if(pb_get(op,on,lazy? 2 : 3,&r,&rn,NULL)){ pb_getstr(r,rn,1,nm,sizeof nm);
+        /* FieldTransform {field_path 1, set_server_value 2 (1 = request time) | increment 3 | maximum 4 | minimum 5} */
+        GDoc* d=gd_find(nm); PB tr={0}; size_t b=0; const u8* ft; size_t ftn;
+        while(pb_next(r,rn,2,&b,&ft,&ftn)){ char path[64]; pb_getstr(ft,ftn,1,path,sizeof path); const u8* xv; size_t xn; u64 sv=0; i64 nv=0; int kind=0;
+          if(pb_get(ft,ftn,2,&xv,&xn,&sv)) kind=1;
+          else if(pb_get(ft,ftn,3,&xv,&xn,NULL)) kind=3; else if(pb_get(ft,ftn,4,&xv,&xn,NULL)) kind=4; else if(pb_get(ft,ftn,5,&xv,&xn,NULL)) kind=5;
+          i64 old=0; if(d){ size_t a=0; const u8* kv; size_t kn; while(pb_next(d->f,d->fn,1,&a,&kv,&kn)){ char key[64]; pb_getstr(kv,kn,1,key,sizeof key);
+              if(!strcmp(key,path)){ const u8* v; size_t vn; const u8* dd; size_t ddn; u64 x=0; if(pb_get(kv,kn,2,&v,&vn,NULL) && pb_get(v,vn,3,&dd,&ddn,&x)) old=(i64)x; } } }
+          u64 arg=0; const u8* dd; size_t ddn; if(kind>=3) pb_get(xv,xn,3,&dd,&ddn,&arg);
+          PB val={0};
+          if(kind==1){ pb_seconds(&val,6,(i64)time(NULL)); }
+          else { nv= kind==3? old+(i64)arg : kind==4? (old>(i64)arg? old : (i64)arg) : kind==5? (old<(i64)arg? old : (i64)arg) : old; pb_key(&val,3,0); pb_varint(&val,(u64)nv); }
+          PB res={0}; pb_need(&res,val.n); memcpy(res.p,val.p,val.n); res.n=val.n; pb_msg(&tr,1,&res);
+          if(d){ PB kv={0}; pb_str(&kv,1,path); pb_msg(&kv,2,&val); PB nf={0}; size_t a=0; const u8* okv; size_t okn;
+            while(pb_next(d->f,d->fn,1,&a,&okv,&okn)){ char key[64]; pb_getstr(okv,okn,1,key,sizeof key); if(strcmp(key,path)) pb_bytes(&nf,1,okv,okn); }
+            pb_msg(&nf,1,&kv); gd_put(nm,nf.p? nf.p : (const u8*)"",nf.n); free(nf.p); d=gd_find(nm); }
+          else free(val.p); }
+        LOG("online: gamesync transform %s\n",nm); pb_msg(&wr,2,&tr); }
+      else if(pb_get(op,on,4,&r,&rn,NULL)){ pb_getstr(r,rn,1,nm,sizeof nm); gd_del(nm); LOG("online: gamesync delete %s\n",nm); PB e={0}; pb_msg(&wr,3,&e); }
+      if(!lazy) pb_msg(out,1,&wr); }
+    pm_unlock(&g_gslk);
+    pb_seconds(out,lazy? 1 : 2,(i64)time(NULL)); return 0; }
   return -1; }
 
 /* ============================================================ dispatch */
