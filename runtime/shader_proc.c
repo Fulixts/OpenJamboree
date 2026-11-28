@@ -24,7 +24,7 @@ int shp_main(void);
 typedef unsigned int u32;
 typedef unsigned char u8;
 #define SHP_MAGIC 0x48525753u   /* "SWRH" */
-#define SHP_SLOTS 4
+#define SHP_SLOTS 8
 
 static int rd_all(HANDLE h, void* p, u32 n){ u8* b=p; while(n){ DWORD got=0; if(!ReadFile(h,b,n,&got,NULL) || !got) return 0; b+=got; n-=got; } return 1; }
 static int wr_all(HANDLE h, const void* p, u32 n){ const u8* b=p; while(n){ DWORD put=0; if(!WriteFile(h,b,n,&put,NULL) || !put) return 0; b+=put; n-=put; } return 1; }

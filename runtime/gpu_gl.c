@@ -1155,7 +1155,7 @@ static GLuint sampler_get(const u32* tsc){
 extern int g_glsl_version;
 struct WJob;
 typedef struct Sh { u64 hash; u32 key2; int stage; GLuint gl; ShaderInfo si; struct Sh* next; int failed; char* src;
-  GLuint sp; GLint uloc; int sps; struct WJob* sj; u32 clen; u64 qh; float lu[4]; int lu_ok; u64 skey; } Sh;   /* sp: this shader's own separable program */
+  GLuint sp; GLint uloc; int sps; struct WJob* sj; struct WJob* sj2; u32 clen; u64 qh; float lu[4]; int lu_ok; u64 skey; } Sh;   /* sp: this shader's own separable program */
 
 static Sh* shh[1024];
 /* per address cache. shader_hash walks the whole program (~50us per stage per draw on big shaders), inside one
@@ -1345,7 +1345,7 @@ static GLuint prog_finish(Sh* vs, Sh* fs, GLuint p){
    program isn't ready yet get skipped for a few frames */
 static int prog_cached(Sh* vs, Sh* fs){ pcache_init(); if(g_pcache<=0) return 0; char path[160]; snprintf(path,sizeof path,"shader_cache/%s_%016llx.bin",g_pc_tag,(unsigned long long)prog_key(vs,fs)); FILE* f=fopen(path,"rb"); if(!f) return 0; fclose(f); return 1; }
 
-typedef struct WJob { const char* vs; const char* fs; char* own_vs; char* own_fs; u64 key; volatile int state; GLuint prog; int keep; int sep; int use_helper; GLenum stype; char log[1536]; int try_bin; char bin_path[160]; GLint loc[2]; } WJob;
+typedef struct WJob { const char* vs; const char* fs; char* own_vs; char* own_fs; u64 key; volatile int state; GLuint prog; int keep; int sep; int use_helper; GLenum stype; char log[1536]; int try_bin; char bin_path[160]; GLint loc[2]; int dup, nosave; } WJob;
 
 /* uniform locations are looked up here on the compile thread's own context, on the GPU thread every
    glGetUniformLocation waited for the whole GL queue */
@@ -1356,7 +1356,7 @@ static void job_locs(WJob* j, GLuint p){
 #define WQN 8192
 typedef struct { WJob* volatile e[WQN]; volatile u32 h, t; } WRing;
 
-static WRing wq_hi, wq_helper, wq_lo; static volatile int g_worker; static volatile u64 g_cmp_ns, g_cmp_n, g_cmp_max, g_bin_n, g_bin_ns;   /* 0 not started, 1 running, -1 unavailable */
+static WRing wq_hi, wq_helper_hi, wq_helper, wq_lo; static volatile int g_worker; static volatile u64 g_cmp_ns, g_cmp_n, g_cmp_max, g_bin_n, g_bin_ns;   /* 0 not started, 1 running, -1 unavailable */
 static int wr_push(WRing* r, WJob* j){ u32 t=__atomic_load_n(&r->t,__ATOMIC_RELAXED), h=__atomic_load_n(&r->h,__ATOMIC_ACQUIRE); if(t-h>=WQN) return 0;
   r->e[t%WQN]=j; __atomic_store_n(&r->t,t+1,__ATOMIC_RELEASE); return 1; }
 
@@ -1371,8 +1371,12 @@ extern int backend_gl_worker_current(void);
 typedef struct { plat_jmpbuf jb; u64 key; const char* vs; const char* fs; WJob* job; } CmpGuard;
 static u64 g_bad_keys[64]; static int g_nbad=-1; static int g_excl;   /* 1: driver exclusive mode (intel on windows) */
 static volatile int g_shp_on;   /* shaders can compile in the helper process (shader_proc.c) */
-static int g_shp_large;          /* NVIDIA auto mode: large programs for skippable draws */
-#define SHP_LARGE_SOURCE (48u * 1024u)
+static int g_shp_large;          /* NVIDIA auto mode: source compiles for skippable draws go to helpers */
+/* A compile in one of the game's own contexts holds up the GL thread's driver calls on NVIDIA, so a burst of
+   cold programs (board entry) stalled texture uploads for seconds. Every skippable compile goes to a helper
+   process from this size up (SWR_SHP_MIN_SOURCE overrides it for comparisons). */
+static u32 g_shp_min=0;
+#define SHP_HELPERS_MAX 8        /* SHP_SLOTS in shader_proc.c */
 static const char* bad_prefix(void){ return g_shp_on? "crashp_" : g_excl? "crashx_" : "crash_"; }
 static void bad_keys_load(void){ if(g_nbad>=0) return; g_nbad=0; PDir d; if(plat_dir_open(&d,"shader_cache")) return;
   /* Full helper and exclusive modes ignore failures from the older in-process path.
@@ -1452,8 +1456,11 @@ static WJob* wq_next(int slot, int* lo){
   while(__atomic_exchange_n(&g_wq_lk,1,__ATOMIC_ACQUIRE)) plat_yield();
   WJob* j=wr_pop(&wq_hi); *lo=0;
   /* Keep the first worker available for shaders that can block a frame. */
+  /* Full-screen passes first: until their programs exist the whole image stays black */
+  if(!j && slot) j=wr_pop(&wq_helper_hi);
   if(!j && slot) j=wr_pop(&wq_helper);
-  if(!j){ j=wr_pop(&wq_lo); *lo=1; }
+  /* In NVIDIA helper mode the background pack precompile also runs in the helpers, not in the game's context */
+  if(!j && (slot || !(g_shp_on && g_shp_large))){ j=wr_pop(&wq_lo); *lo=1; }
   __atomic_store_n(&g_wq_lk,0,__ATOMIC_RELEASE); return j; }
 
 static volatile int g_nworkers;
@@ -1525,7 +1532,7 @@ static void shader_worker(void* arg){
     if(!ok){ GLint c=1; char e[1024]; e[0]=0; glGetShaderiv(a,GL_COMPILE_STATUS,&c); if(!c){ glGetShaderInfoLog(a,sizeof e,NULL,e); snprintf(j->log,sizeof j->log,"%s: %s",j->sep? (j->stype==GL_VERTEX_SHADER? "VS" : j->stype==GL_GEOMETRY_SHADER? "GS" : "FS") : "VS",e); }
       else if(b && (glGetShaderiv(b,GL_COMPILE_STATUS,&c),!c)){ glGetShaderInfoLog(b,sizeof e,NULL,e); snprintf(j->log,sizeof j->log,"FS: %s",e); } else glGetProgramInfoLog(p,sizeof j->log,NULL,j->log);
       glDeleteProgram(p); p=0; }
-    else if(g_pcache>0){ GLint len=0; glGetProgramiv(p,GL_PROGRAM_BINARY_LENGTH,&len);
+    else if(g_pcache>0 && !j->nosave){ GLint len=0; glGetProgramiv(p,GL_PROGRAM_BINARY_LENGTH,&len);
       if(len>0){ void* bb=malloc(len); GLenum fmt=0; GLsizei got=0; p_glGetProgramBinary(p,len,&got,&fmt,bb);
         char path[160]; snprintf(path,sizeof path,"shader_cache/%s_%s%016llx.bin",g_pc_tag,j->sep? "s" : "",(unsigned long long)j->key);
         if(got>0){ FILE* f=fopen(path,"wb"); if(f){ u32 fm=fmt, ln=(u32)got; fwrite(&fm,4,1,f); fwrite(&ln,4,1,f); fwrite(bb,1,got,f); fclose(f); } } free(bb); } }
@@ -1564,7 +1571,8 @@ static void worker_start(void){
       snprintf(id,sizeof id,"%s|%s|%s",v?v:"",r?r:"",x?x:"");
       int st=shp_init(id);
       if(!st){ g_shp_on=1;
-        LOG("shaders: %s\n",g_shp_large? "large programs for skippable draws compile in a helper process" : "compiled in a helper process (if the video driver crashes on one, only the helper closes and the game keeps going)"); }
+        if(g_shp_large){ const char* m=getenv("SWR_SHP_MIN_SOURCE"); if(m) g_shp_min=(u32)strtoul(m,NULL,0); }
+        LOG("shaders: %s\n",g_shp_large? "programs for skippable draws compile in helper processes" : "compiled in a helper process (if the video driver crashes on one, only the helper closes and the game keeps going)"); }
       else LOG("shaders: the helper process %s, shaders compile in the game\n",st==-3? "got another GPU or no program binaries" : "did not start"); }
     else if(g_excl && !e && g_opt_shader_proc<0) LOG("shaders: compiled in the game (if the video driver ever crashes on one, the next run compiles them in a helper process)\n"); }
   bad_keys_load();
@@ -1576,7 +1584,10 @@ static void worker_start(void){
      kept draws waiting for seconds. more compile threads on cpus with the cores for it, each one gets its own
      shared context */
   if(g_worker==1){ extern int plat_ncpu(void); int nc=plat_ncpu(), extra= g_excl && !g_shp_on? 0 : nc>=12? 2 : nc>=6? 1 : 0;
-    const char* e=getenv("SWR_SHADER_THREADS"); if(e){ extra=atoi(e)-1; if(extra<0) extra=0; if(extra>2) extra=2; }
+    /* NVIDIA helper mode: each extra thread feeds its own helper process, which compiles in parallel without
+       touching the game's contexts. A cold board needs about 200 programs at once. */
+    int maxx=2; if(g_shp_on && g_shp_large){ maxx=SHP_HELPERS_MAX; extra= nc>=20? 6 : nc>=16? 4 : nc>=10? 3 : nc>=4? 2 : 1; }
+    const char* e=getenv("SWR_SHADER_THREADS"); if(e){ extra=atoi(e)-1; if(extra<0) extra=0; if(extra>maxx) extra=maxx; }
     for(int i=0;i<extra;i++) plat_thread(shader_worker,(void*)(size_t)(i+1),8u<<20);
     u64 t1=plat_ns(); while(__atomic_load_n(&g_nworkers,__ATOMIC_ACQUIRE)<1+extra && plat_ns()-t1<500000000ull) plat_sleep_ns(1000000); }
   LOG("shaders: %d compiler thread(s) %s\n",g_worker==1? g_nworkers : 0,g_worker==1? "active (shaders compile in the background without freezing the game)" : "not available (shaders compile on the GPU thread)"); }
@@ -1590,10 +1601,12 @@ static PFN_UPS_ p_ups; static PFN_BPP_ p_bpp;
 
 static void sh_uloc(Sh* s){ s->uloc= s->sp? glGetUniformLocation(s->sp, (s->stage==ST_VS || s->stage==ST_GS)? "swr_vp" : "swr_at") : -1; }
 
+static int g_draw_fullscreen;   /* the draw being prepared has at most six vertices: a full-screen or post pass */
 static int sh_queue(WJob* j, int must_wait){
   if(g_shp_on && g_shp_large && !must_wait && __atomic_load_n(&g_nworkers,__ATOMIC_ACQUIRE)>1 &&
-     strlen(j->vs)>=SHP_LARGE_SOURCE){
+     strlen(j->vs)>=g_shp_min){
     j->use_helper=1;
+    if(g_draw_fullscreen && wr_push(&wq_helper_hi,j)) return 1;
     if(wr_push(&wq_helper,j)) return 1;
     j->use_helper=0;
   }
@@ -1602,12 +1615,41 @@ static int sh_queue(WJob* j, int must_wait){
 
 static u32 sh_pending(void){
   return (__atomic_load_n(&wq_hi.t,__ATOMIC_RELAXED)-__atomic_load_n(&wq_hi.h,__ATOMIC_RELAXED))+
-         (__atomic_load_n(&wq_helper.t,__ATOMIC_RELAXED)-__atomic_load_n(&wq_helper.h,__ATOMIC_RELAXED));
+         (__atomic_load_n(&wq_helper.t,__ATOMIC_RELAXED)-__atomic_load_n(&wq_helper.h,__ATOMIC_RELAXED))+
+         (__atomic_load_n(&wq_helper_hi.t,__ATOMIC_RELAXED)-__atomic_load_n(&wq_helper_hi.h,__ATOMIC_RELAXED));
 }
+
+/* A draw that can't be skipped may need a shader that is still waiting in a helper queue behind a cold burst
+   (the title screen waited out the 3 s limit). Such a shader gets a second job at the front of the in-game queue;
+   whichever finishes first is used, the other is freed once it is done. */
+static struct WJob* g_orphan[64]; static int g_norphan;
+static void orphan_add(struct WJob* j){
+  if(g_norphan<64){ g_orphan[g_norphan++]=j; return; }
+  LOG("shaders: too many duplicate compile jobs pending, one stays allocated\n"); }
+static void orphan_reap(void){
+  for(int i=0;i<g_norphan;){ struct WJob* j=g_orphan[i];
+    if(!__atomic_load_n(&j->state,__ATOMIC_ACQUIRE)){ i++; continue; }
+    if(j->prog) glDeleteProgram(j->prog);
+    free(j); g_orphan[i]=g_orphan[--g_norphan]; } }
 
 static int sh_sep_ready(Sh* s, int must_wait){
   if(s->sps>=2) return 1;
-  if(s->sps==1){ int st=__atomic_load_n(&s->sj->state,__ATOMIC_ACQUIRE); if(!st) return 0;
+  if(g_norphan) orphan_reap();
+  if(s->sps==1){ int st=__atomic_load_n(&s->sj->state,__ATOMIC_ACQUIRE);
+    struct WJob* d=s->sj2;
+    if(d){ int sd=__atomic_load_n(&d->state,__ATOMIC_ACQUIRE);
+      if(!st && sd==1){ orphan_add(s->sj); s->sj=d; s->sj2=NULL; st=1; }
+      else if(st || sd){ orphan_add(d); s->sj2=NULL; } }
+    if(!st){
+      struct WJob* j=s->sj;
+      if(must_wait && j->use_helper && !j->dup && g_worker==1){
+        struct WJob* n=calloc(1,sizeof *n);
+        if(n){ n->vs=j->vs; n->key=j->key; n->keep=j->keep; n->sep=j->sep; n->stype=j->stype; n->nosave=1;
+          n->try_bin=j->try_bin; memcpy(n->bin_path,j->bin_path,sizeof n->bin_path);
+          if(wr_push(&wq_hi,n)){ j->dup=1; s->sj2=n;
+            static int said; if(said<8){ said++; LOG("shaders: a required draw needs %016llx, compiling it in the game instead of waiting for the helper queue\n",(unsigned long long)j->key); } }
+          else free(n); } }
+      return 0; }
     struct WJob* j=s->sj; s->sj=NULL;
     if(st==1){ s->sp=j->prog; s->sps=2; pack_add_sh(j->key,s); s->uloc=j->loc[0]; free(j); return 1; }
     else { s->sp=0; s->sps=3; WARN("shader %016llx (stage %d) failed to compile: %s\n",(unsigned long long)s->hash,s->stage,j->log);
@@ -3201,6 +3243,7 @@ void r3d_draw_gl(GpuChannel* ch, int indexed, u32 topology, u32 first, u32 count
   if(g_skip_frame) return;
   if(g_lfn && !(g_draws&15)) lsfg_pump();   /* push pending generated frames out on time even mid-frame */
   if(!count) return;
+  g_draw_fullscreen= count<=6 && instances<=1;
   /* shaders */
   u64 code=((u64)r[0x582]<<32)|r[0x583];
   g_sh_ampere=ch->ampere;   /* Switch 2: shaders are Ampere SASS, shader_get lowers them with sm86.c */
@@ -3998,6 +4041,7 @@ static void warm_step(void){
     for(int j=0;j<wlo_n;){ if(__atomic_load_n(&wlo[j]->state,__ATOMIC_ACQUIRE)){ free(wlo[j]->own_vs); free(wlo[j]->own_fs); free(wlo[j]); wlo[j]=wlo[--wlo_n]; wq_done++;
         if(wq_done==wq_n) LOG("shaders: precompiled pack (%u programs)\n",wq_n); } else j++; }
     while(wlo_n<8 && wq_i<wq_n){ PackEnt* e=&wq[wq_i]; WJob* j=calloc(1,sizeof *j); j->own_vs=e->vs; j->own_fs=e->fs; j->vs=e->vs; j->fs=e->fs; j->key=e->key; j->keep=0; j->sep=e->sep; j->stype= e->stage==ST_VS? GL_VERTEX_SHADER : GL_FRAGMENT_SHADER;
+      j->use_helper= g_shp_on && g_shp_large && __atomic_load_n(&g_nworkers,__ATOMIC_ACQUIRE)>1;
       if(!wr_push(&wq_lo,j)){ free(j); break; } e->vs=e->fs=NULL; wq_i++; wlo[wlo_n++]=j; }
     return; }
   if(g_par<=0 || !g_pcache) return;

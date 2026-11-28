@@ -9,7 +9,7 @@
 #include <math.h>
 #include <mmsystem.h>  /* timeBeginPeriod (windows.h leaves it out with WIN32_LEAN_AND_MEAN) */
 
-static HWND g_hwnd; static HDC g_hdc; static HGLRC g_ctx, g_wctx[3]; static volatile int g_wnext;
+static HWND g_hwnd; static HDC g_hdc; static HGLRC g_ctx, g_wctx[10]; static volatile int g_wnext;
 static volatile int g_ww=1280, g_wh=720; static u64 keys_held; static int g_fullscreen=0, g_want_fs=1;
 static WINDOWPLACEMENT g_wp={sizeof(WINDOWPLACEMENT)};
 
@@ -444,7 +444,10 @@ int backend_gl_create(void){
   CCA cca=(CCA)wglGetProcAddress("wglCreateContextAttribsARB");
   static const int vers[4][2]={{4,6},{4,5},{4,4},{4,3}};
   for(int i=0;i<4 && !g_ctx && cca;i++){ int ca[]={0x2091,vers[i][0],0x2092,vers[i][1],0x9126,0x00000001,0}; g_ctx=cca(g_hdc,NULL,ca);
-    if(g_ctx) for(int k=0;k<3;k++) g_wctx[k]=cca(g_hdc,g_ctx,ca); }   /* shared contexts for the shader compile threads */
+    if(g_ctx){ /* shared contexts for the shader compile threads: three, up to nine on NVIDIA, where extra threads feed helper processes */
+      typedef const unsigned char* (WINAPI *GS)(unsigned); GS gs=(GS)GetProcAddress(GetModuleHandleA("opengl32.dll"),"glGetString");
+      const char* vn= gs? (const char*)gs(0x1F00) : NULL; int nw= vn && strstr(vn,"NVIDIA")? 10 : 3;
+      for(int k=0;k<nw;k++) g_wctx[k]=cca(g_hdc,g_ctx,ca); } }
   wglMakeCurrent(NULL,NULL); wglDeleteContext(tmp);
   if(!g_ctx){ fatal("Your graphics card does not support OpenGL 4.3.\nPlease update your GPU driver."); return 0; }
   wglMakeCurrent(g_hdc,g_ctx);
@@ -464,7 +467,7 @@ int backend_is_fullscreen(void){ return g_fullscreen; }
 void backend_request_quit(void){ LOG("window: quit from the menu\n"); g_quit=1; }
 
 /* each compile thread takes the next shared context */
-int backend_gl_worker_current(void){ int k=__atomic_fetch_add(&g_wnext,1,__ATOMIC_ACQ_REL); return k<3 && g_wctx[k] && wglMakeCurrent(g_hdc,g_wctx[k]); }
+int backend_gl_worker_current(void){ int k=__atomic_fetch_add(&g_wnext,1,__ATOMIC_ACQ_REL); return k<10 && g_wctx[k] && wglMakeCurrent(g_hdc,g_wctx[k]); }
 
 void backend_window_size(int* w, int* h){ *w=g_ww; *h=g_wh; }
 
