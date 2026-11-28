@@ -14,6 +14,7 @@
 #define cpu_relax() __asm__ volatile("yield")
 #endif
 __thread int t_glq_direct;
+u64 g_glq_upload_warn_ns;
 extern void* backend_gl_proc(const char*); extern int backend_gl_create(void); extern void backend_gl_swap(void); extern int backend_gl_worker_current(void);
 extern int backend_glq_ok(void);
 
@@ -438,6 +439,12 @@ void glq_stall_report(char* out, size_t cap){
 
 int glq_start(void){
   if(getenv("SWR_NO_GLQ") || !backend_glq_ok()) return 0;
+  const char* upload_ms=getenv("SWR_GL_UPLOAD_MS");
+  if(upload_ms && upload_ms[0]>='0' && upload_ms[0]<='9'){
+    char* end;
+    unsigned long ms=strtoul(upload_ms,&end,10);
+    if(!*end && ms<=60000) g_glq_upload_warn_ns=(u64)ms*1000000;
+  }
   g_q=malloc(Q_CAP+256);   /* slack so a header written at the end can't run past the buffer */ if(!g_q) return 0;
   pm_init(&g_qm); pc_init(&g_qc); pm_init(&g_dm); pc_init(&g_dc);
   if(plat_thread(gl_thread,NULL,8u<<20)) return 0;

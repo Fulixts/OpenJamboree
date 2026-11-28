@@ -10,6 +10,7 @@
 #include <string.h>
 #include <stdlib.h>
 extern __thread int t_glq_direct;          /* set on threads that talk to GL directly (GL thread, shader workers, or with the queue disabled) */
+extern u64 g_glq_upload_warn_ns;
 typedef struct { const char* name; void** real; void* q; void** pvar; } GlqEnt;
 extern const GlqEnt g_glq_tab[];
 void* glq_alloc(size_t sz, size_t extra, void (*ex)(void*));
