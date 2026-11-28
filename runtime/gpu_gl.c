@@ -1166,6 +1166,14 @@ static int g_ww; static int ww_dirty(u64 ga, u64 len, u32 since);
 static ShA sha[4096]; static u64 st_sh_fast;
 static int g_sh_bind; static u32* g_last_r3d; static u32 g_gs_input_vertices;
 static int sh_cb_read(u32 idx, u32 off, u32* out);
+/* translation inputs (shader_cache/shader_inputs_v1.bin), see warm_load */
+typedef struct { u32 idx, off, ok, val; } CbRead;
+static CbRead g_cbrec[256]; static u32 g_cbrec_n; static int g_cbrec_over;
+static int sh_cb_rec(u32 idx, u32 off, u32* out){
+  int ok=sh_cb_read(idx,off,out);
+  if(g_cbrec_n<256){ CbRead* r=&g_cbrec[g_cbrec_n++]; r->idx=idx; r->off=off; r->ok=(u32)ok; r->val= ok? *out : 0; } else g_cbrec_over=1;
+  return ok; }
+static void inputs_add(u64 id, int stage, int gs_bound, u32 ai, u32 as, u32 rtm, u32 rts, u32 gsv, const u8* code, u32 len);
 static void sh_dump_cbs(u64 h);
 static u32 g_fs_rtk, g_fs_rtm, g_fs_rts;   /* FS integer output key */
 static void aw_write(const char* path, const void* d, size_t n, int append);
@@ -1176,7 +1184,7 @@ static GLenum shader_gl_type(int stage){
 }
 
 /* common end stuff: alpha test for the FS, Y flip for the VS */
-static char* sh_post(char* src, int stage){
+static char* sh_post(char* src, int stage, int gs_bound){
   /* alpha test: discard before every return */
   if(stage==ST_FS && src && strstr(src,"swr_at.w") && !strstr(src,"out vec4 frag_color0")){ char* p=strstr(src,"void main(){"); if(p){ size_t pre=p-src;
       char* ns=malloc(strlen(src)+64); memcpy(ns,src,pre); ns[pre]=0; strcat(ns,"uniform vec4 swr_at;\n"); strcat(ns,p); free(src); src=ns; } }
@@ -1194,7 +1202,7 @@ static char* sh_post(char* src, int stage){
       while(*q2){ if(!strncmp(q2,"EmitVertex();",13)){ o+=sprintf(o,"%s",fx); q2+=13; } else *o++=*q2++; }
       *o=0; free(src); src=out; } }
   /* Y flip */
-  if(stage==ST_VS && src && !(g_last_r3d && (g_last_r3d[0x840]&1))){ char* p=strstr(src,"void main(){"); if(p){ size_t pre=p-src; char* ns=malloc(strlen(src)+512);
+  if(stage==ST_VS && src && !gs_bound){ char* p=strstr(src,"void main(){"); if(p){ size_t pre=p-src; char* ns=malloc(strlen(src)+512);
       memcpy(ns,src,pre); ns[pre]=0; strcat(ns,"uniform vec4 swr_vp;\n"); strcat(ns,p); free(src); src=ns;
       /* patch every return */
       char* out=malloc(strlen(src)*3+64); char* o=out; const char* q2=src;
@@ -1248,7 +1256,9 @@ static Sh* shader_get(u64 gva_code, int stage, u32 attr_int, u32 attr_sint){
   if(stage==ST_FS){ s->si.tex_int_mask=attr_int; s->si.tex_sint_mask=attr_sint; s->si.rt_int_mask=g_fs_rtm; s->si.rt_sint_mask=g_fs_rts; }
   else { s->si.attr_int_mask=attr_int; s->si.attr_sint_mask=attr_sint; }
   if(stage==ST_GS) s->si.gs_input_vertices=g_gs_input_vertices;
+  g_cbrec_n=0; g_cbrec_over=0; if(!amp) g_shader_cb_read=sh_cb_rec;
   char* src=shader_to_glsl(code,low_len,stage,&s->si);
+  g_shader_cb_read=sh_cb_read;
   if(amp && sinf.tex_bank>=0 && sinf.tex_bank<18){ s->si.tex_bank_set=1; s->si.tex_bank=(u8)sinf.tex_bank; }
   /* dump shaders with indirect branches (code + cbufs) for offline analysis */
   { extern int g_opt_diag; if(g_opt_diag && src && strstr(src,"uint t_ = uint(")){ static int nb; if(nb<24){ nb++; plat_mkdir("captures"); plat_mkdir("captures/failed"); char fp[200];
@@ -1261,8 +1271,12 @@ static Sh* shader_get(u64 gva_code, int stage, u32 attr_int, u32 attr_sint){
   if(s->si.unsupported && strstr(s->si.first_unsupported,"untracked")){ static int nd; if(nd<sw2_cap(8)){ nd++; char fp[200]; plat_mkdir("captures"); plat_mkdir("captures/failed");
       snprintf(fp,sizeof fp,"captures/failed/%016llx_%s.bin",(unsigned long long)h,stage==ST_VS?"vs":"fs"); aw_write(fp,code,0x10000,0);
       LOG("shader %016llx saved to %s (send it so the missing texture can be analyzed)\n",(unsigned long long)h,fp); } }
-  src=sh_post(src,stage);
+  int gs_bound= g_last_r3d && (g_last_r3d[0x840]&1);
+  src=sh_post(src,stage,gs_bound);
   if(!src) s->failed=1;
+  /* Maxwell inputs are saved so a later runtime can translate and precompile them again at startup */
+  else if(!amp && !g_cbrec_over) inputs_add(h^((u64)key2*0x9E3779B97F4A7C15ull)^((u64)stage<<56)^((u64)gs_bound<<62),stage,gs_bound,attr_int,attr_sint,
+                                         stage==ST_FS? g_fs_rtm : 0,stage==ST_FS? g_fs_rts : 0,stage==ST_GS? g_gs_input_vertices : 0,code,len);
   s->src=src; src=NULL;   /* only compiled if it isn't in the disk cache */
   { static int dump=-1; if(dump<0){ dump=getenv("SWR_DUMP_SHADERS")!=NULL; } if(dump && s->src){ char pth[256]; snprintf(pth,sizeof pth,"shader_%016llx_%d.glsl",(unsigned long long)h,stage); FILE* f=fopen(pth,"w"); if(f){ fputs(s->src,f); fclose(f);} } }
   free(src); free(tmp); free(low);
@@ -4010,37 +4024,105 @@ static void pack_add_sh(u64 key, Sh* s){
 
 typedef struct { u64 key; char* vs; char* fs; int sep; u32 stage; } PackEnt;
 
-static PackEnt* wq; static u32 wq_n, wq_i, wq_done;
+static PackEnt* wq; static u32 wq_n, wq_i, wq_done, wq_cap;
+static void wq_add(u64 key, char* vs, char* fs, int sep, u32 stage){
+  if(wq_n>=wq_cap){ wq_cap= wq_cap? wq_cap*2 : 256; wq=realloc(wq,wq_cap*sizeof *wq); }
+  wq[wq_n].key=key; wq[wq_n].vs=vs; wq[wq_n].fs=fs; wq[wq_n].sep=sep; wq[wq_n].stage=stage; wq_n++; }
+
+/* ---- translation inputs
+   the pack holds GLSL, keyed by its hash, so a runtime whose translator changed can't use it. this file keeps what the
+   translator reads instead: the guest code, the stage and the draw state it depends on. at startup each record is
+   translated again with this runtime and whatever isn't in the binary cache yet is precompiled with the pack */
+#define INPUTS_PATH "shader_cache/shader_inputs_v1.bin"
+#define INPUTS_MAGIC 0x31495753u   /* "SWI1" */
+typedef struct { u32 stage, gs_bound, ai, as, rtm, rts, gsv, nreads, len; CbRead* reads; u8* code; } InRec;
+static InRec* g_in; static u32 g_in_n, g_in_i, g_in_q, g_in_hit; static u64 g_in_ns;
+static u64* ik_keys; static u32 ik_n, ik_cap;   /* record ids already in the file */
+static int ik_has(u64 k){ if(!ik_cap) return 0; u32 i=(u32)(k^(k>>29))&(ik_cap-1); while(ik_keys[i]){ if(ik_keys[i]==k) return 1; i=(i+1)&(ik_cap-1); } return 0; }
+static void ik_put(u64 k){ if(!k) k=1; if(ik_n*2>=ik_cap){ u32 oc=ik_cap; u64* ok=ik_keys; ik_cap= oc? oc*2 : 4096; ik_keys=calloc(ik_cap,8); ik_n=0; for(u32 i=0;i<oc;i++) if(ok[i]) ik_put(ok[i]); free(ok); }
+  u32 i=(u32)(k^(k>>29))&(ik_cap-1); while(ik_keys[i]){ if(ik_keys[i]==k) return; i=(i+1)&(ik_cap-1); } ik_keys[i]=k; ik_n++; }
+
+static void inputs_add(u64 id, int stage, int gs_bound, u32 ai, u32 as, u32 rtm, u32 rts, u32 gsv, const u8* code, u32 len){
+  if(!id) id=1; if(ik_has(id) || !len || len>0x10000) return; ik_put(id);
+  u32 hd[12]={INPUTS_MAGIC,(u32)stage,(u32)gs_bound,ai,as,rtm,rts,gsv,g_cbrec_n,len,(u32)id,(u32)(id>>32)};
+  size_t n=sizeof hd+(size_t)g_cbrec_n*sizeof(CbRead)+len; u8* d=malloc(n); u8* q=d;
+  memcpy(q,hd,sizeof hd); q+=sizeof hd; memcpy(q,g_cbrec,(size_t)g_cbrec_n*sizeof(CbRead)); q+=(size_t)g_cbrec_n*sizeof(CbRead); memcpy(q,code,len);
+  aw_write(INPUTS_PATH,d,n,1); free(d); }
+
+static void inputs_load(void){
+  FILE* f=fopen(INPUTS_PATH,"rb"); if(!f) return; u32 cap=0;
+  for(;;){ u32 hd[12]; if(fread(hd,4,12,f)!=12 || hd[0]!=INPUTS_MAGIC || hd[1]>8 || hd[8]>256 || !hd[9] || hd[9]>0x10000) break;
+    InRec r; r.stage=hd[1]; r.gs_bound=hd[2]; r.ai=hd[3]; r.as=hd[4]; r.rtm=hd[5]; r.rts=hd[6]; r.gsv=hd[7]; r.nreads=hd[8]; r.len=hd[9];
+    r.reads= r.nreads? malloc(r.nreads*sizeof(CbRead)) : NULL; r.code=malloc(r.len);
+    if((r.nreads && fread(r.reads,sizeof(CbRead),r.nreads,f)!=r.nreads) || fread(r.code,1,r.len,f)!=r.len){ free(r.reads); free(r.code); break; }
+    { u64 id=(u64)hd[10]|((u64)hd[11]<<32); if(ik_has(id)){ free(r.reads); free(r.code); continue; } ik_put(id); }   /* not saved again this run */
+    if(g_in_n>=cap){ cap= cap? cap*2 : 256; g_in=realloc(g_in,cap*sizeof *g_in); } g_in[g_in_n++]=r; }
+  fclose(f);
+  if(g_in_n) LOG("shaders: %u saved shader inputs are translated and checked against the binary cache in the background\n",g_in_n); }
+
+static const InRec* g_in_cur;
+static int sh_cb_replay(u32 idx, u32 off, u32* out){
+  const InRec* r=g_in_cur; if(!r) return 0;
+  for(u32 i=0;i<r->nreads;i++) if(r->reads[i].idx==idx && r->reads[i].off==off){ if(r->reads[i].ok) *out=r->reads[i].val; return (int)r->reads[i].ok; }
+  return 0; }
+
+/* translate saved inputs for up to budget_ns on the GPU thread (the translator uses its globals) */
+static void inputs_step(u64 budget_ns){
+  u64 t0=plat_ns();
+  while(g_in_i<g_in_n && plat_ns()-t0<budget_ns){
+    InRec* r=&g_in[g_in_i++];
+    u8* code=calloc(1,0x10000); memcpy(code,r->code,r->len);
+    Sh t; memset(&t,0,sizeof t); t.stage=(int)r->stage;
+    if(t.stage==ST_FS){ t.si.tex_int_mask=r->ai; t.si.tex_sint_mask=r->as; t.si.rt_int_mask=r->rtm; t.si.rt_sint_mask=r->rts; }
+    else { t.si.attr_int_mask=r->ai; t.si.attr_sint_mask=r->as; }
+    if(t.stage==ST_GS) t.si.gs_input_vertices=r->gsv;
+    int ob=g_sh_bind; g_sh_bind= t.stage==ST_VS? 0 : t.stage==ST_GS? 3 : 4;
+    g_in_cur=r; g_shader_cb_read=sh_cb_replay;
+    char* src=shader_to_glsl(code,0x10000,t.stage,&t.si);
+    g_shader_cb_read=sh_cb_read; g_in_cur=NULL; g_sh_bind=ob; free(code);
+    src=sh_post(src,t.stage,(int)r->gs_bound);
+    free(r->code); free(r->reads); r->code=NULL; r->reads=NULL;
+    if(!src) continue;
+    t.src=src; u64 key=sh_key(&t);
+    char path[160]; snprintf(path,sizeof path,"shader_cache/%s_s%016llx.bin",g_pc_tag,(unsigned long long)key);
+    FILE* b= g_pcache>0? fopen(path,"rb") : NULL;
+    if(b){ fclose(b); g_in_hit++; free(src); continue; }
+    if(pk_has(key)){ free(src); continue; }   /* the GLSL pack already queued it */
+    pk_put(key); wq_add(key,src,NULL,1,(u32)t.stage); g_in_q++; }
+  g_in_ns+=plat_ns()-t0;
+  if(g_in_n && g_in_i==g_in_n){ LOG("shaders: %u saved shader inputs translated in %.0f ms: %u already compiled, %u queued for background compiling\n",g_in_n,g_in_ns/1e6,g_in_hit,g_in_q);
+    free(g_in); g_in=NULL; g_in_n=g_in_i=0; } }
 typedef struct { GLuint p, a, b; u64 key; } WarmJob;
 
 static WarmJob wj[6]; static int wj_n;
 
 static void warm_load(void){
-  pcache_init(); FILE* f=fopen(PACK_PATH,"rb"); if(!f) return; u32 cap=0;
+  pcache_init(); inputs_load(); FILE* f=fopen(PACK_PATH,"rb"); if(!f) return;
   for(;;){ u32 mg,a,b; u64 key; if(fread(&mg,4,1,f)!=1 || (mg!=0x4B435053 && mg!=0x33504853) || fread(&key,8,1,f)!=1) break;
     if(mg==0x33504853){ u32 st=0; if(fread(&st,4,1,f)!=1 || fread(&a,4,1,f)!=1 || a>(8u<<20)) break;
       char* src=malloc(a+1); if(fread(src,1,a,f)!=a){ free(src); break; } src[a]=0;
       if(pk_has(key) || g_worker!=1){ free(src); continue; } pk_put(key);
       char path[160]; snprintf(path,sizeof path,"shader_cache/%s_s%016llx.bin",g_pc_tag,(unsigned long long)key);
       FILE* t= g_pcache? fopen(path,"rb") : NULL; if(t){ fclose(t); free(src); continue; }
-      if(wq_n>=cap){ cap= cap? cap*2 : 256; wq=realloc(wq,cap*sizeof *wq); } wq[wq_n].key=key; wq[wq_n].vs=src; wq[wq_n].fs=NULL; wq[wq_n].sep=1; wq[wq_n].stage=st; wq_n++; continue; }
+      wq_add(key,src,NULL,1,st); continue; }
     if(fread(&a,4,1,f)!=1 || a>(8u<<20)) break;
     char* vs=malloc(a+1); if(fread(vs,1,a,f)!=a){ free(vs); break; } vs[a]=0;
     if(fread(&b,4,1,f)!=1 || b>(8u<<20)){ free(vs); break; } char* fs=malloc(b+1); if(fread(fs,1,b,f)!=b){ free(vs); free(fs); break; } fs[b]=0;
     if(pk_has(key)){ free(vs); free(fs); continue; } pk_put(key);
     char path[160]; snprintf(path,sizeof path,"shader_cache/%s_%016llx.bin",g_pc_tag,(unsigned long long)key);
     FILE* t= g_pcache? fopen(path,"rb") : NULL; if(t){ fclose(t); free(vs); free(fs); continue; }   /* already have a binary for this PC */
-    if(wq_n>=cap){ cap= cap? cap*2 : 256; wq=realloc(wq,cap*sizeof *wq); } wq[wq_n].key=key; wq[wq_n].vs=vs; wq[wq_n].fs=fs; wq[wq_n].sep=0; wq[wq_n].stage=0; wq_n++; }
+    wq_add(key,vs,fs,0,0); }
   fclose(f);
   if(wq_n) LOG("shaders: %u from the pack are precompiled in the background while you play\n",wq_n); }
 
 static WJob* wlo[16]; static int wlo_n;
 
 static void warm_step(void){
+  if(g_in_n && g_worker==1) inputs_step(2000000);   /* 2 ms a frame */
   if(g_worker==1){   /* compile thread available: give it a few low priority jobs at a time */
     for(int j=0;j<wlo_n;){ if(__atomic_load_n(&wlo[j]->state,__ATOMIC_ACQUIRE)){ free(wlo[j]->own_vs); free(wlo[j]->own_fs); free(wlo[j]); wlo[j]=wlo[--wlo_n]; wq_done++;
-        if(wq_done==wq_n) LOG("shaders: precompiled pack (%u programs)\n",wq_n); } else j++; }
-    while(wlo_n<8 && wq_i<wq_n){ PackEnt* e=&wq[wq_i]; WJob* j=calloc(1,sizeof *j); j->own_vs=e->vs; j->own_fs=e->fs; j->vs=e->vs; j->fs=e->fs; j->key=e->key; j->keep=0; j->sep=e->sep; j->stype= e->stage==ST_VS? GL_VERTEX_SHADER : GL_FRAGMENT_SHADER;
+        if(wq_done==wq_n && !g_in_n) LOG("shaders: precompiled pack (%u programs)\n",wq_n); } else j++; }
+    while(wlo_n<8 && wq_i<wq_n){ PackEnt* e=&wq[wq_i]; WJob* j=calloc(1,sizeof *j); j->own_vs=e->vs; j->own_fs=e->fs; j->vs=e->vs; j->fs=e->fs; j->key=e->key; j->keep=0; j->sep=e->sep; j->stype= e->sep? shader_gl_type((int)e->stage) : GL_VERTEX_SHADER;
       j->use_helper= g_shp_on && g_shp_large && __atomic_load_n(&g_nworkers,__ATOMIC_ACQUIRE)>1;
       if(!wr_push(&wq_lo,j)){ free(j); break; } e->vs=e->fs=NULL; wq_i++; wlo[wlo_n++]=j; }
     return; }
