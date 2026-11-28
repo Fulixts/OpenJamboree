@@ -203,11 +203,16 @@ Look Around repeatedly, move the camera across multiple spaces, and check for a 
 
 ## Cold board-entry timing
 
-Prepare a fresh `galleria-opening` replay for each build, sharing its binaries from an immutable build
-snapshot with `_work/save-library/prepare.ps1`. Use the same controls and configuration for each run.
-With `SWR_SLOW_FRAME_MS=50`, compare `performance.txt` over the 20 seconds after the board archive
-first appears in `Recomp.log`. Record the longest frame gap, counts above 50 ms, and texture work in
-the slow frames. Keep the timing logs and clean up generated caches and replay binaries after checking.
+Start each replay with the same save, controls and configuration, an empty shader cache, and shared
+binaries from an immutable build snapshot. For a Rainbow Galleria resume with the local
+`galleria-opening` checkpoint, choose the fourth slot in Mario Party's Offline Data menu.
+The first slot loads Roll 'em Raceway. Confirm that `/Archive/bd~bd05.nx.bea` opens in
+`Recomp.log` before comparing Galleria runs. For a new-party test, select the board by name.
+With `SWR_SLOW_FRAME_MS=50`, compare `performance.txt` over the 20 seconds after the archive opens.
+Record the longest frame gap, counts above 50 ms, and texture work in the slow frames. To check
+whether a queued compressed 2D upload accounts for a gap, set `SWR_GL_UPLOAD_MS=20` and compare
+its timestamp and duration in `Recomp.log` with the slow frame and watchdog lines. Keep the timing
+logs and clean up generated caches and replay binaries after checking.
 
 ## Party Plaza overview and balloon departure
 

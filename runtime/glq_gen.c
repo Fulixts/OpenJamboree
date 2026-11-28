@@ -225,7 +225,17 @@ void APIENTRY q_glTexStorage3D(GLenum target, GLsizei levels, GLenum internalfor
 typedef void (APIENTRY *T_glCompressedTexSubImage2D)(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void * data);
 T_glCompressedTexSubImage2D r_glCompressedTexSubImage2D;
 typedef struct { GLenum target; GLint level; GLint xoffset; GLint yoffset; GLsizei width; GLsizei height; GLenum format; GLsizei imageSize; const void * data; } A_glCompressedTexSubImage2D;
-static void e_glCompressedTexSubImage2D(void* p){ A_glCompressedTexSubImage2D* qa_=(A_glCompressedTexSubImage2D*)p; r_glCompressedTexSubImage2D(qa_->target, qa_->level, qa_->xoffset, qa_->yoffset, qa_->width, qa_->height, qa_->format, qa_->imageSize, qa_->data); }
+static void e_glCompressedTexSubImage2D(void* p){
+  const A_glCompressedTexSubImage2D* a=p;
+  u64 start=g_glq_upload_warn_ns ? plat_ns() : 0;
+  r_glCompressedTexSubImage2D(a->target,a->level,a->xoffset,a->yoffset,a->width,a->height,a->format,a->imageSize,a->data);
+  if(start){
+    u64 elapsed=plat_ns()-start;
+    if(elapsed>=g_glq_upload_warn_ns)
+      LOG("glq: glCompressedTexSubImage2D took %.1f ms (%dx%d mip %d, target 0x%x, format 0x%x, %d bytes)\n",
+          elapsed/1e6,a->width,a->height,a->level,a->target,a->format,a->imageSize);
+  }
+}
 void APIENTRY q_glCompressedTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void * data){ if(t_glq_direct){ r_glCompressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, imageSize, data); return; } size_t ex_=q_al16(data? (size_t)(imageSize) : 0); A_glCompressedTexSubImage2D* qa_=(A_glCompressedTexSubImage2D*)glq_alloc(sizeof(A_glCompressedTexSubImage2D),ex_,e_glCompressedTexSubImage2D); u8* d_=(u8*)(qa_+1); (void)d_; qa_->target=target; qa_->level=level; qa_->xoffset=xoffset; qa_->yoffset=yoffset; qa_->width=width; qa_->height=height; qa_->format=format; qa_->imageSize=imageSize; if(data && !q_unpack_pbo()){ size_t s_=(size_t)(imageSize); memcpy(d_,data,s_); qa_->data=(const void *)d_; d_+=q_al16(s_); } else qa_->data=data; glq_commit(); }
 typedef void (APIENTRY *T_glCompressedTexSubImage3D)(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLsizei imageSize, const void * data);
 T_glCompressedTexSubImage3D r_glCompressedTexSubImage3D;
