@@ -110,12 +110,13 @@ Remove one only after a two-player test passes without it.
 | `online_port` | `47443` | TCP port of the built-in server (the game's 443 is redirected to it). |
 | `online_stun_port` | `3478` | UDP port of the STUN responder. |
 | `online_user` | computer name | Picks this PC's account id (needed when two copies run on one PC). |
+| `nickname` | `Player` | The name other players see (the account profile's nickname, up to 31 bytes). |
 | `online_delay` | `60` | Seconds before nifm reports internet requests as accepted (`0` in tests). |
 | `online_match_size` | `4` | Players per room. |
 | `online_search_wait` | `120` | Seconds a lone search waits for a second player. Set this on the host. An existing override still applies. |
 | `online_match_gather` | `3` | Seconds to wait for more searchers once two are searching. |
-| `online_gamesync_host` | `g2122d301.lp1.p.srv.nintendo.net` | Host name the room gives for Gamesync (it resolves to the host). |
-| `online_short_alias` | `1` | `0` answers CreateGameSessionShortAlias as UNIMPLEMENTED (the game then goes on to the P2P setup, see problem 14). |
+| `online_gamesync_host` | `t-adf89f68-lp1.lp1.t.npln.srv.nintendo.net` | Host name the room gives for Gamesync (it resolves to the host). |
+| `online_short_alias` | `0` | `0` answers CreateGameSessionShortAlias as UNIMPLEMENTED (the game then goes on to the P2P setup, see problem 14); `1` answers it and the players stop before Pia. |
 | `online_relay_addr`, `online_relay_port` | empty, `0` | Pia relay server given in `docs/__gs/f` (none: players connect directly). |
 | `online_tls_debug` | `0` | mbedTLS debug level for the server. |
 | `lan_interface` | auto | The network adapter/IP to use (e.g. the ZeroTier adapter's IP). |
@@ -131,18 +132,34 @@ Remove one only after a two-player test passes without it.
 
 1. Both PCs join the same ZeroTier network; note the host's ZeroTier IP.
 2. Host: `online=1`, `online_host=` (empty). Friend: `online=1`, `online_host=<host ZeroTier IP>`.
-3. Both: `lan_interface=<own ZeroTier IP>` if the PC has more than one adapter.
-4. The friend's game needs the host's `ca.der` in its `<exe>_online/` folder.
-5. Open the host's ports above for the ZeroTier network.
+   On Windows the Esc menu's **Rede** tab sets these (online on/off, "Eu hospedo" / "Entro no PC de um amigo" with
+   the host's IP, the adapter, the nickname) and checks the certificate files. The menu is Windows-only: on Linux
+   edit the .ini.
+3. Both: `lan_interface=<own ZeroTier IP>` if the PC has more than one adapter; `nickname=<name>` (default
+   `Player`) is the name the other players see.
+4. The friend's game needs the host's `ca.der` in its `<exe>_online/` folder (the host's leaf files stay on the host).
+5. Firewall: every player's game receives Pia traffic directly on a random UDP port, so allow the game program
+   itself, not ports. Windows marks the ZeroTier network as Public: allow it on Public networks (or mark the
+   network Private). On Linux nothing is needed unless a firewall (ufw/firewalld) is on; then allow the ZeroTier
+   interface.
+6. In the game: Mario Party > Todo o mundo on both PCs within the host's `online_search_wait` (120 s).
+
+Verified on one PC with two copies on the ZeroTier IP (2026-11-28): two 25-minute runs with `_work/mash.ps1`
+playing both copies went through several rounds and minigames without a disconnect. Once the game showed
+"A conexão está instável" for a moment and went on. Not yet tried between two real PCs, and the online mode has
+never run on Linux (the Linux runtime builds in CI; a Linux PC joining as a guest needs no network libraries).
 
 ## Testing on one PC
 
 `powershell -File _work/online_pair.ps1 -Second <folder of a second copy>` runs the host here and a second copy
 (with `online_host=127.0.0.1`, `online_user=amigo`, `lan_interface=127.0.0.2` and `ca.der` in its `_online` folder),
-both in background mode (`-Foreground` for visible windows), and prints the server's matchmaking lines. The probe
+both in background mode (`-Show` keeps background mode but places both windows side by side on the secondary
+monitor, never focused, through `SWR_SHOW_AT=x,y[,w,h]`; `-Foreground` for normal windows), and prints the server's matchmaking lines. The probe
 stops pressing keys once the search starts and closes both games as soon as bex leaves the session, so a failed
 online attempt never turns into a local game. For a realistic run put both copies on a real address (the ZeroTier
-IP) with `lan_peers=` empty; 127.x addresses make Pia drop its address candidates (problem 18). The second copy must start about 10 s after
+IP) with `lan_peers=` empty; 127.x addresses make Pia drop its address candidates (problem 18). Leave
+`online_search_wait` out of both test .ini files (or above the launch delay): with an old `online_search_wait=10` the
+host's search ended before the second copy searched, and they never met. The second copy must start about 10 s after
 the first; started closer, it can freeze on the loading screen.
 
 ## Debug switches (environment variables, off unless set)
@@ -157,6 +174,7 @@ the first; started closer, it can freeze on the loading screen.
 | `SWR_DUMP_GRPC=1` with `SWR_TRACE_DYN=8a43310-8a43314,8006000-b000000` | every gRPC batch the game starts (metadata), and the status text of recent calls when a connection to the server closes |
 | `SWR_VTSLOT=got,off` | the target of a vtable slot once the object exists |
 | `SWR_ONLINE_UDP=1` | where each UDP packet the game sends goes, and its first bytes |
+| `SWR_SHOW_AT=x,y[,w,h]` | not a log: with `SWR_BACKGROUND=1`, shows the test window at that spot instead of off-screen (still unfocused, muted, keyboard and pad ignored) |
 
 Useful addresses (2.3.0): `0x8a43310` `CoreCodegen::grpc_call_start_batch`; `0x8142924`
 `bex::NetworkModule::GetResultNplnSessionRpc` (gRPC-style status of the last session operation);
@@ -186,7 +204,8 @@ outside, the cause what the investigation found.
 | 15 | Each player's `upcsid` stayed 0; nobody led the P2P group. | The field `` `upcsid` `` (backticked path) is filled by transforms on a room counter: load global `__upcsidn`, max 20000, +1, store. | Room globals for `load/store/clear_global_value`; backticks stripped from field paths. Players now get 20001, 20002. |
 | 16 | The game resolved an empty host name and Windows answered with another adapter's address. | `getaddrinfo(NULL, port)`: the game asking for its own address. | `lan.c`: an empty name resolves to the game's adapter (`lan_interface`). |
 | 17 | UDP packets (Pia header `32 ab 98 64`) went to `127.0.0.1:34343`, where nothing listens. | Pia's monitoring server (`MonitoringServerAddressResolveJob`, port 34343): telemetry, not the game traffic. | Nothing to do (harmless). |
-| 18 | Both players reach "Join End" and "2 participants", but each sees only its own Pia station; after 30 s "No station to send to" and they leave. Player 01 keeps writing its join request into `docs/__pgn/All/__stu/00` (the mailbox of player 00), and 00 never answers. | The request (`pl`, 559 bytes) carries **no address**: an empty candidate list. The one-PC test used 127.0.0.1/127.0.0.2, and Pia drops loopback addresses as candidates. With the ZeroTier address the game sent its first STUN Binding to the host. | Test on a real address (both copies on the ZeroTier IP, `lan_peers=` empty: an old `lan_peers=127.x` forces loopback mode). **Not verified yet**: the run on the ZeroTier address was not completed. |
+| 18 | Both players reach "Join End" and "2 participants", but each sees only its own Pia station; after 30 s "No station to send to" and they leave. Player 01 keeps writing its join request into `docs/__pgn/All/__stu/00` (the mailbox of player 00), and 00 never answers. | The request (`pl`, 559 bytes) carries **no address**: an empty candidate list. The one-PC test used 127.0.0.1/127.0.0.2, and Pia drops loopback addresses as candidates. With the ZeroTier address the game sent its first STUN Binding to the host. | Test on a real address (both copies on the ZeroTier IP, `lan_peers=` empty: an old `lan_peers=127.x` forces loopback mode). **Verified 2026-11-28**: with both copies on the ZeroTier IP the players exchange Pia packets (each copy binds its own UDP port, e.g. 65053 and 65178) and both games enter the same online board (round 1/15, two humans + two CPUs, the same scene on both screens). |
+| 19 | Now and then, minutes into a party, one player gets `StationLeft` for both stations at once and leaves (once 13 s after the match, once at ~6 min; two 25-minute runs had none). | Open. Both times the other copy was on a long load (white screen, `Send Pause 11`), with two games and the masher sharing one PC: most likely its Pia stopped answering for a few seconds and the peer timed out. | None yet. Check on two real PCs before digging further. |
 
 Open next: (a) the two-copy run on the ZeroTier address, then a two-PC run; (b) if Pia then asks the TURN entry for a relay (`AttachMeshJob::WaitSetupRelayAddress`), a TURN server or removing the TURN entry; (c) whether the 120 s `online_search_wait` default and the short alias need changing for real play.
 

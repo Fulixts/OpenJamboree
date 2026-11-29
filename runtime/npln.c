@@ -259,7 +259,7 @@ static void user_session_msg(PB* u, const Session* s, int i){ char nm[140]; user
 static void session_msg(PB* out, const Session* s){
   pb_str(out,1,s->name); pb_int(out,2,(u64)mm_size()); pb_int(out,3,(u64)s->nu); pb_int(out,4,s->nu<mm_size());
   pb_int(out,7,2);                                                          /* ACTIVE */
-  pb_str(out,8,ini_value("online_gamesync_host","g2122d301.lp1.p.srv.nintendo.net")); pb_int(out,9,443);
+  pb_str(out,8,ini_value("online_gamesync_host","t-adf89f68-lp1.lp1.t.npln.srv.nintendo.net")); pb_int(out,9,443);
   pb_seconds(out,10,s->born);
   if(s->propn) pb_bytes(out,11,s->props,s->propn);
   for(int i=0;i<s->nu;i++){ PB u={0}; user_session_msg(&u,s,i); pb_msg(out,12,&u); } }
@@ -303,8 +303,8 @@ static int ticket_new(int kind, const u8* q, size_t n, PB* out){
 
 static int gamesession(const char* m, const u8* q, size_t n, PB* out){
   if(!strcmp(m,"ListLatencyMeasurementServers")) return 0;                 /* none: latencies stay empty */
-  /* online_short_alias=0: answer UNIMPLEMENTED (the game then goes on without a room code) */
-  if(!strcmp(m,"CreateGameSessionShortAlias") && !atoi(ini_value("online_short_alias","1"))) return -1;
+  /* online_short_alias=0 (default, the only path verified to reach a party): answer UNIMPLEMENTED, the game goes on without a room code */
+  if(!strcmp(m,"CreateGameSessionShortAlias") && !atoi(ini_value("online_short_alias","0"))) return -1;
   if(!strcmp(m,"CreateGameSessionShortAlias")){ const u8* a; size_t an; char gs[96]="", nm[128];
     /* {parent 1, game_session_short_alias 2 {game_session 2}} -> GameSessionShortAlias {name 1, game_session 2, expire_time 3} */
     if(pb_get(q,n,2,&a,&an,NULL)) pb_getstr(a,an,2,gs,sizeof gs);

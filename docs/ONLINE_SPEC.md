@@ -346,6 +346,9 @@ Update (later on 2026-11-28): Gamesync, room documents, room counters, ICE/STUN 
 in; both players now reach "Join End" in the same room, and the open point is Pia connecting them directly. The
 problem-by-problem log and the current next steps are in `.agents/docs/online-network.md`.
 
+Update (night of 2026-11-28): with both copies on the ZeroTier IP, Pia connects the players and both games play the
+same online party (board turns, minigames, several rounds in 25-minute runs). Next: two real PCs.
+
 Not done yet: Gamesync itself (document store + the `KeepUserSession` bidirectional stream; bex reads user-session
 documents with fields `uid`, `ussid`, `ucsid`, `st`, `att`, `ltc`, `tn`), Pia traffic between the players, and the
 two-PC test over ZeroTier.

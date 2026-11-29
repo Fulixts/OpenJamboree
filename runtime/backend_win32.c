@@ -384,10 +384,13 @@ static void win_thread(void* arg){ (void)arg;
        activated, no taskbar or Alt+Tab entry. it still renders and takes posted keys, and F8 captures read the
        game's own image, so tests work while someone uses the PC */
     int x=GetSystemMetrics(SM_XVIRTUALSCREEN)+GetSystemMetrics(SM_CXVIRTUALSCREEN)+200, y=GetSystemMetrics(SM_YVIRTUALSCREEN);
-    g_hwnd=CreateWindowExA(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,"SwitchRecompWnd",g_title,WS_OVERLAPPEDWINDOW,x,y,r.right-r.left,r.bottom-r.top,NULL,NULL,hi,NULL);
+    int w=r.right-r.left, h=r.bottom-r.top;
+    /* SWR_SHOW_AT=x,y[,w,h]: same background mode, but visible at that spot (e.g. a second monitor) so a test can be watched */
+    const char* at=getenv("SWR_SHOW_AT"); int shown= at && sscanf(at,"%d,%d,%d,%d",&x,&y,&w,&h)>=2;
+    g_hwnd=CreateWindowExA(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,"SwitchRecompWnd",g_title,WS_OVERLAPPEDWINDOW,x,y,w,h,NULL,NULL,hi,NULL);
     ShowWindow(g_hwnd,SW_SHOWNOACTIVATE); ShowWindow(g_hwnd,SW_SHOWNOACTIVATE);   /* the first call can be swallowed by the launcher's show mode */
-    SetWindowPos(g_hwnd,HWND_BOTTOM,x,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE);
-    LOG("window: background mode (off-screen at %d,%d, no focus, no sound, pad and keyboard ignored)\n",x,y); }
+    SetWindowPos(g_hwnd,shown? HWND_TOP : HWND_BOTTOM,x,y,w,h,SWP_NOACTIVATE);
+    LOG("window: background mode (%s at %d,%d, no focus, no sound, pad and keyboard ignored)\n",shown?"shown":"off-screen",x,y); }
   else g_hwnd=CreateWindowA("SwitchRecompWnd",g_title,WS_OVERLAPPEDWINDOW|WS_VISIBLE,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,NULL,NULL,hi,NULL);
   RAWINPUTDEVICE rid={1,2,0,g_hwnd}; RegisterRawInputDevices(&rid,1,sizeof rid);
   g_hdc=GetDC(g_hwnd);

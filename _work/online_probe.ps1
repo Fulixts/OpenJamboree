@@ -42,12 +42,12 @@ if (-not $title) { Write-Output "no title screen after 180 s"; if (-not $p.HasEx
 Write-Output "title at $([int]($title - $t0).TotalSeconds) s"
 $si = 0; $map = $null; $stage = 0; $last = 0; $done = $false; $phase = 0; $mapA = -100; $lastA = 0
 Add-Type -AssemblyName System.Drawing
-function Take-Shot($h, $tag) {
+function Take-Shot($h, $tag) {   # shots get the copy's folder name as prefix: two copies share the shots folder
   $cap = Join-Path $dir "captures"; $before = @(Get-ChildItem "$cap\F8_*.png" -ErrorAction SilentlyContinue | ForEach-Object FullName)
   Send-Keys $h "77@100"
   for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 100
     $g = Get-ChildItem "$cap\F8_*.png" -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.FullName } | Select-Object -First 1
-    if ($g) { Start-Sleep -Milliseconds 300; $f = Join-Path $out "$tag.png"; Move-Item $g.FullName $f -Force; return $f } }
+    if ($g) { Start-Sleep -Milliseconds 300; $f = Join-Path $out ((Split-Path $dir -Leaf) + "_$tag.png"); Move-Item $g.FullName $f -Force; return $f } }
   return $null }
 # stage 0: title -> L+R until menu00.nro loads; 1: A every 3 s until menu01.nro (balloon tour) loads;
 # 2: + (skip) every 3 s until the map music; then the fixed plan2 counted from the map music

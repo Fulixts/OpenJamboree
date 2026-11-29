@@ -537,7 +537,8 @@ static int profile_disp(SvcObj* o, IpcCtx* c){
   switch(c->cmd){
     case 0: case 1: {
       if(c->cmd==0){ u64 a,s; buf_out(c,0,&a,&s); if(a){ memset(GP(a),0,s); } }
-      u8 base[0x38]; memset(base,0,sizeof base); memcpy(base,g_user_id,16); u64 ts=1600000000; memcpy(base+0x10,&ts,8); strcpy((char*)base+0x18,"Player");
+      u8 base[0x38]; memset(base,0,sizeof base); memcpy(base,g_user_id,16); u64 ts=1600000000; memcpy(base+0x10,&ts,8);
+      { extern const char* ini_value(const char*, const char*); snprintf((char*)base+0x18,0x20,"%s",ini_value("nickname","Player")); }   /* the name other players see */
       outbytes(c,base,0x38); return 0; }
     case 10: out32(c,0); return 0;
     case 11: out32(c,0); return 0;
