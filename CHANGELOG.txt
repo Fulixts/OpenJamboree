@@ -1,8 +1,14 @@
-OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - unreleased
+OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - 0.2.1 (fork Fulixts/OpenJamboree, 2026-11-29)
 
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: merged upstream up to its PR #16 (the lines below from "The Windows playtest build" down). The fork keeps
+  Esc for its in-game menu, its own SDL3 controller path and the on-disk texture cache.
+- Fork: online play between PCs over ZeroTier, no server: one PC's game hosts (Mario Party > Todo o mundo), friends
+  join it with online=1 and online_host=<host IP>. Tested with two copies on one PC; .agents/docs/online-network.md.
+- Fork: the Esc menu's Rede tab turns online on or off, picks host or join (with the host's IP), the adapter and the
+  nickname, and checks the certificate files. nickname= sets the name other players see.
 - The Windows playtest build now installs the runtime for a closed game or stages it while the game is running.
 - OpenGL uses less CPU work to unpack block-linear textures and skips a staging copy for tightly packed levels (bug 26).
 - Background tests capture screenshots only on request, cap automated bursts, and support cleaning up completed replays.
