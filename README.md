@@ -14,7 +14,7 @@
 > - **PlayStation, Xbox and Switch Pro pads natively** through SDL3 (DualSense tested).
 > - **Texture cache on disk**: ASTC textures converted for the PC are kept, so loads are much shorter from the second time.
 >
-> - **Online between PCs over ZeroTier**, no server: one player's game hosts (Mario Party > Todo o mundo). The Esc
+> - **Online between PCs over ZeroTier, Hamachi, Radmin VPN, Tailscale or the home network**, no server: one player's game hosts (Mario Party > Todo o mundo). The Esc
 >   menu's Rede tab turns it on, lists the players on the network and joins a host with "Entrar"; certificates are
 >   made by every build, nothing to copy ([`.agents/docs/online-network.md`](.agents/docs/online-network.md)).
 >
@@ -40,7 +40,7 @@ Built on **SwitchRecomp by MZ Labs** (AGPL v3), with fixes for this game. See [`
 | Menus, Party Plaza hub, tutorial, balloon tour, mode list | works |
 | Boards | all seven load and play their first turn; Mega Wiggler's Tree Party plays further (minigame and back, autosave), 55-60 FPS. Full 10-turn parties not played through yet |
 | Minigames | 107 of 112 played to the results in Minigame Bay (the other 5 are locked on the test save) |
-| Online (ZeroTier) | two copies on one PC play full online parties; not yet tried between two real PCs or on Linux. The Esc menu (Windows) lists players and joins a host; on Linux set online=1 and online_host= in the .ini |
+| Online (ZeroTier, Hamachi, Radmin, Tailscale, LAN) | two copies on one PC play full online parties; not yet tried between two real PCs, on Linux or on macOS. The adapter is picked by itself; Tailscale/WireGuard need one friend's IP in `lan_peers=`. The Esc menu (Windows) lists players and joins a host; on Linux/macOS set online=1 and online_host= in the .ini |
 | Fast-forward | F8 cycles 1x, 2x and 4x on OpenGL. Actual speed depends on the scene and hardware |
 | Motion minigames | play as one Joy-Con: press F9, then the right stick (IJKL) tilts and O shakes |
 | Dialogs, text, dice counters, character previews | render (they were clipped away before) |
