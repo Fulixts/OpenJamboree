@@ -77,14 +77,24 @@ notice) that the recompiler and every recompiled game show when they start.
   driver up to date). Linux and the Steam Deck work through Proton.
 
   Controls
-    Xbox / XInput controller: by label (Xbox A = A, B = B, X = X, Y = Y); the
-              on-screen button icons follow it. pad_buttons=1 maps by position.
+    Xbox / Nintendo Switch Pro Controller: prompts follow the active pad on OpenGL.
+              A confirms the selected Dice Block or balloon destination,
+              X opens Look Around, and Y opens Board. OpenGL shows the matching
+              positions. pad_buttons=1 forces Switch positions on any pad.
+              Install.bat supplies SDL3 for native controller detection.
     Keyboard: Arrows = D-Pad, WASD = left stick, IJKL = right stick,
               X/Space = A, Z = B, C = X, V = Y, Q = L, E = R, 1 = ZL, 3 = ZR,
-              Enter = +, Backspace = -
+              Enter = +, Backspace = -, U / O = left / right stick click
+              C opens Look Around and V opens Board.
     F1 help   F3 screenshot   F4 FPS limit 60 / unlimited   F5 diagnostic trace
-    F7 record .mp4 video   F8 full resolution PNG   F11 or Alt+Enter fullscreen
-    Hold Esc (1.5 s) to quit
+    F6 record .mp4 video (Windows)   F7 full-resolution PNG   F8 fast-forward (OpenGL)
+    F9 player 1: Pro Controller / one Joy-Con (motion minigames: right stick
+       tilts, O shakes; saved as single_joycon= in the .ini)
+    F11 or Alt+Enter fullscreen   Hold Esc (1.5 s) to quit
+
+  F8 cycles 1x, 2x and 4x. The title shows the target speed. Actual speed
+  depends on the scene and hardware. Higher speeds raise the live audio pitch.
+  The game starts at 1x by default. F6 returns to 1x and locks the speed during recording.
 
   Options (MyGame.ini, rewritten on every start with all the available keys):
     docked=1               TV mode (1080p) instead of handheld (720p)

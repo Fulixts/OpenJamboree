@@ -5,21 +5,25 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
+Last updated 2026-11-28. Keep this table current with every change (see `AGENTS.md`).
+
 | Area | State |
 | --- | --- |
 | Boot, loading screen | works |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
-| Intro movie (bq_op.mp4, H.264 via NVDEC → OpenH264) | works, 60 FPS, ~5 min, unskippable on first boot (same as console) |
+| Intro movie (bq_op.mp4, H.264 via NVDEC → OpenH264) | 60 FPS source, ~3 min 16 s, unskippable on first boot (same as console). See bug 24 for measured playback. |
 | Title screen ("Press L+R") | renders, music plays (SM_BGM_TITLE) |
 | Title screen load | **fixed** (bug 3): no stall, balloon characters no longer black |
 | Pressing L+R at the title | **fixed** (bug 4): save is created, player-count screen, Party Plaza hub |
 | Saves | `bqSaveData`, `bqSaveData2` written to `<name>_data/save/user/`; intro skippable (+) once a save exists |
 | Menus | player count, character select (3D preview), Party Plaza hub (walk, talk, Toad's tutorial), balloon tour and mode list (`menu01.nro`), party rules, opponent/board setup |
-| Boards | Mega Wiggler's Tree Party (`bd01.nro`) loads and plays: intro, dice/items/board menu, HUD, CPU turns, 55-60 FPS |
-| Minigames | work: Sandwiched (played to the result, back to the board, turn 2, autosave); practice previews of Granite Getaway, Pickin' Produce (2 vs 2), Lumber Tumble |
+| Boards | all seven load and play their first turn (section 9). Mega Wiggler's Tree Party (`bd01.nro`) plays further: intro, dice/items/board menu, HUD, CPU turns, minigame and back, autosave, 55-60 FPS. Full 10-turn parties not played through yet |
+| Minigames | **107 of 112** played from practice to the results in Minigame Bay (section 10); the other 5 are locked on the test save. Sandwiched also played inside a party, back to the board |
+| Fast-forward | The owner confirmed fast-forward works on the updated OpenGL runtime. Heavy scenes in the opening fell short of the targets |
+| Motion minigames (25) | **fixed** (bug 19): play as one Joy-Con with F9; right stick tilts, O shakes. Feel still to be checked by the owner (M10) |
 | New party | works: party rules tutorial (scroll with the D-pad), board and settings, turn order, first turn, autosave |
 | Pause menu on the board | works (Resume, exit to the balloon or plaza with its confirmation) |
-| Load hitches | gone: no frame gap over 1.5 s from boot to the board (`pause:` log lines); the board load dips to ~53 FPS for a few seconds |
+| Load hitches | OpenGL texture preparation is faster (bug 26). The tested Mega Wiggler resume route stayed below 1.5 s per frame gap. Other boards showed 2.7-7.2 s gaps on first entry (section 9). Long stalls remain open |
 | Save dates | **fixed** (bug 6): parties were dated 12/31/1969 |
 | Mode list backdrop | not reproduced: the gray panel seen there is the game's own Offline Data dialog |
 | Reading the user's dump in place | works (`game_dump=`), nothing copied |
@@ -27,11 +31,16 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 | Characters missing (Mario in character select and on the board) | **fixed** with bug 7: all previews render |
 | Title movie / attract cutscene choppy | **fixed** (bug 8): the video texture now updates every decoded picture |
 | Board spaces | **fixed** (bugs 9 and 10): the spaces along the paths show, near and far |
-| Input | keyboard via window messages, XInput controllers (by label: A confirms; `pad_buttons=1` for Switch positions) |
-| Button prompts with an Xbox pad | **fixed** (bug 11): the four-dot face-button icons point at the Xbox button to press |
-| Minigame select background | **fixed** (bug 12, workaround): the board shows behind the list instead of black |
+| Results star graph | **fixed** (bug 17) |
+| Minigame Bay sea | **fixed** (bug 18): no more black stripes |
+| Input | Windows picks the active Xbox or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. F9 switches to one Joy-Con mode |
+| Button prompts | Windows OpenGL follows the active controller for the shared face-button glyphs and balloon destination icons (bugs 11 and 22) |
+| Minigame select background | worked around (bug 12): the board shows behind the list instead of black; the real cause is open |
 | Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so) |
-| Audio | audren mixer runs (DSP-ADPCM voices, BFSTM streams); not checked by ear |
+| Audio | audren mixer runs (DSP-ADPCM voices, BFSTM streams); a stalled output device no longer freezes the game (bug 20). Not checked by ear |
+| Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
+| Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
+| Owner checks | M1-M10 and M12 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
 balloon pick Mario Party; ~2.5 min from launch. With `_work/run.ps1`: `-Keys` = `12:0x0D@500,22:0x51+0x45@500,
@@ -179,7 +188,8 @@ Keyboard (runtime defaults): arrows = D-pad, WASD = left stick, X/Space = A, Z =
   mapped by label, cells 2<->5 and 3<->4 are swapped (right<->bottom, left<->top), which is where Xbox A/B/X/Y sit.
   The letter icons already match by label. `pad_buttons=1` keeps the original sheet; a change re-uploads it. Nothing
   of the game's art is added or shipped, the cells are only moved. `SWR_NO_ICON_SWAP=1` turns it off.
-- Result: on the board turn menu "Board" (Y) shows the top dot and "Dice Block" (X) the left dot. Approach credit:
+- Initial result: the graphics followed the original Switch button assignments. Bug 22 updates the board
+  assignments and handles the balloon selector's separate confirm icon. Approach credit:
   mkw-recomp / SavageWindRecomp redraw their games' icon sheets on upload (MIT); this port only moves cells.
 
 ### Bug 12: minigame select background black (workaround)
@@ -196,6 +206,62 @@ Keyboard (runtime defaults): arrows = D-pad, WASD = left stick, X/Space = A, Z =
   copy shader is skipped (`SWR_KEEP_DRAWN_FS=<fs>` picks the shader, `0` turns it off). With it the board shows
   behind "Bonus Minigame!", the roulette list and the result banner.
 
+### Bug 13: the background test runner could close a live game (fixed)
+- The runner stopped every process named `Recomp` before launch, including an existing play session. It also
+  stopped its own process forcibly at the time limit, bypassing runtime shutdown.
+- The runner now refuses to start if Recomp is active. It requests a normal exit at the end and force-stops only
+  its test instance if the request fails or the instance is still running after five seconds. `-GameDir` lets
+  repeat tests use a separate save and configuration while reading the dump in place.
+- During the round 3 replay, a second invocation was rejected and the first test kept running. At the time limit,
+  the test process handled the close request and exited with code 0.
+
+### Bug 14: Waluigi's initial character preview can distort (fixed)
+- With Waluigi already highlighted on entry, large triangles obscure the preview across multiple frames. It
+  also occurs with a warmed shader cache and with `SWR_VB_FULLCHECK=1`. Moving right to Yoshi and back to Waluigi
+  restored the preview in the traced run.
+- The F5 captures show the distortion in the 1232x440 preview render target, before compositing. It is visible
+  after draw 31 and grows after draw 33. Both frames use vertex shader `c97c90f30af7f047`, fragment shader
+  `f21a173c54461431` and the same vertex attribute formats.
+- Reproduced on initial selection with `SWR_CS_SYNC=1`, `SWR_NO_UBO_RING=1` and `SWR_NO_GLQ=1` in separate
+  background runs. Reselecting Waluigi restored the preview in each run.
+- Paired mesh captures had identical index data for draws 31 through 33. The only differing vertex stream was
+  draw 33 slot 13, a 44-byte-stride buffer at `5bef3e600`. On initial selection, 288 of the 369 referenced
+  vertices had a finite position component with magnitude over one million, and 5 had a non-finite position
+  component. After reselection, all referenced positions were finite and their component magnitudes were below 3.
+- The GPU write log recorded three writes to that range on reselection through `cs_apply`, the shared GPU
+  buffer readback path. It recorded no overlapping writes before the distorted draw. The three writes came
+  from draws using vertex shaders `9d08ac149b01f6cc` and `3ef66eed5c63a8a4` with the empty fragment shader.
+- With `SWR_SYNC_SHADERS=1`, all three writes ran on first entry and the preview rendered correctly. While
+  shaders were pending on the default asynchronous path, those one-time draws could be skipped. The renderer
+  now uses its existing bounded shader wait for draws that write storage buffers, even when they have render targets.
+- Verified correct first-entry Waluigi previews in background tests with an empty runtime shader cache and a
+  warmed cache. Three shader compiler threads were active in both runs. The rebuilt runtime also resumed a
+  Roll 'em Raceway save and reached the turn 1 dice menu in a background replay.
+
+### Bug 15: cached shader jobs looked unfinished in compile traces (fixed)
+- Board-load triage needs to distinguish driver time spent loading a binary from time spent compiling source.
+  `SWR_CMP_LOG=1` labeled all cache attempts as binary work and omitted the completion line on cache hits.
+- The shader worker now identifies cache attempts and logs completion times for successful binary loads and
+  source compiles. This fixes the diagnostic output used to correlate worker jobs with presentation gaps.
+- The rebuilt runtime reported both completion types during the background board tests.
+
+### Bug 16: first-visit character switching can freeze on NVIDIA OpenGL (fixed on the tested Windows driver)
+- The original roster replay recorded a 1.33 s frame gap as three source shader jobs completed. Clearing only
+  the runtime shader cache did not reproduce it. Appending a diagnostic comment to those three GLSL sources
+  forced a driver cache miss and reproduced a 1.23 s gap with no required-draw wait over 20 ms in that window.
+- One in-process worker still produced a 1.09 s gap. Its trace put 756 ms into linking the fragment shader
+  (`c47f8e986c9e72e5`); the two vertex links took about 260 and 211 ms. The render context was held up during
+  compilation in another context of the same process.
+- The existing helper process isolated the compilation from rendering, but routing every job to it caused
+  multi-second pauses before the roster. Windows NVIDIA auto mode now queues separable shaders of 48 KiB
+  or more for the helper when their draws can be skipped while compiling. The first compiler worker stays
+  available for the regular queue. Explicit `shader_process=0` or `1` still selects in-process or full helper mode.
+- In a forced-cache-miss background replay, all three shaders compiled in the helper. The same switching
+  sequence stayed below 50 ms per frame gap even while the fragment shader took 856 ms. Waluigi's initial
+  preview rendered correctly and the title-to-roster replay peaked at 166 ms.
+- A clean build with an empty runtime shader cache rendered the initial Waluigi preview and resumed a
+  Roll 'em Raceway save through active turn 1 play.
+
 ### Esc quit the game on a stray press
 - Esc now has to be held 1.5 s (the window title shows "Hold Esc to quit" while it is down). Closing the window and
   Alt+F4 work as before.
@@ -209,6 +275,95 @@ Keyboard (runtime defaults): arrows = D-pad, WASD = left stick, X/Space = A, Z =
   New `[Controls] pad_buttons`: 0 (default) maps by label (Xbox A = A confirms), 1 restores the Switch positions.
   Jamboree's four-dot prompts are position glyphs; with `pad_buttons=0` they are swapped to the Xbox positions (bug 11).
 
+### Bug 17: the results star graph had no lines (fixed)
+- Owner-confirmed in the 2026-11-26 Roll 'em Raceway playthrough: the Star Graph (finale and results) showed axes
+  and grid but no line for any player. Reproduced every time from a turn-10 save (`raceway-finale` in the local save
+  library), about 7 minutes of background play to the results.
+- F5 trace: four draws, one per player, `vs=c3378efdaffd03aa fs=df003795311b14d2`, 14 vertices, topology 11 (line
+  strip with adjacency), and `result rt0: (no change)`. The vertex data was right (one point per turn). The fragment
+  shader draws an anti-aliased stroke from flat segment ends and a per-pixel position, which only a geometry shader
+  supplies, and stage 4 (geometry, `cfg=41`) was enabled.
+- The geometry shader (`6fc84d3a1da6997a`, lines adjacency in, triangle strip out) had three untranslated
+  instructions: `VMAD`, `VSETP`, `ISBERD`. They turn the input vertex number 0..3 into a vertex handle. Once they
+  were translated, the attribute loads still read vertex 0: `ALD Rd, a[Ra + off], Rv` takes the vertex in `Rv`
+  (bits 39-46), and the translator took `Ra` (bits 8-15, RZ here). Every vertex of every segment was vertex 0, so the
+  strokes had no area.
+- Fix (`shader.c`): `VMAD` and `VSETP` (byte/half selects, signedness, the `.shr7`/`.shr15` scale; fields from
+  envytools `gm107.c`), `ISBERD` default mode passes its source through, and a geometry shader `ALD` uses `Rv` as the
+  vertex (falls back to `Ra` when `Rv` is RZ, the old behaviour). The shader cache is keyed by the translated source,
+  so stale programs aren't reused.
+- Result: the graph draws its four lines (flat at 0 stars, then the bonus star step at turn 10). No other
+  untranslated instruction was left among the 709 shaders that run used.
+- A first guess (the provoking vertex, register `0x5A1`) was ruled out: the game sets it to "last", GL's default.
+
+### Bug 18: black horizontal stripes across the sea at Minigame Bay (fixed)
+- Found in the 2026-11-26 minigame review: on the Free Play pier and the minigame list, the open sea behind the pier
+  was banded with black rows, denser towards the horizon. The beach view of the same visit was clean.
+- F5 trace: the bands appear at draw `vs=01f78bc6b3571c2b fs=5c4e5aab06012d80` (the sea surface) on the 1152x648
+  scene target. Its slot 0 is the bound depth buffer (`501400000`) read through TIC format `0x0e` (G24R8) with the R
+  component UINT and the swizzle taking R: the stencil, as an integer. The shader does `texelFetch`, tests
+  `value & 0x80` and discards where it's set (stencil bit 7 masks the pier and characters out of the water).
+- Cause: GL returns the depth from a depth-stencil texture unless `DEPTH_STENCIL_TEXTURE_MODE` is `STENCIL_INDEX`,
+  and the translator declared a float sampler. The shader tested bit 7 of the depth's float bits, which flips with
+  distance: black rows wherever the bit was set.
+- Fix (`gpu_gl.c`): a depth-stencil texture read through a TIC whose first swizzle source is a UINT component is a
+  stencil read. The fragment shader key marks that slot as an integer texture (`usampler2D`), and the bind uses a
+  texture view of the depth texture with `DEPTH_STENCIL_TEXTURE_MODE = STENCIL_INDEX` (kept per texture, nearest
+  filtering). `SWR_NO_STENCIL_VIEW=1` turns it off.
+- Result: the sea renders clean on the pier and behind the minigame list. The log notes the first stencil views
+  (`gpu: depth-stencil ... read as stencil`).
+
+### Bug 19: motion minigames could not be started (fixed)
+- Found in the 2026-11-26 Minigame Bay sweep: Tilt-a-Golf, Night Lights, Hammer It Home, Twist and Sort, Shuttle
+  Scuttle, Tiny Triathlon and Pickax Dash (the second row of the "All" list) answer Play with "Use one Joy-Con to play
+  motion minigames. Change controller settings?". Yes and No both returned to the minigame card.
+- Evidence: the runtime reported controller 1 as a Pro Controller only, with a six-axis sensor fixed at rest, and
+  answered the controller applet with "1 player, controller 1" without changing anything. The game calls
+  `ShowControllerSupport` from one place (`87f4e94`) with the same arguments (1..1 players, single mode and dual both
+  allowed) at boot, on menu changes and on Yes, so the call can't tell that a motion minigame wants a Joy-Con.
+  `SWR_TRACE_FN` on the `nn::hid` six-axis functions showed the game takes handles for Handheld and JoyRight at boot
+  and reads both every frame through `GetSixAxisSensorStates`.
+- Fix (`svc_hid.c`, `kernel.c`, `backend_win32.c`): a single Joy-Con mode for controller 1. It reports style JoyRight,
+  device type right Joy-Con, single assignment, the right-connected attribute, its own button LIFO and six-axis LIFO,
+  and `IsSixAxisSensorAtRest` false. The six-axis state follows the right stick (orientation matrix, gravity,
+  angular velocity and angle, 1/60 s steps), and the right stick button adds a shake. The handheld sensor gets the
+  same motion. Turned on by F9 or `single_joycon=1`, by `SWR_SINGLE_JOYCON=1`, by `SetNpadJoyAssignmentModeSingle`
+  on controller 1, or when the game allows only single Joy-Con styles; `SetNpadJoyAssignmentModeDual` and F9 turn
+  it off. `SWR_NO_SINGLE_JOYCON=1` disables it.
+- Two things the first try got wrong, kept here: switching on every applet call that allowed single mode left the
+  title screen waiting for L+R (a right Joy-Con has none: SL/SR now stand in). Pushing the handheld sensor twice per
+  sample (at rest, then moving, same sampling number) froze the game at boot; it gets one entry per sample now.
+- Result: after switching to one Joy-Con, Tilt-a-Golf starts without the prompt. A drops the ball, the right stick tilts the board and the
+  ball rolls. Menus and an ordinary minigame (Lumber Tumble) work in this mode with the normal keys.
+
+### Bug 20: the game froze when the audio device stopped taking sound (fixed)
+- Found in the 2026-11-26 minigame sweep: during Blame It on the Crane, about 86 minutes into the session, the frame
+  rate fell from 60 to 17 and 8 FPS and then stopped. The log's hang report: "the GPU finished everything sent to
+  it (the stop is on the CPU side)"; the main thread waited on a light event that thread 86 signals, and thread 86
+  waited on the sound system. A native stack dump (`_work/stackdump.exe` + `resolve.py`) of the frozen process showed
+  the game's audio thread in `swr_audio_submit_at` (from `audren_update`), sleeping until the output queue had room,
+  and the output worker in `host_write`, waiting for the waveOut device to hand back a buffer.
+- Cause: the Windows audio device stopped consuming buffers (the likely trigger is the audio endpoint going away
+  with no one at the PC, such as a monitor with HDMI/DP audio going to sleep). Both waits had no limit, so the
+  device's stall stopped the audio thread and with it the whole game.
+- Fix (`audio.c`): a buffer the device holds 250 ms gets `waveOutReset`; still held 500 ms in, or 200 ms of write
+  errors, closes the device and opens the default one again. With no device, audio is dropped and a new one is tried
+  every 2 s. The game's side waits at most 100 ms without progress, then drops the rest of that packet. Each step
+  logs an `audio:` warning.
+- Result: `SWR_AUDIO_STALL_AT=50` (pauses the device after 50 s, a stand-in for a dead endpoint) logs "stopped
+  taking buffers, reset" 0.3 s later and the game stays at 60 FPS. The old code waits forever at that point.
+
+### Bug 21. The installed runtime still used the old hotkeys (resolved)
+
+- The owner reported that fast-forward did not engage and heard lower-pitched audio after trying the keys.
+  The log identified a November 25 build, recorded screenshots from F8, and showed smooth recording starting
+  during the session. No speed changes were logged.
+- The branch had the new shortcuts, but the prior background tests used rebuilt executables in isolated replay
+  folders. The installed game still launched the older runtime. Its F7 shortcut could start smooth recording,
+  which can slow the game clock and live audio when the host falls behind.
+- Rebuilt and installed the branch runtime with a rollback copy. Verified the installed executable in an isolated
+  background replay. F8 logged 2x, 4x and 1x in order, and F7 saved two full-resolution captures.
+
 ### Build fixes (the source as shipped didn't build with the bundled GCC 16)
 - `plat.c`: missing `#include <math.h>`; `svc_core.c`: `ipc_warn_once` used before its declaration.
 - `plat.c`: prebuilt `vp9/win/libvpx.a` calls `_setjmp`, which the UCRT import library no longer exports; a jump shim
@@ -218,26 +373,106 @@ Keyboard (runtime defaults): arrows = D-pad, WASD = left stick, X/Space = A, Z =
 - The rebuilt runtime is ~5 MB; the shipped one was ~20 MB because it also had the optional `renderer=vulkan/eden`
   libraries, whose prebuilt archives aren't in this package. `renderer=opengl` (default) is what's used.
 
+### Bug 22: Xbox board shortcuts and balloon destination prompts
+
+- The owner's board turn menu highlighted X for Dice Block and B for Look Around. A and X both opened the
+  dice. The balloon destination highlighted the right button even though Xbox A confirmed the selection.
+- The board turn menu registers an X shortcut for Dice Block in addition to the usual A selection.
+  It registers B for Look Around and Y for Board. Dice Block and Look Around use localized text with inline
+  face-button glyphs. The balloon selector uses standalone 64×64 BC4 and BC5 masks for its normal and
+  highlighted confirm icons.
+- The Windows runtime removes the extra dice shortcut and registers guest X for Look Around for either layout.
+  It patches the leading glyph in a copy of each resolved label, preserving the localized text. The hooks
+  target the v1.1.0 main and shared board module build IDs. OpenGL rotates the identified balloon masks on
+  upload so the bottom dot is filled in both states for Xbox. The Nintendo layout uses the stock texture
+  positions. Keeping the guest shortcuts and glyph codes consistent lets the prompt positions update
+  during a turn when switching controllers. `pad_buttons=1` forces Switch positions.
+- The Windows backend uses SDL3 gamepad types and recent button or deliberate stick activity to select
+  the active pad. A board replay and native SDL3 startup are separate from a physical USB/Bluetooth test.
+  If an input remapper exposes a Switch pad only as a virtual Xbox controller, the game sees the Xbox layout.
+
+### Bug 23: completed test runs accumulated too much evidence
+
+- The owner found 7,064 images in one Minigame Bay replay. That sweep captured a frame roughly every
+  1.3 seconds. The original captures stayed on disk even after evidence was collected. Replay folders
+  also kept shader caches and full copies of the locally built code DLL.
+- The runner takes screenshots only at requested milestones. Automatic screenshot schedules share a
+  per-launch budget. Background frame traces keep draw data and omit images by default.
+- Use `_work/finish-replay.ps1` to review and clear captures, caches and optional binary copies from
+  a completed replay. The original checkpoints, run saves and logs stay available.
+- The save-library replay helper supports sharing binaries from one immutable build snapshot. Each
+  replay still gets its own working save, configuration and hints.
+- A background validation run wrote one draw trace with zero images. A three-image automated budget
+  held with both schedulers enabled, and an explicit F7 request still produced a separate screenshot.
+  Opting in to F5 images restored the trace previews.
+
+### Bug 24: uneven playback during Kamek's opening island flyover
+
+- The reported forest scene is in the opening 1920×1080, 60 FPS H.264 movie. The isolated background
+  replay reached the same scene. It presented below 60 FPS even with a warm shader cache.
+- The CPU emulates VIC by converting each decoded NV12 picture to RGBA before upload. On x86-64,
+  the converter now handles eight pixels at a time with SSE2. A byte comparison against the scalar
+  path passed for both channel orders and widths from 1 to 1920.
+- Across six five-second samples ending about 27–52 seconds after launch, background OpenGL playback
+  averaged 53.9 FPS before the change and 58.5 FPS afterward on the same machine with a warm cache.
+
+### Bug 25: intermittent freeze entering Look Around
+
+- The owner's image shows Look Around active on Mega Wiggler's Tree Party, turn 2. The available
+  foreground log ended normally and did not contain a matching crash, so the cause is open.
+- An isolated Windows OpenGL replay on the same turn opened Look Around, moved the cursor and
+  returned to the turn menu repeatedly. The game closed normally. The intermittent stall remains open.
+
+### Bug 26: texture preparation during board entry
+
+- A cold-cache replay of the Rainbow Galleria checkpoint reached its board archive and recorded a 668 ms
+  gap between frames. The GPU thread spent 297 ms on texture work in that frame. That timing includes
+  more than untile work, so the full frame is tracked separately from the CPU routine.
+- The OpenGL runtime now checks the bounds of a complete GOB row segment run once and copies four
+  fixed-size segments per group. Partial groups and truncated sources still use the per-segment checks.
+  Tightly packed 2D levels now use one CPU staging allocation and avoid a second copy before upload.
+- A standalone comparison matched the previous untile routine byte for byte in 4,000 cases covering
+  both GOB layouts, depth slices, odd widths and truncated sources. On the test PC, the median of five
+  trials of 500 repeats on one 2 MiB level dropped from 87.7 ms to 49.5 ms.
+- In one matched cold-cache pair, the longest frame gap in the 20 seconds after the board archive
+  opened fell from 668 ms to 622 ms. Both runs had six gaps over 50 ms. Texture work in the slowest
+  frame was 297 ms before and 316 ms after, so the pair does not isolate a board-wide speedup.
+
 ## 3. Features added
 
+- `_work/playtest-build.ps1` builds the current Windows OpenGL checkout and updates `games/Recomp.exe` only
+  after a successful compile. It stages the executable if the game is in use and keeps one rollback copy.
+  Use `-ApplyPending` after closing the game. The developer guide describes the separate bundled launcher update.
 - `game_dump=` (new `[Game]` section in the game's `.ini`): exefs and romfs are read from the user's own extracted
   dump where it is. Saves, `sdmc` and fonts stay in `<name>_data/`. If neither `game_dump` nor `<name>_data/` has
   `exefs/main`, a folder picker asks for the dump (3 tries, then a clear error). The dump's `main.npdm` program id
   must match the recompiled code's title id.
 - `switchrecomp.py --link`: recompile without copying exefs/romfs (5.4 GB), writes `game_dump=` into the `.ini`.
+- Motion minigames (bug 19): **F9** switches controller 1 between a Pro Controller and one Joy-Con (R) held on its
+  own, saved as `single_joycon=0/1` in the `.ini`. As one Joy-Con, the right stick (IJKL keys, or the mouse in mouse
+  mode) tilts the controller up to about 60 degrees and the right stick button (**O** on the keyboard) shakes it.
+  L/R press the Joy-Con's SL/SR, and the d-pad (arrow keys) moves its stick. When the game holds it sideways (menus,
+  most minigames) the face buttons are mapped to where they sit on a sideways Joy-Con, so A stays A. F1 lists F9 and
+  the new **U/O** stick-click keys.
+
+- **F8** cycles the OpenGL fast-forward target between 1x, 2x and 4x. The window title shows the target. The runtime starts at 1x
+  by default. The setting lasts for the session. F6 returns to 1x and locks the speed until recording ends.
+  Faster speeds increase the live audio pitch. Guest rendering still runs on every game frame, while OpenGL
+  window updates are paced at about 60 per second during fast-forward. Heavy scenes can run below the target.
 
 ## 4. Diagnostic switches added
 
 | Env var | Effect |
 | --- | --- |
 | `SWR_DRAW_SYNC=1` (with `SWR_NO_GLQ=1`) | `glFinish` after every draw, logs each draw and the slow ones |
-| `SWR_CMP_LOG=1` | logs each shader program compile start/finish with its time |
+| `SWR_CMP_LOG=1` | logs shader worker jobs. `try binary` is a cache attempt. Completion labels distinguish binary loads from source compiles |
 | `SWR_IPC_LOG=1` | logs every IPC call and result except hid/audio/nvdrv |
 | `SWR_TRACE_DYN=lo-hi,clo-chi` (hex) | logs each function in `[lo,hi)` the first time it's called through the dispatch table from a return address in `[clo,chi)` (calls between modules, e.g. `boot.nro` → main, main → sdk) |
 | `SWR_OPEN_CONTEXT_USER=1` | acc:u0 131 answers with the user again (pre-bug-4 behaviour) |
 | `SWR_BRX_DUMP=1` | with `no LDC found`, lists the 64 instructions before the BRX |
 | (always) `shader: BRX at ...` | why a jump table couldn't be resolved |
 | (always) `pause: N s without a new image` | every gap over 1.5 s between frames (loads, stalls), with its length |
+| `SWR_SLOW_FRAME_MS=50` | report frame gaps over 50 ms in `performance.txt`, with time since launch, frame number, GPU-thread work and shader queue depth. Default is 120 ms, up to 300 reports per run |
 | `SWR_TRACE_TIME=1` | logs every time service call (clock, time zone, shared memory) |
 | `SWR_TRACE_FN=addr,...` | (existing) now also shows the 16 bytes at the first argument after the call, for out pointers |
 | `SWR_INPUT_UNFOCUSED=1` | keys posted to the window count while it isn't in front (`run.ps1` sets it) |
@@ -250,16 +485,29 @@ Keyboard (runtime defaults): arrows = D-pad, WASD = left stick, X/Space = A, Z =
 | `SWR_TRACE_TEX=1` | F5 traces also save a thumbnail of every sampled RT at each draw (`dNNNN_texK.ppm`) |
 | `SWR_PROBE_FS=<fs>[,<rt addr>]` | after each draw with that fragment shader, log the average colour of its target (and of the given RT) |
 | `SWR_WATCH_RT=<w>x<h>` | log what happens to RTs of that size: created, parked, revived, cleared (with the clear's registers), dropped, freed; `SWR_WATCH_RT_TRACE=1` traces the frame after a second clear in one frame |
-| `SWR_NO_ICON_SWAP=1` | keep the game's button icon sheets as they are (bug 11) |
-| `SWR_BACKGROUND=1` | background test mode: the window sits past the right edge of all monitors, is never activated, has no taskbar or Alt+Tab entry; sound is silenced (still sent to the device so audio timing is unchanged); the real pad, mouse and keyboard are ignored, only posted keys count. F8 captures and logs work as usual. `run.ps1` sets it unless `-Foreground` |
+| `SWR_NO_ICON_SWAP=1` | disable position transforms for the button icon sheets and balloon confirm mask (bugs 11 and 22) |
+| `SWR_BACKGROUND=1` | background test mode: the window sits past the right edge of all monitors, is never activated, has no taskbar or Alt+Tab entry; sound is silenced (still sent to the device so audio timing is unchanged); the real pad, mouse and keyboard are ignored, only posted keys count. F7 captures and logs work as usual. `run.ps1` sets it unless `-Foreground` |
+| `SWR_SPEED=1`, `SWR_SPEED=2` or `SWR_SPEED=4` | startup fast-forward target on OpenGL, for scripted tests. Invalid values use 1x |
 | `SWR_MUTE=1` | silence only, everything else as normal |
+| `SWR_SHOT8_EVERY=N[@s[,max]]` | an F7 capture every N presented frames, optionally from s seconds after the first frame and up to max captures (default 40, also subject to the shared screenshot budget) |
+| `SWR_SHOT8_FLAG=N` | while `burst.flag` exists in the game folder, an F7 capture every N presents within the shared screenshot budget |
+| `SWR_TEST_SHOT_LIMIT=N` | total automated F7 captures per launch (default 12, 0 to disable, maximum 3,000). Manual F7 and runner milestones still work |
+| `SWR_TRACE_EVERY=N[@s[,max]]` | an F5 trace every N presents from s seconds, up to max (default one trace) |
+| `SWR_TRACE_IMAGES=0/1` | omit or enable F5 image dumps. Background tests omit them by default. Draw logs, shaders and constant buffers are retained |
+| (F5 trace) | line draws also list the line widths, the shader stage registers and the first 16 vertices' float attributes; every draw lists the provoking vertex |
+| `SWR_AUDIO_STALL_AT=<s>` | test: pause the Windows audio device once after s seconds, to check that a stalled device doesn't freeze the game (bug 20) |
+| `SWR_SINGLE_JOYCON=1` / `SWR_NO_SINGLE_JOYCON=1` | start controller 1 as one Joy-Con / never switch to it (bug 19) |
+| `SWR_TRACE_FN_EVERY=N` | with `SWR_TRACE_FN`, also log every Nth call with the 0x60 bytes its first argument points to (sensor states). `SWR_TRACE_FN` now also logs each new return address after the first 8 calls |
+| (log) `hid:` | controller applet calls with their arguments and caller chain, single Joy-Con mode on/off, Joy-Con hold type |
+| `SWR_NO_STENCIL_VIEW=1` | read depth-stencil textures as depth even when the TIC asks for the stencil (pre-bug-18) |
 | `SWR_KEEP_DRAWN_FS=<fs>` / `0` | which copy shader protects its RT from a clear later in the frame (bug 12); 0 = off |
 | `_work/sdis.py <sh_*.bin>` | rough listing of a dumped shader (word index = `case N` in the GLSL, guards, CC tests) |
 | (F5 trace) | each draw also lists scissor, clip control, depth bias, stencil function, vertex attribute formats; a skipped target-less draw lists its targets, stream-out state and storage writes and dumps its vertex shader |
 
-Tools in `_work/`: `run.ps1` (launch, screenshots through the runtime's F8 capture, keys posted to the game
-window with `Q+E` chords and `vk@ms` holds, kill; it sets `SWR_INPUT_UNFOCUSED=1`, and a desktop capture of the GL
-window comes out black; runs in background mode unless `-Foreground` is given), `fn.sh` (print the generated C of one function), `dynsym.py`
+Tools in `_work/`: `run.ps1` launches in the background unless `-Foreground` is given. It posts keys to the game
+window with `Q+E` chords and `vk@ms` holds, uses the runtime's F7 capture for screenshots, and requests a normal exit
+when time is up. It refuses to start while Recomp is running. Use `-GameDir` for a separate test install that links
+the dump in place and uses its own save directory. Other tools include `fn.sh` (print the generated C of one function), `dynsym.py`
 (symbolize `SWR_TRACE_DYN` output), `build.py`
 (rebuild the runtime, ~30 s), `stackdump.c` + `resolve.py` (every host thread's stack, symbolized), `glcompile.c`
 (compile one GLSL file on the real driver and time it), `syms.py` (search the dump's symbol tables), `thr.py`
@@ -322,26 +570,142 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-11-28 | Rainbow Galleria, cold board entry | Baseline and updated background replays opened the board; the longest frame gap fell in this pair, with six gaps over 50 ms in both. | exact untile output and faster CPU routine verified; repeat board timing before attributing a change (bug 26) |
+| 2026-11-28 | Kamek's opening flyover | Matched background runs averaged 53.9 and 58.5 FPS over the sampled opening segment before and after the conversion change. | improvement measured (bug 24) |
+| 2026-11-28 | Hot-Air Balloon | The open destination prompt moved its confirm dot between bottom and right after a layout change. Mock pads exercised SDL3 layout selection, drift, the Switch override and detach/reattach. | background OpenGL and automated input checks passed. Physical controller handoff pending (bug 22) |
+| 2026-11-28 | Mega Wiggler's Tree Party, turn 2 | Repeatedly opened and exited Look Around from Mario's turn menu and moved the cursor between spaces. | no freeze reproduced (bug 25) |
+| 2026-11-27 | Hot-Air Balloon | Mario Party and Minigame Bay showed the bottom dot with the Xbox layout. A opened Mario Party. On return from the board, the highlighted confirm dot moved between bottom and right as the layout changed. | Passed in background OpenGL (bug 22). |
+| 2026-11-27 | Mega Wiggler's Tree Party, turn 2 | Background input opened Dice Block with A, Look Around with X, and Board with Y. B left the turn menu open and backed out of Look Around. A still confirmed the Items row. Captures showed the bottom, left, and top dots on the turn menu. | Passed with scripted guest input (bug 22). Physical Xbox check pending (M12). |
+| 2026-11-27 | Owner fast-forward trial | F8 saved screenshots and smooth recording started on the November 25 executable. | old runtime replaced (bug 21). The owner confirmed fast-forward worked after launching the updated executable |
+| 2026-11-27 | Windows/OpenGL hotkeys | The remapped keys saved an F5 trace, an F6 recording and two F7 PNGs. F6 returned the game to 1x. F8 cycled the speed before and after recording. F9 switched controller 1 to one Joy-Con and back. | background smoke check passed |
+| 2026-11-27 | Windows/OpenGL opening, isolated Minigame Bay save | Background 1x, 2x and 4x runs completed and full-resolution captures showed some progression gains at the faster settings. Heavy sections stayed around 42-50 guest presents/s across all three targets. A scripted run cycled the speed through all three speeds, captured an F5 trace at 4x, and saved a video recording with 0 dropped frames and 0 lost audio packets. | controls and diagnostics verified. Full target progression and audible transitions remain open |
+| 2026-11-27 | Raceway, turn 2 | A 4x-target background replay resumed the board, advanced the Jamboree Buddy tutorial and completed CPU actions without a stall report. Before board entry, a lighter scene reached 107 guest presents/s with 60 window swaps/s. | board CPU turn smoke check passed. Exact turn speed still needs matched runs |
+| 2026-11-27 | Cold Front, inside the Raceway party | The 4x-target replay started the minigame from practice, awarded coins and returned to turn 3. The speed cycled back through all three speeds during the next board turn. | minigame and return to board smoke check passed. Mid-minigame speed changes remain to test |
 | 2026-11-25 | board prompts | four-dot icons showed Switch positions with an Xbox pad | fixed (bug 11) |
 | 2026-11-25 | minigame select | black background instead of the board | worked around (bug 12), cause open |
 | 2026-11-25 | anywhere | a stray Esc closed the game | changed: hold 1.5 s |
-| 2026-11-25 | character select | moving between characters quickly can stutter; the newly loaded animated character sometimes looks glitched for a split second | open (owner's playtest) |
-| 2026-11-25 | board, general play | small lag spikes now and then | open (owner's playtest); needs `pause:` log lines and an F5 trace at a spike |
-| 2026-11-25 | resume screen | the party in progress shows 12/31/1969 | to check: the save may predate the bug 6 fix |
+| 2026-11-26 | character select | rapid switching hit a 1.33 s frame gap alongside three roughly 1.29 s shader compiles. The same input schedule on a warmed cache had no reported gap over 50 ms during switching. Waluigi's preview distorted on entry in both runs. | preview distortion and the reproduced NVIDIA hitch are fixed (bugs 14 and 16) |
+| 2026-11-26 | board load and general play | first board load had a 449 ms frame on the installed runtime and a 468 ms frame on the rebuilt runtime. The latter included 141 ms of texture work and 47 ms of shader work on the GPU thread. | load hitch reproduced. The rest of the frame and the reported spikes during ordinary play are still open |
+| 2026-11-26 | resume screen | the existing turn-2 party shows 12/31/1969 on the rebuilt runtime | matches the legacy save behavior in bug 6. The stored date belongs to party creation and is retained on resume |
 | 2026-11-25 | resuming a party | a few white frames (~2 s) between "Continue?" and the board | to check against the console (probably the load fade) |
-| 2026-11-25 | minigame practice | "-/+ Start!" needs - and + held; the script's taps stay on the practice screen | expected; see hold inputs |
-| 2026-11-24 | board | a waiting player on a far space looked see-through | open |
+| 2026-11-26 | Granite Getaway | on the practice screen, a 1.6 s scripted Plus and Minus chord started the actual minigame. The replay reached the outdoor bridge section. | scripted start verified. Return to the board and physical controller input still need a check |
+| 2026-11-26 | board | a waiting player on a far space looked see-through in an earlier playtest. Mario rendered opaque in the sampled turn-2 view across the mushroom platforms. | exact camera and position from the report still need a reproduction |
+| 2026-11-26 | results (Raceway, owner-reviewed) | Star Graph empty: no player lines, in the finale and on the results screen | fixed (bug 17) |
+| 2026-11-26 | board turn start (owner-reviewed) | big see-through character (Waluigi, Peach) over the board, see-through karts | frame by frame (capture every 2nd frame): a crossfade from the previous player's shot to the next player's, 20 frames (0.33 s), ending clean. Looks like the game's own transition caught mid-way; owner to compare with the console |
+| 2026-11-26 | turn banner (owner-reviewed) | "Your turn" bars show without their text; a highlighted Bowser-space row ("Lose 15 coins") lost its text | frame by frame: the bars slide in for ~10 frames, then the text types in over ~6 frames. Caught mid-animation; owner to compare. The Bowser-space row is not checked yet |
+| 2026-11-26 | finale (owner-reviewed) | "Congratulations!" drawn with letters missing ("n rat ations!") | open: a burst over the finale is still to be taken (letters may pop in one by one) |
+| 2026-11-26 | Boo steal (owner-reviewed) | Boo see-through with Waluigi in a bubble during the steal; should be solid | probably the same crossfade (the frame also shows the board doubled); not captured frame by frame yet |
+| 2026-11-26 | transitions (owner-reviewed) | fully white frames before minigames and after a duel | frame by frame: before a minigame an iris closes to white, the screen stays white ~1.1 s while the minigame loads, then fades in; after practice a 0.4 s fade through white. Load time may make the white hold longer than on the console |
+
+### Owner manual checks (open)
+
+The owner is checking these by hand. Results go back into the table above.
+Review images are in `_work/save-library/review-2026-11-26` (local only, not committed).
+
+| # | Check | What to compare | Owner result |
+| --- | --- | --- | --- |
+| M1 | Star Graph (finale and results) | player lines draw on both screens after bug 17 | pending |
+| M2 | Turn change | the console blends the old player's shot into the next player's for about 1/3 s (see-through characters and karts), rather than cutting | pending |
+| M3 | Boo steal | Boo and the bubbled character stay solid; the see-through look is only a short blend | pending |
+| M4 | Turn banner | bars slide in empty first, then the text types in | pending |
+| M5 | Bowser Space menu | the highlighted row ("Lose 15 coins") keeps its text | pending |
+| M6 | Finale | "Congratulations!" shows all letters once its animation ends | pending |
+| M7 | Minigame transitions | the iris closes to white and stays white about 1.1 s while the minigame loads; after practice a 0.4 s fade through white | pending |
+| M8 | Jr.'s Jauntlet | the arena floor has horizontal scanlines over its pictures (screen effect?) | pending |
+| M9 | Rewards screen | the area below the header is plain black | pending |
+| M10 | Motion minigames | with F9 (one Joy-Con) the right stick tilts and O shakes; do the 25 motion games feel playable? | pending |
+| M11 | Fast-forward audio | Check pitch and continuity at 1x, 2x and 4x during play and when switching back to 1x. | Owner confirmed fast-forward worked after launching the updated executable (bug 21) |
+| M12 | Xbox and Switch board and balloon buttons | Switch between physical Xbox and Switch Pro pads while each menu is open. Check A for Dice Block or the balloon destination, X for Look Around, and Y for Board. | pending |
 
 ## 8. Next steps
-1. Board: a waiting player (Mario, on a space further down the path) looked see-through. Check whether that's the
-   game's own fade or a rendering bug.
-2. Plaza overview: the paving around the fountain looks noisy from far away (reported; likely the texture's lower
-   mips, ASTC decoded to BC3 on GPUs without ASTC). Not reproduced yet: needs the first-visit plaza tour.
-3. Character select: switching characters quickly stutters and the new model can flash glitched for a frame (new
-   models and shaders load on demand). Log `pause:` lines and shader compiles (`SWR_CMP_LOG=1`) while cycling.
+Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session produces a matching stall log.
+1. Record the results of owner checks M1-M10 and M12 in the playtest log (section 7).
+2. First-entry board stalls (2.7-7.2 s, section 9) and small lag spikes during play: use `SWR_SLOW_FRAME_MS=50` and
+   match frame timestamps to asset loads. For the reproducible board load hitch, investigate the time outside the
+   GPU-thread categories before tuning texture work.
+3. Full 10-turn parties through the results screen, and board-specific events on all seven boards.
 4. Bug 12's real cause (why the console keeps the snapshot copy), then drop the workaround.
-5. Small lag spikes during play: catch one with `pause:` lines and an F5 trace.
-6. More minigames and the other boards; a full 10-turn party to the results.
+5. Board: a waiting player (Mario, on a space further down the path) looked see-through. Check whether that's the
+   game's own fade or a rendering bug.
+6. Plaza overview: the paving around the fountain looks noisy from far away (reported; likely the texture's lower
+   mips, ASTC decoded to BC3 on GPUs without ASTC). Not reproduced yet: needs the first-visit plaza tour.
 7. Hold-to-start ("-/+ Start!" in minigame practice) and other hold inputs with a real pad.
 8. Why the hints rebuild is slower (see above) before using it; audio by ear, performance on long sessions.
-9. Packaging: fold `get_gxx.py` into `tool/get_deps.py`, make `--link` the tool's default, add CHANGELOG lines.
+9. Packaging: fold `get_gxx.py` into `tool/get_deps.py`, make `--link` the tool's default, and a release check that
+   no file in the package came from the dump. `CHANGELOG.txt` has an OpenJamboree section, kept current per change.
+10. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
+    turn and in an active minigame. See `docs/handoff/fast-forward.md`.
+
+## 9. Board coverage
+
+Background Party Rules smoke tests on Switch 1 v1.1.0 with an isolated save. The first pass checked board entry,
+intro dialogue, the turn HUD, spaces and movement. Full parties and later board events remain open.
+The game has seven boards. Western Land, Mario's Rainbow Castle and King Bowser's Keep require Silver, Gold and
+Diamond Player Rank, respectively. [Nintendo's board guide](https://www.nintendo.com/au/games/nintendo-switch/super-mario-party-jamboree/)
+The locked-board run used a local test build that exposed the three boards on the isolated save and ran the
+reveal scenes. This covers the board paths after availability checks. Normal achievement progression remains untested.
+
+| Board | Confirmed path | Findings |
+| --- | --- | --- |
+| Mega Wiggler's Tree Party | Resume, turn 1 and exit to the balloon | Existing coverage includes autosave and a minigame return |
+| Rainbow Galleria | New party, turn 1 dice and walking, exit, new save slot dated correctly | Up to 7.2 s without a new frame during first entry. A later run with warmed shader caches had no gap over 1.5 s on entry |
+| Goomba Lagoon | New party, turn 1 CPU dice and walking, exit, new save slot dated correctly | Up to 4.6 s without a new frame during board entry |
+| Roll 'em Raceway | New party, opening, turn 1 CPU kart movement and coin result | Up to 4.8 s without a new frame during board entry |
+| Western Land | Reveal, new party, first CPU movement and Lucky Space roulette | Up to 2.7 s without a new frame during board entry. The slowest source shader job in that window took 1.83 s |
+| Mario's Rainbow Castle | Reveal, new party, autosave, turn 1 player dice and walking, exit | Up to 4.6 s without a new frame during board entry |
+| King Bowser's Keep | Reveal, new party, Impostor Bowser introduction, turn 1 CPU dice and walking, Creepy Dice Block result | Up to 4.2 s without a new frame during board entry |
+
+On Rainbow Galleria, the stall sample caught the host GL thread in `glCompressedTexSubImage2D` with about
+32 MB of queued calls and 14 guest fence writes held behind a compute readback. The timeout released the
+held writes. Roll 'em Raceway also logged the compute readback timeout. Both boards resumed rendering.
+This identifies where the load stalled in those samples. The cause of the slow driver call is still open.
+
+A follow-up Rainbow Galleria resume used identical save copies and empty runtime shader caches. During the first
+20 seconds after opening the board archive, the longest frame gaps were 522 ms with the default configuration
+and 498 ms with `SWR_DRV_EXCL=1`. Each run recorded six gaps over 50 ms and none over 1.5 s. This resume test
+did not reproduce the multi-second pause from new-party entry. The default driver configuration stays in use.
+
+Later runs started a new Rainbow Galleria party with an empty runtime shader cache, both directly and after
+resuming and exiting Mega Wiggler's Tree Party in the same process. The largest recorded frame gaps during
+entry were 545 ms and 573 ms, respectively. Texture work on the GPU thread accounted for 267 ms and 298 ms of
+those frames. The transition replay ran for about 41 seconds after opening the Galleria archive and logged no
+pause over 1.5 s. The original 7.2 s stall remains open.
+
+## 10. Minigame coverage
+
+Minigame Bay, Free Play, "All" list, 2026-11-26/27, background mode with CPU opponents on Easy and the test
+player pressing A only when the screen waits. The sweep captured a frame about every 1.3 s. The local evidence
+at `_work/save-library/evidence/mg/NNN` now keeps representative frames for each tested game and the full
+sequences for Hot Cross Blocks (6), Luigi Rescue Operation (64) and Jr.'s Jauntlet (72).
+Index = position in the 14 x 8 list.
+
+- **Played to the results: 107 of 112.** The other 5 (indices 73-77) are still locked ("?") on the test save.
+- **Pro Controller, 82 games:** every one reached its results menu (or, for 1-player challenges, its score screen)
+  with nothing missing or broken in the captures. Luigi Rescue Operation (64) hit the script's 5.5 minute limit:
+  it's a room-by-room puzzle the idle test player never solves, and it rendered normally throughout.
+- **Motion minigames, 25 games, played as one Joy-Con (bug 19):** Tilt-a-Golf, Night Lights, Hammer It Home,
+  Twist and Sort, Shuttle Scuttle, Tiny Triathlon, Pickax Dash, Arch Rivals, Income Stream, Dorrie Pedal-Paddle,
+  Robo Arm Wrestle, Coin Corral, Fast Fishing, Roll with It, Rosalina's Radical Race, and the ten cooking games
+  (Soup Troupe, Parfait the Course, Whisk Cream, Spread 'n Butter, Short-Stack Chef, Burger Builders, Footlong
+  Frenzy, Copycat Curry, En Barb!, On the Beet). All started, ran and finished. Their motion input (the right
+  stick) was checked by hand only in Tilt-a-Golf.
+- Bugs found and fixed on the way: the sea at Minigame Bay (bug 18), motion minigames (bug 19), and a game-wide
+  freeze when the audio device stalled, hit about 86 minutes into the session (bug 20).
+
+For the owner to compare with the console (not known to be wrong):
+- Jr.'s Jauntlet (72): the arena floor shows horizontal scanlines over its pictures. It reads like a screen effect.
+- Hot Cross Blocks (6): with four CPUs one round lasted 5+ minutes.
+- The Rewards / achievement screen: plain black below its header.
+
+## 11. Fork notes: merging upstream (drewkellar/OpenJamboree)
+
+This fork (Fulixts/OpenJamboree) merges upstream's `main` from time to time. Where both changed the same thing, the
+fork's version stays. Merge of 2026-11-28 (upstream up to PR #16):
+- Taken from upstream: fast-forward (F8, OpenGL), the shortcut remap (F6 record, F7 full-resolution PNG, F8 speed,
+  F9 one Joy-Con), single Joy-Con mode for motion minigames, IJKL/UO keys, balloon prompt icons for Xbox layout,
+  less CPU work preparing textures (packed 2D levels skip a copy), stencil views, the NVIDIA shader helper process,
+  the audio stall fix, shader and capture fixes, the test tools, and docs.
+- Kept from the fork: Esc opens the in-game menu (upstream: hold Esc 1.5 s to quit), pads read through the fork's
+  SDL3 path (upstream's `pad_win32.c` stays in the tree but is not built), the on-disk texture cache combined with
+  upstream's texture upload change.
+- Fork test scripts (`online_probe.ps1`, `run_any.ps1`) now capture with F7, since F8 changes the speed.

@@ -36,7 +36,7 @@ grouped the players, the game's own peer-to-peer layer (Pia) connects them direc
 | `runtime/online_stub.c` | Used instead of `online.c`/`npln.c` when the network libraries are not built. |
 | `tools/build_net_libs.py` | Builds mbedTLS 3.6.8 and nghttp2 1.71 as static libraries into `runtime/{mbedtls,nghttp2}/{win,lin}/` (not committed). `setup.py` calls it. |
 | `nxloader.py` (`BUILTIN_PATCHES`) | Patches to the 2.3.0 `main` applied at recompile time (see below). |
-| `_work/online_probe.ps1` | Drives one copy of the game from the title screen to the online mode in background mode (reads the screen from F8 shots). `-Continue` keeps pressing A into matchmaking. |
+| `_work/online_probe.ps1` | Drives one copy of the game from the title screen to the online mode in background mode (reads the screen from F7 shots). `-Continue` keeps pressing A into matchmaking. |
 | `_work/online_pair.ps1` | Runs two copies at once (host here, guest in another folder) for two-player tests on one PC. |
 
 ## Flow, as the game does it

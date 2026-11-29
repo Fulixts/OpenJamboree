@@ -84,6 +84,8 @@ __pycache__/
 *.pdb
 tool/pylib/
 Lossless.dll
+lib/SDL3-LICENSE.txt
+lib/_downloads/
 
 # ---- per-user settings (the tracked SwitchRecomp.ini is the template) ----
 *.ini
@@ -96,6 +98,9 @@ _work/*
 !_work/*.sh
 !_work/*.c
 _work/*.orig
+!_work/save-library/
+_work/save-library/*
+!_work/save-library/prepare.ps1
 
 # ---- images and media (screenshots of the game) ----
 *.png

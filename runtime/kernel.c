@@ -71,12 +71,37 @@ static void kobj_signal_nl(KObj* o){ for(int i=0;i<o->nwait;i++) wake(o->waiters
 
 void kobj_signal(KObj* o){ pm_lock(&g_klock); kobj_signal_nl(o); pm_unlock(&g_klock); }
 
-/* call with the lock held. 1 = woken, 0 = timeout */
+typedef struct TimedWait TimedWait;
+struct TimedWait {
+  PCond* cv;
+  TimedWait *next, **link;   /* previous next pointer, or the list head */
+};
+static TimedWait* timed_waits;
+
+/* Call with the lock held. A zero deadline means an infinite wait. */
+static int sleep_until_nl(KThread* t, u64 end){
+  if(!end){
+    while(!t->woken) pc_wait(&t->cv,&g_klock,-1);
+    return 1;
+  }
+
+  TimedWait wait={&t->cv,timed_waits,&timed_waits};
+  if(wait.next) wait.next->link=&wait.next;
+  timed_waits=&wait;
+  while(!t->woken){
+    u64 now=swr_wait_clock();
+    if(now>=end) break;
+    u64 speed=(u64)swr_speed();
+    pc_wait(&t->cv,&g_klock,(i64)((end-now+speed-1)/speed));
+  }
+  *wait.link=wait.next;
+  if(wait.next) wait.next->link=wait.link;
+  return t->woken;
+}
+
 static int sleep_nl(KThread* t, i64 timeout){
-  if(timeout<0){ while(!t->woken) pc_wait(&t->cv,&g_klock,-1); return 1; }
-  u64 end=plat_ns()+(u64)timeout;
-  while(!t->woken){ u64 now=plat_ns(); if(now>=end) return 0; pc_wait(&t->cv,&g_klock,(i64)(end-now)); }
-  return 1; }
+  return sleep_until_nl(t,timeout<0? 0 : swr_wait_clock()+(u64)timeout);
+}
 
 /* ============================================================ events */
 static int ev_sig(KObj* o){ return ((KEvent*)o)->signaled; }
@@ -92,6 +117,13 @@ void kevent_clear(KEvent* e){ pm_lock(&g_klock); e->signaled=0; pm_unlock(&g_klo
 
 /* ============================================================ threads */
 static KThread* g_threads[256]; static int g_nthreads;
+
+/* Wake condition variables to recalculate deadlines without completing the guest waits. */
+void kernel_speed_changed(void){
+  pm_lock(&g_klock);
+  for(TimedWait* wait=timed_waits;wait;wait=wait->next) pc_signal(wait->cv);
+  pm_unlock(&g_klock);
+}
 KThread* kthread_cur(void){ return (KThread*)tls_thread; }
 
 static void kthread_set(void* t){ tls_thread=t; }
@@ -356,15 +388,14 @@ static u32 svc_wait_sync(KThread* t, u64 hptr, u32 n, i64 timeout, u32* out_idx)
   pm_lock(&g_klock);
   for(u32 i=0;i<n;i++){ objs[i]=h_get_nl(hs[i]); if(!objs[i] || !objs[i]->is_signaled){ pm_unlock(&g_klock); if(!objs[i]){ static u32 nw; if(nw++<20 || !(nw&0xFFFF)) WARN("WaitSynchronization: invalid handle %x (%u times)\n",hs[i],nw); } return R_BADHANDLE; } }
   if(t->cancel){ t->cancel=0; pm_unlock(&g_klock); return R_CANCELLED; }
-  u64 end= timeout<0? 0 : plat_ns()+(u64)timeout;
+  u64 end=timeout<0? 0 : swr_wait_clock()+(u64)timeout;
   for(;;){
     for(u32 i=0;i<n;i++) if(objs[i]->is_signaled(objs[i])){ *out_idx=i; pm_unlock(&g_klock); return 0; }
-    if(timeout==0){ pm_unlock(&g_klock); return R_TIMEOUT; }
-    i64 rem=-1; if(timeout>0){ u64 now=plat_ns(); if(now>=end){ pm_unlock(&g_klock); return R_TIMEOUT; } rem=(i64)(end-now); }
+    if(timeout==0 || (end && swr_wait_clock()>=end)){ pm_unlock(&g_klock); return R_TIMEOUT; }
     /* n==0 is a plain sleep that CancelSynchronization ends (nn::os MultiWait with only user objects) */
     t->woken=0; t->wait_kind=1; t->wait_name= n? objs[0]->name : "sleep"; t->wait_timeout=timeout;
     for(u32 i=0;i<n;i++) waiter_add(objs[i],t);
-    sleep_nl(t,rem);
+    sleep_until_nl(t,end);
     for(u32 i=0;i<n;i++) waiter_del(objs[i],t);
     t->wait_kind=0;
     if(t->cancel){ t->cancel=0; pm_unlock(&g_klock); return R_CANCELLED; }
@@ -579,6 +610,14 @@ static void guest_backtrace(CPU* c){
    turns this off */
 static void hle_ctrl_support(CPU* RESTRICT c, u64 entry){ (void)entry;
   u64 info=c->x[0]; if(info>=AS_BASE && info<AS_SIZE){ u32 v[2]={1,0}; memcpy(GP(info),v,8); }   /* playerCount=1 (+pad), selectedId=No1 */
+  /* ControllerSupportArg header: min/max players, take over, left justify, permit dual, single mode, ... a request
+     for single mode (motion minigames) turns No1 into one Joy-Con, as the player would on the console */
+  { u64 arg=c->x[1]; if(arg>=AS_BASE && arg<AS_SIZE-32){ extern void hid_set_single(int); u8 h[32]; memcpy(h,GP(arg),32);
+      static int said2; if(said2<40){ said2++;
+        u64 cs[4]={0,0,0,0}; u64 fp=c->x[29]; for(int i=0;i<4 && fp>=AS_BASE && fp<AS_SIZE-16 && !(fp&7);i++){ cs[i]=gr64(fp+8); fp=gr64(fp); }
+        LOG("hid: ShowControllerSupport players %d..%d, single mode %d, permit dual %d, from %llx < %llx < %llx < %llx < %llx, arg %02x%02x%02x%02x %02x%02x%02x%02x\n",(i8)h[0],(i8)h[1],h[5],h[4],(unsigned long long)c->x[30],
+          (unsigned long long)cs[0],(unsigned long long)cs[1],(unsigned long long)cs[2],(unsigned long long)cs[3],h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7]); }
+      if(h[5] && !h[4]) hid_set_single(1); } }   /* single allowed and dual not: the player has to hold one Joy-Con */
   c->x[0]=0; c->pc=c->x[30];   /* return like RET: callers check pc == their return address */
   static int said; if(!said){ said=1; LOG("hid: ShowControllerSupport answered by the runtime (1 player, controller 1)\n"); } }
 
@@ -612,6 +651,80 @@ static int nvrm_trace_on(void){ static int v=-1; if(v<0) v= getenv("SWR_TRACE_OF
    memory pools and window textures come after the driver's, they were cut off at 6) */
 static int nvrm_cap(const char* nm){ int os=!strncmp(nm,"NvOsDrv",7); if(strstr(nm,"ErrorNotification")) return 4; return nvrm_trace_on()? (os? 400 : 150) : (os? 40 : 6); }
 static int guest_ok(u64 a, u64 n){ MemBlock b; if(a<0x10000) return 0; mem_query(a,&b); return b.state!=MS_FREE && a+n<=b.addr+b.size; }
+
+#ifdef _WIN32
+/* Jamboree v1.1.0 uses a shared board cursor. Keep its normal A selection and
+   change only the two shortcuts registered by the turn menu. */
+static GuestFn jamboree_set_shortcut, jamboree_set_label, jamboree_set_string;
+static u64 jamboree_board_base, jamboree_set_string_pc;
+
+static void jamboree_board_shortcut(CPU* c, u64 entry){
+  /* The board commands use the same guest buttons for all layouts. The input
+     backend and icon renderer translate those buttons to the active positions. */
+  u64 caller=c->x[30]-jamboree_board_base;
+  if(caller==0x3902D4 && c->x[1]==4) c->x[1]=0;  /* Dice Block: normal A selection */
+  if(caller==0x390408 && c->x[1]==2) c->x[1]=4;  /* Look Around: X instead of B */
+  jamboree_set_shortcut(c,entry);
+}
+
+static int jamboree_label_is(u64 view, const char* name){
+  size_t len=strlen(name);
+  if(!guest_ok(view,16) || gr64(view+8)!=len) return 0;
+  u64 label=gr64(view);
+  return guest_ok(label,len) && !memcmp(GP(label),name,len);
+}
+
+static void jamboree_board_label(CPU* c, u64 entry){
+  u64 pane=c->x[0], label=c->x[1], lr=c->x[30];
+  u16 from=0, to=0;
+  if(jamboree_label_is(label,"bd00_pl_dice")){ from=0xE002; to=0xE000; }
+  if(jamboree_label_is(label,"bd00_pl_ctrl_display")){ from=0xE003; to=0xE002; }
+  jamboree_set_label(c,entry);
+  if(!from || c->pc!=lr || !guest_ok(pane+168,16)) return;
+
+  /* Copy the resolved UTF-16 text, preserving the translation. SetString copies
+     the temporary view to the layout; the shared message table stays untouched. */
+  enum { MAX_TEXT_BYTES=512 };
+  u64 begin=gr64(pane+168), end=gr64(pane+176);
+  if(end<=begin || end-begin>MAX_TEXT_BYTES || (end-begin)%2 || !guest_ok(begin,end-begin)) return;
+  u16 glyph;
+  memcpy(&glyph,GP(begin),sizeof glyph);
+  if(glyph!=from) return;
+  u64 sp=c->x[31], size=end-begin, scratch=sp-((size+16+15)&~15ull);
+  if(!guest_ok(scratch,sp-scratch)) return;
+  gw64(scratch,scratch+16);
+  gw64(scratch+8,size/2);
+  memcpy(GP(scratch+16),GP(begin),size);
+  memcpy(GP(scratch+16),&to,sizeof to);
+  c->x[31]=scratch; c->x[0]=pane; c->x[1]=scratch; c->x[30]=lr;
+  jamboree_set_string(c,jamboree_set_string_pc);
+  if(c->pc==lr) c->x[31]=sp;
+}
+
+static void jamboree_board_pad_install(void){
+  if(g_title_id!=0x0100965017338000ull) return;
+  static const u8 main_id[]={0x5a,0x7a,0x58,0x26,0x8e,0x5f,0x21,0x48,0x83,0x52,0x61,0x41,0xdb,0xe4,0xbf,0x2e,0xd2,0xcc,0xc6,0x91};
+  static const u8 board_id[]={0x78,0xc3,0x74,0x74,0x2e,0x6b,0x77,0x84,0xae,0x98,0xe4,0x0f,0x0a,0x74,0x98,0x14,0xf7,0x2b,0xd5,0x6f};
+  u64 main_base=0, board_base=0;
+  for(u32 i=0;i<g_mod->nmods;i++){
+    const SwrModInfo* m=&g_mod->mods[i];
+    if(!strcmp(m->name,"main") && !memcmp(m->build_id,main_id,sizeof main_id)) main_base=m->base;
+    if(!strcmp(m->name,"romfs/nro/NX_Release/bd01.nro") && !memcmp(m->build_id,board_id,sizeof board_id)) board_base=m->base;
+  }
+  if(!main_base || !board_base) return;
+  u64 shortcut_pc=board_base+0xF0EEC, label_pc=main_base+0x20FF60, string_pc=main_base+0x20FF38;
+  GuestFn* shortcut=&g_disp[(shortcut_pc-g_code_lo)/4], *label=&g_disp[(label_pc-g_code_lo)/4];
+  GuestFn set_string=g_disp[(string_pc-g_code_lo)/4];
+  if(!*shortcut || !*label || !set_string) return;
+  jamboree_board_base=board_base;
+  jamboree_set_shortcut=*shortcut;
+  jamboree_set_label=*label;
+  jamboree_set_string=set_string;
+  jamboree_set_string_pc=string_pc;
+  *shortcut=jamboree_board_shortcut;
+  *label=jamboree_board_label;
+}
+#endif
 /* NvRmMem handles the driver made (NvRmMemHandleAllocAttr) and the memory they cover: a window texture whose pool
    reads back handle 0 gets the handle of the memory it sits in */
 #define NMH_MAX 1024
@@ -673,8 +786,19 @@ static void hle_fn_trace(CPU* RESTRICT c, u64 entry){
   int k=-1; for(int i=0;i<g_ntf;i++) if(g_tf[i].a==entry){ k=i; break; }
   if(k<0){ c->x[0]=0; c->pc=c->x[30]; return; }
   u64 a0=c->x[0], a1=c->x[1], a2=c->x[2], a3=c->x[3], lr=c->x[30];
+  /* past the first 8 calls, a call from a return address not seen before is still logged (once each, up to 400):
+     a rare call site (a menu, a prompt) shows up even when the function also runs every frame */
+  { static u64 seen[400][2]; static int ns; int s2=0; for(;s2<ns;s2++) if(seen[s2][0]==entry && seen[s2][1]==lr) break;
+    if(s2==ns && ns<400){ seen[ns][0]=entry; seen[ns][1]=lr; ns++; if(g_tf[k].n>=8) g_tf[k].n=7; } }
   if(g_tf[k].n<8) LOG("trace: %llx(%llx, %llx, %llx, %llx) from %llx called\n",(unsigned long long)entry,(unsigned long long)a0,(unsigned long long)a1,(unsigned long long)a2,(unsigned long long)a3,(unsigned long long)lr);   /* a call that never returns still shows */
   g_tf[k].f(c,entry);
+  /* SWR_TRACE_FN_EVERY=N: also log every Nth call, with the first 0x60 bytes the first argument points to (an
+     out struct such as a sensor state) */
+  { static int every=-1; if(every<0){ const char* e=getenv("SWR_TRACE_FN_EVERY"); every= e? atoi(e) : 0; }
+    static u32 cnt[TF_MAX]; if(every>0 && ++cnt[k]%every==0 && a0>=0x1000000ull && a0<(1ull<<39)){ u32 w[24]; memcpy(w,GP(a0),sizeof w);
+      LOG("trace: %llx(%llx, %llx, %llx, %llx) call %u -> %llx: %08x %08x %08x %08x | %08x %08x %08x %08x %08x %08x %08x %08x %08x | %08x %08x %08x %08x %08x %08x %08x %08x %08x | %08x %08x\n",
+        (unsigned long long)entry,(unsigned long long)a0,(unsigned long long)a1,(unsigned long long)a2,(unsigned long long)a3,cnt[k],(unsigned long long)c->x[0],
+        w[0],w[1],w[2],w[3],w[4],w[5],w[6],w[7],w[8],w[9],w[10],w[11],w[12],w[13],w[14],w[15],w[16],w[17],w[18],w[19],w[20],w[21],w[22],w[23]); } }
   if(g_tf[k].n<8 && ++g_tf[k].n){
     /* the first argument is often an out pointer (PosixTime*, CalendarTime*...): show the 16 bytes it holds now */
     u64 o0=0, o1=0; int outp= a0>=0x1000000ull && a0<(1ull<<39) && !(a0&7); if(outp){ memcpy(&o0,GP(a0),8); memcpy(&o1,GP(a0+8),8); }
@@ -787,6 +911,9 @@ void hle_install(void){
     int with_info= strstr(nm,"ShowControllerSupport") && strstr(nm,"ControllerSupportResultInfo");
     g_disp[(a-g_code_lo)/4]= with_info? hle_ctrl_support : hle_ctrl_other; n++;
     LOG("hle: %s at %llx\n",nm,(unsigned long long)a); }
+#ifdef _WIN32
+  jamboree_board_pad_install();
+#endif
   if(g_nhl) LOG("hle: %d sead::ExpHeap functions run under one lock (threads that share a core on the switch run at once here)\n",g_nhl);
   (void)n; }
 
@@ -912,7 +1039,17 @@ static void swr_svc_(CPU* c, u32 imm){
     if(n->state==0) kthread_start(n); x[0]=0; return; }
   case 0x0A: svc_exit_thread(t); return;
   case 0x0B: { i64 ns=(i64)x[0]; t->sleep_lr=x[30]; t->sleep_n++; memcpy(t->sleep_x,x,sizeof t->sleep_x);
-    if(ns<=0) plat_yield(); else plat_sleep_ns(ns); return; }
+    if(ns<=0) plat_yield(); else {
+      /* Keep the high-resolution timer for short sleeps. Recheck long sleeps across speed changes. */
+      u64 now=swr_wait_clock(), end=now+(u64)ns;
+      while(now<end){
+        u64 speed=(u64)swr_speed();
+        u64 left=(end-now+speed-1)/speed;
+        plat_sleep_ns((i64)(left>16666667ull? 16666667ull : left));
+        now=swr_wait_clock();
+      }
+    }
+    return; }
   case 0x0C: { KThread* n=(KThread*)h_get_type((u32)x[1],KO_THREAD); if(!n){ x[0]=R_BADHANDLE; return; } x[0]=0; x[1]=(u32)n->prio; return; }
   case 0x0D: { KThread* n=(KThread*)h_get_type((u32)x[0],KO_THREAD); if(!n){ x[0]=R_BADHANDLE; return; } n->prio=(int)(u32)x[1]; x[0]=0; return; }
   case 0x0E: { KThread* n=(KThread*)h_get_type((u32)x[2],KO_THREAD); if(!n){ x[0]=R_BADHANDLE; return; } x[0]=0; x[1]=(u32)n->ideal; x[2]=n->affinity; return; }

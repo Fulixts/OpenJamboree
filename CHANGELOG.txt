@@ -1,3 +1,34 @@
+OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - unreleased
+
+Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
+docs/JAMBOREE_PORT.md under the bug number.
+
+- The Windows playtest build now installs the runtime for a closed game or stages it while the game is running.
+- OpenGL uses less CPU work to unpack block-linear textures and skips a staging copy for tightly packed levels (bug 26).
+- Background tests capture screenshots only on request, cap automated bursts, and support cleaning up completed replays.
+- Save-library replays can share a build's binaries while keeping independent saves and logs.
+- Windows OpenGL prompts follow the active Xbox or Nintendo Switch Pro Controller, including the balloon selector (bug 22).
+- Speed up the intro movie's video color conversion on x86-64 (bug 24).
+- Xbox board controls use A for Dice Block, X for Look Around, and Y for Board, with matching OpenGL prompts (bug 22).
+- The balloon destination prompt highlights the Xbox A position with the default layout (bug 22).
+- The README explains how to identify an older runtime when testing fast-forward.
+- Playtest shortcuts now use F6 for video, F7 for full-resolution PNGs, and F9 for one Joy-Con.
+- Press F8 on OpenGL to cycle the fast-forward target between 1x, 2x and 4x for playtesting.
+- Audio: a sound device that stops taking buffers is reset or reopened instead of freezing the game (bug 20).
+- Motion minigames: F9 makes player 1 one Joy-Con; the right stick tilts it, O shakes it (bug 19).
+- Minigame Bay: the sea no longer shows black stripes; depth-stencil textures are read as stencil when asked (bug 18).
+- Results: the Star Graph draws its player lines (bug 17).
+- Character select: first-visit switching no longer freezes on NVIDIA OpenGL; Waluigi's preview no longer distorts
+  (bugs 14, 16).
+- Background test mode for scripted runs: off-screen, unfocused, muted, owner's input ignored (bug 13).
+- Xbox button prompts point at the right button; Xbox A confirms; hold Esc 1.5 s to quit (bug 11).
+- Minigame select shows the board behind the list instead of black (bug 12, workaround).
+- Board spaces render: flow instructions test their condition codes; target-less storage draws run (bugs 9, 10).
+- Dialogs, text, dice counters and characters show (depth clamp); title movie at full rate (bugs 7, 8).
+- Saves are dated correctly (bug 6). No freeze boarding the balloon or loading the title; L+R at the title works
+  (bugs 3-5). No white screen after the loading screen (bug 1).
+- game_dump= / --link: the game runs from the user's own dump in place, nothing copied.
+
 Switch2Recomp 0.4.1 - MZ Labs
 
 - Install.bat and Install.sh work again: the release builds were missing the tool folder (get_deps.py).

@@ -60,9 +60,17 @@ tool/build_tool_linux.sh SwitchRecomp.bin  # Linux tool
 ```
 
 A game folder holds `<Game>` (or `<Game>.exe`), which is a copy of the runtime, plus `<Game>_code.so` /
-`<Game>_code.dll` (the recompiled game), `<Game>_data/`, `<Game>.ini` and `<Game>.log`. **To test a runtime
-change on a game, copy the new runtime over the game's executable** and keep the same name. The tool's
-"Update all games" does that for every game. Windows Explorer sometimes renames the copy; check the name.
+`<Game>_code.dll` (the recompiled game), `<Game>_data/`, `<Game>.ini` and `<Game>.log`.
+
+For a local Windows playtest, run `_work/playtest-build.ps1` from the source checkout you want to test.
+A successful build updates `games/Recomp.exe` when the game is closed and keeps the previous executable
+at `games/.playtest/Recomp.rollback.exe`. If the game is running, close it and run
+`_work/playtest-build.ps1 -ApplyPending` to apply the staged build without recompiling. Use `-GameDir`
+for an isolated install. The script changes only the runtime and its update files.
+
+The launcher’s **Update all games** copies its packaged runtime from `bin/`. Use the playtest build command
+for source-branch builds, since the bundled runtime can be older. Use `_work/build.py <output>` to build an
+isolated runtime without updating a game.
 
 Packaging (what the release has):
 - Windows zip: the whole `SwitchRecomp` folder, without `gcc/`, `python/`, `games/*/*` and `__pycache__`.
@@ -129,7 +137,8 @@ Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESS
 | `captures/traces/N/` | game folder, after **F5** | One frame, fully listed (section 5) |
 | `captures/rt_*.ppm`, `screenshot_*.ppm` | after F5 | The render targets and the presented image |
 
-Useful keys in game: **F5** trace of the next frame, **F1** settings, **F7** record video, **F11** fullscreen.
+Press **F5** for a trace of the next frame, **F6** to record on Windows, **F7** for a full-resolution PNG, or
+**F8** to cycle fast-forward on OpenGL. **F1** opens settings and **F11** toggles fullscreen.
 
 Useful `.ini` options (the game's `.ini` lists them all with comments): `shadows`, `resolution`, `loop_limit`,
 `driver_exclusive`, `shader_thread`, `shader_process`, `memory_gb`, `log=2` (verbose), `diag=1`.
@@ -141,7 +150,53 @@ ones used most: `SWR_NO_IMG_LEVEL`, `SWR_IMG_LEVEL_2D_ONLY`, `SWR_NO_CUBE_MIPGEN
 
 ---
 
+### Keeping test artifacts small
+
+Run `_work/run.ps1` without `-ShotList` for input, performance and log checks. For a visual
+check, request a few milestones with `-ShotList '36,70'`. For minigames, choose
+practice, active play and results when each phase needs evidence.
+
+Automated F7 schedules and `burst.flag` share a limit of 12 captures per launch
+(`SWR_TEST_SHOT_LIMIT`). Set it to 0 to disable them or raise it for a targeted frame-by-frame
+reproduction. Explicit F7 presses and `-ShotList` still work. `SWR_TRACE_EVERY` defaults to
+one trace when enabled. Specify a larger maximum only for a problem that needs repeated traces.
+
+#### Sharing replay binaries
+
+Keep one immutable binary snapshot per build you still need to replay. A replay can use hard links to
+that snapshot's `Recomp.exe` and `Recomp_code.dll` when both directories are on the same NTFS volume.
+Create a new snapshot directory for a rebuild so existing replays continue to use their original binaries.
+Avoid linking to a working executable or DLL that a build might overwrite.
+
+Keep a separate working save for every replay because the game autosaves. Logs, settings, and
+`Recomp.hints` also belong to the individual replay. For a cold-load test, give the replay its own
+empty shader cache. Restore the original start point by preparing a fresh replay from its named checkpoint.
+
+The save-library helper can stage hard links from a prepared build snapshot. Supply the snapshot
+directory, which must contain both binaries and its replay configuration (`Recomp.ini`).
+
+```powershell
+$replay = _work/save-library/prepare.ps1 -Checkpoint raceway-turn-02 -RuntimeDir $snapshot -ShareBinaries
+```
+
+Once a dated replay is complete, keep the small set of evidence needed for review and record the
+result in the port notes. Move selected screenshots into the evidence folder to avoid storing them twice.
+Preview and clear generated artifacts by replay name. The script
+keeps logs and saves, including text traces within the capture directory. Pass `-Binaries` when
+the replay's copied executable and code DLL can be removed too. A fresh replay can be prepared from
+the original checkpoint. For other isolated copies under `_work`, supply their directory with
+`-GameDir` instead of a dated replay name.
+
+```powershell
+_work/finish-replay.ps1 -Replay minigame-bay-20261127-001232143
+_work/finish-replay.ps1 -Replay minigame-bay-20261127-001232143 -Binaries -Apply
+```
+
 ## 5. Reading an F5 trace
+
+Background F5 traces retain the draw log, shader files and constant-buffer data. Image dumps
+are off by default in background mode. Set `SWR_TRACE_IMAGES=1` for a targeted pixel comparison
+or an offline replay that needs texture images. Foreground F5 keeps its image dumps by default.
 
 `captures/traces/1/trace.txt` lists every operation of one frame in order:
 - `#N CLEAR ...`: clears (target address, color, depth, layer).
