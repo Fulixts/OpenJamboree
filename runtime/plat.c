@@ -455,7 +455,11 @@ void pm_lock(PMutex* m){ pthread_mutex_lock(&m->l); }
 
 void pm_unlock(PMutex* m){ pthread_mutex_unlock(&m->l); }
 
+#ifdef __APPLE__   /* no pthread_condattr_setclock: timed waits use the relative wait, which isn't moved by clock changes */
+void pc_init(PCond* c){ pthread_cond_init(&c->c,NULL); }
+#else
 void pc_init(PCond* c){ pthread_condattr_t a; pthread_condattr_init(&a); pthread_condattr_setclock(&a,CLOCK_MONOTONIC); pthread_cond_init(&c->c,&a); }
+#endif
 
 void pc_signal(PCond* c){ pthread_cond_signal(&c->c); }
 
@@ -463,6 +467,9 @@ void pc_broadcast(PCond* c){ pthread_cond_broadcast(&c->c); }
 
 int pc_wait(PCond* c, PMutex* m, i64 ns){
   if(ns<0){ pthread_cond_wait(&c->c,&m->l); return 0; }
+#ifdef __APPLE__
+  { struct timespec r={ns/1000000000,ns%1000000000}; return pthread_cond_timedwait_relative_np(&c->c,&m->l,&r)==ETIMEDOUT; }
+#endif
   struct timespec ts; clock_gettime(CLOCK_MONOTONIC,&ts); u64 t=(u64)ts.tv_sec*1000000000ull+ts.tv_nsec+(u64)ns;
   ts.tv_sec=t/1000000000ull; ts.tv_nsec=t%1000000000ull;
   return pthread_cond_timedwait(&c->c,&m->l,&ts)==ETIMEDOUT; }
@@ -499,15 +506,58 @@ int g_ww_ok;
 
 int plat_ww_collect(u8* base, u64 size, void (*cb)(u64)){ (void)base; (void)size; (void)cb; return -1; }
 
+#ifdef __APPLE__
+/* Apple Silicon maps 16 KB pages, the guest works in 4 KB ones. g_sub keeps one byte per 4 KB page (1 = committed) of
+   the one reserved range, so a host page is only dropped when none of its 4 KB pages is still in use, and a 4 KB page
+   that is released inside a host page still in use is zeroed (a later commit must read zero, as on the Switch).
+   callers hold the memory lock (mem.c), so the table needs no lock of its own */
+#define MAP_FIXED_NOREPLACE 0   /* without it mmap takes the address as a hint: plat_identity_early checks the result */
+static u8* g_sub_base; static u64 g_sub_size; static u8* g_sub; static u64 g_hp;
+static void sub_init(u8* base, u64 size){
+  g_hp=(u64)sysconf(_SC_PAGESIZE); g_sub_base=base; g_sub_size=size;
+  void* t=mmap(NULL,size>>12,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0); g_sub= t==MAP_FAILED? NULL : (u8*)t; }
+static int sub_ok(u8* p, u64 size){ return g_sub && p>=g_sub_base && size<=g_sub_size && (u64)(p-g_sub_base)<=g_sub_size-size; }
+static u8* hp_lo(u8* p){ return (u8*)((uintptr_t)p&~(g_hp-1)); }
+static u8* hp_hi(u8* p){ return (u8*)(((uintptr_t)p+g_hp-1)&~(g_hp-1)); }
+static int hp_used(u8* h){ for(u64 o=0;o<g_hp;o+=0x1000) if(g_sub[(u64)(h+o-g_sub_base)>>12]) return 1; return 0; }
+u8* plat_vm_reserve(u64 size){ void* p=mmap(NULL,size,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0); if(p==MAP_FAILED) return NULL; sub_init((u8*)p,size); return (u8*)p; }
+/* read-only only on host pages fully inside the range: a neighbouring 4 KB page in the same host page stays writable */
+void plat_vm_readonly(u8* p, u64 size){ u8* a=hp_hi(p); u8* b=hp_lo(p+size); if(a<b) mprotect(a,(u64)(b-a),PROT_READ); }
+/* commit rounds out to host pages: the extra 4 KB pages were zero and stay zero until committed themselves */
+int plat_vm_commit(u8* p, u64 size){
+  if(!size) return 0;
+  u8* a=hp_lo(p); u8* b=hp_hi(p+size); if(mprotect(a,(u64)(b-a),PROT_READ|PROT_WRITE)) return -1;
+  if(!sub_ok(p,size)) return 0;
+  /* a 4 KB page not committed yet inside a host page already in use was writable: clear what a stray write left */
+  for(u8* q=(u8*)((uintptr_t)p&~0xFFFull); q<p+size; q+=0x1000){ u8* f=&g_sub[(u64)(q-g_sub_base)>>12];
+    if(!*f && hp_used(hp_lo(q))) memset(q,0,0x1000); *f=1; }
+  return 0; }
+void plat_vm_decommit(u8* p, u64 size){
+  if(!size) return;
+  if(!sub_ok(p,size)){ u8* a=hp_hi(p); u8* b=hp_lo(p+size); if(a<b) mmap(a,(u64)(b-a),PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED|MAP_NORESERVE,-1,0); return; }
+  u8* lo=(u8*)((uintptr_t)p&~0xFFFull); u8* hi=p+size;
+  for(u8* q=lo; q<hi; q+=0x1000) g_sub[(u64)(q-g_sub_base)>>12]=0;
+  /* host pages with no 4 KB page left get a fresh zero mapping (MADV_DONTNEED doesn't zero on macOS); only the
+     released 4 KB pages of a host page still in use are zeroed, so a big release never touches memory it frees */
+  for(u8* h=hp_lo(p); h<hi; h+=g_hp){
+    if(!hp_used(h)){ mmap(h,g_hp,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED|MAP_NORESERVE,-1,0); continue; }
+    for(u8* q=h; q<h+g_hp; q+=0x1000) if(q>=lo && q<hi) memset(q,0,0x1000); } }
+#else
 u8* plat_vm_reserve(u64 size){ void* p=mmap(NULL,size,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0); return p==MAP_FAILED? NULL : (u8*)p; }
 
 void plat_vm_readonly(u8* p, u64 size){ mprotect(p,size,PROT_READ); }
 int plat_vm_commit(u8* p, u64 size){ return mprotect(p,size,PROT_READ|PROT_WRITE); }
+void plat_vm_decommit(u8* p, u64 size){ madvise(p,size,MADV_DONTNEED); mprotect(p,size,PROT_NONE); }
+#endif
 /* renderer=vulkan (the NVN layer): the game's addresses become the host's. Linux keeps the exe and libraries far above
    128 GB, so the range is normally free; MAP_FIXED_NOREPLACE never takes over a mapping that is there */
 int plat_identity_early(void){
   extern int g_identity_mem; const char* gb=getenv("SWR_GPU"); const char* id=getenv("SWR_IDMEM");
   if(id? !atoi(id) : !(gb && !strcmp(gb,"nvn"))) return 0;
+#ifdef __APPLE__
+  /* the guest range overlaps __PAGEZERO and the dyld shared cache: there is no identity mode on macOS */
+  WARN("memory: renderer=vulkan's identity mapping is not available on macOS: normal mode\n"); return 0;
+#endif
   void* a=mmap((void*)AS_BASE,AS_SIZE-AS_BASE,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED_NOREPLACE,-1,0);
   if(a!=(void*)AS_BASE){ if(a!=MAP_FAILED) munmap(a,AS_SIZE-AS_BASE); fatal("Could not reserve the game's addresses (%llx-%llx) for renderer=vulkan.",(unsigned long long)AS_BASE,(unsigned long long)AS_SIZE); }
   /* page 0 zeroed, as in the normal mode: games read NULL+offset and expect 0. Linux only allows it when
@@ -516,8 +566,6 @@ int plat_identity_early(void){
     if(z!=(void*)0){ if(z!=MAP_FAILED) munmap(z,0x10000); WARN("memory: page 0 can't be mapped (vm.mmap_min_addr is not 0): a game that reads through a NULL pointer will crash; run  sudo sysctl vm.mmap_min_addr=0  to allow it\n"); }
     else LOG("memory: page 0 mapped (NULL reads give 0)\n"); }
   g_identity_mem=1; return 1; }
-
-void plat_vm_decommit(u8* p, u64 size){ madvise(p,size,MADV_DONTNEED); mprotect(p,size,PROT_NONE); }
 
 void* plat_dl_open(const char* path){ return dlopen(path,RTLD_NOW|RTLD_LOCAL); }
 
@@ -567,7 +615,9 @@ static void sighandler(int sig, siginfo_t* si, void* uc_){
     siglongjmp(*b,1); }
   extern void crash_report(void* host_pc, void* fault_addr, int sig);
   void* pc=NULL;
-#if defined(__x86_64__)
+#if defined(__APPLE__) && defined(__aarch64__)
+  ucontext_t* uc=(ucontext_t*)uc_; pc=(void*)uc->uc_mcontext->__ss.__pc;
+#elif defined(__x86_64__)
   #include <ucontext.h>
   ucontext_t* uc=(ucontext_t*)uc_; pc=(void*)uc->uc_mcontext.gregs[REG_RIP];
 #elif defined(__aarch64__)
@@ -608,20 +658,29 @@ void plat_prof_start(int boot){ (void)boot; }
 /* thread sampling on Linux (the stall report shows where a busy thread runs): the thread gets SIGPROF and its
    handler copies the interrupted pc out of the signal context */
 #include <pthread.h>
+#ifdef __APPLE__
+#include <sys/ucontext.h>
+#else
 #include <ucontext.h>
+#endif
 #include <dlfcn.h>
 #include <semaphore.h>
 typedef struct { pthread_t t; } HostThread;
 static volatile u64 g_samp_pc; static sem_t g_samp_sem; static int g_samp_init; static pthread_mutex_t g_samp_lk=PTHREAD_MUTEX_INITIALIZER;
 static void samp_handler(int s, siginfo_t* si, void* uc){ (void)s; (void)si;
-#if defined(__x86_64__)
+#if defined(__APPLE__) && defined(__aarch64__)
+  g_samp_pc=(u64)((ucontext_t*)uc)->uc_mcontext->__ss.__pc;
+#elif defined(__x86_64__)
   g_samp_pc=(u64)((ucontext_t*)uc)->uc_mcontext.gregs[REG_RIP];
 #elif defined(__aarch64__)
   g_samp_pc=(u64)((ucontext_t*)uc)->uc_mcontext.pc;
 #else
   (void)uc; g_samp_pc=0;
 #endif
-  sem_post(&g_samp_sem); }
+#ifndef __APPLE__   /* macOS has no unnamed semaphores (sem_init fails): plat_thread_pc polls g_samp_pc there */
+  sem_post(&g_samp_sem);
+#endif
+  }
 void* plat_thread_self(void){ HostThread* h=malloc(sizeof *h); if(h) h->t=pthread_self(); return h; }
 
 void plat_thread_forget(void* h){ free(h); }
@@ -630,8 +689,12 @@ int plat_thread_pc(void* hv, u64* pc){ HostThread* h=hv; if(!h) return 0;
   pthread_mutex_lock(&g_samp_lk);
   if(!g_samp_init){ sem_init(&g_samp_sem,0,0); struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_sigaction=samp_handler; sa.sa_flags=SA_SIGINFO|SA_RESTART; sigaction(SIGPROF,&sa,NULL); g_samp_init=1; }
   g_samp_pc=0; int ok=0;
+#ifdef __APPLE__
+  if(!pthread_kill(h->t,SIGPROF)){ for(int i=0;i<500 && !g_samp_pc;i++) plat_sleep_ns(100000); *pc=g_samp_pc; ok= g_samp_pc!=0; }
+#else
   if(!pthread_kill(h->t,SIGPROF)){ struct timespec ts; clock_gettime(CLOCK_REALTIME,&ts); ts.tv_nsec+=50000000; if(ts.tv_nsec>=1000000000){ ts.tv_sec++; ts.tv_nsec-=1000000000; }
     if(!sem_timedwait(&g_samp_sem,&ts)){ *pc=g_samp_pc; ok= g_samp_pc!=0; } }
+#endif
   pthread_mutex_unlock(&g_samp_lk); return ok; }
 
 int plat_addr_module(u64 a, char* name, int n, u64* off){ Dl_info di; if(!dladdr((void*)(uintptr_t)a,&di) || !di.dli_fname) return 0;

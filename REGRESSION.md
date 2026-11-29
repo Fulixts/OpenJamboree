@@ -7,6 +7,7 @@ the release until it is fixed or explained. Report the results with the template
 | --- | --- | --- | --- |
 | 0 | The four runtimes and the tool build, packages are complete | developer | 5 min |
 | 1 | Unit tests (audio, recording clock) | developer | 1 min |
+| 1m | macOS arm64 component tests (no game data) | developer, Apple Silicon Mac | 5 min |
 | 2 | Homebrew GPU test programs, screenshots compared with a baseline | developer, Linux | 5 min |
 | 3 | Games, scene by scene | user | 30 min |
 | 4 | Intel on Windows | user with an Intel GPU | 15 min |
@@ -49,6 +50,17 @@ This builds `tests/test_audio.c` and `tests/test_record_time.c` with AddressSani
 and runs them with SDL's dummy audio device. Pass when every line says `PASS` and the sanitizers report nothing.
 `tests/VALIDATION.txt` has the expected output. Run it after any change to `runtime/audio.c`, `audio_*.h`,
 `rec_*.c/h` or `rec_audio_time.h`. Otherwise it's optional.
+
+### Level 1m: macOS arm64 (no game data)
+
+```sh
+python3 tools/ci/test_arm64_helpers.py     # 494 instructions bit-exact vs native, atomics with threads
+clang -std=gnu17 -w -fno-strict-aliasing -Iruntime tools/ci/test_mac_pages.c runtime/plat.c -o test_mac_pages && ./test_mac_pages
+cc -O1 -I runtime -I runtime/khronos tools/ci/test_gl_provider.c runtime/gl_load.c $(pkg-config --cflags --libs sdl3) -o test_gl_provider && ./test_gl_provider
+```
+
+Pass when each exits 0 (`test_gl_provider` prints `PASS`). Run them after any change to `a64.py`, `runtime/cpu.h`,
+`cpu_helpers.c`, `runtime/plat.c` or `runtime/gl_load.c`. `docs/MACOS.md` has the details.
 
 ## Level 2: homebrew GPU test programs
 
@@ -210,6 +222,7 @@ the slow frames. Keep the timing logs and clean up generated caches and replay b
 Runtime: 0.4.1, built <date>, from <what changed>
 Level 0: builds OK / packages OK (zip X MB, tar.gz Y MB)
 Level 1: N PASS / failures: ...
+Level 1m (Mac): arm64 helpers / mac pages / GL provider: PASS or failures
 Level 2: N same, M different: <test>: <pixels>, <cause or "known noise">
 Level 3: <game>: <scene> OK / <problem> (log, screenshot)
 Level 4: <game>: OK / freeze (GPU progress: pass ..., vs=... fs=...)

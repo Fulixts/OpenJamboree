@@ -14,8 +14,8 @@ Usage:
   python switchrecomp.py FOLDER -o Game --cc gcc -O 2 --jobs 8
 
 Output (next to the executable):
-  Game.exe             runtime (Windows) or Game (Linux)
-  Game_code.dll/.so    the game code already translated to native
+  Game.exe             runtime (Windows) or Game (Linux, macOS)
+  Game_code.dll/.so/.dylib  the game code already translated to native
   Game_data/           exefs + romfs + save data
   Game.ini             options
 
@@ -32,6 +32,7 @@ RT = os.path.join(HERE, 'runtime')
 RUNTIME_SRC = ['plat', 'mem', 'kernel', 'ipc', 'svc_core', 'audio', 'svc_hid', 'svc_fs', 'svc_vi', 'nvdrv', 'svc_ns2', 'sm86', 'gpu', 'gpu_engines',
                'gpu_3d', 'loader', 'main', 'nvn_hook', 'nvn_glue', 'lan']
 ABI = 1
+MAC = sys.platform == 'darwin'   # macOS builds only for itself: no cross target
 # portable compilers next to us: tcc\, the GCC package (gcc\), w64devkit
 CC_DIRS = [os.path.join(HERE, *d) for d in (('tcc',), ('tools', 'tcc'), ('gcc', 'bin'), ('gcc', 'Library', 'bin'),
                                              ('w64devkit', 'bin'))]
@@ -178,6 +179,7 @@ def compile_all(files, cc, opt, outdir, target_win, jobs, say, extra_flags=()):
         flags = ['-w', '-I', RT] + tcc_b(cc)
     else:
         flags = ['-O' + opt, '-fno-strict-aliasing', '-fwrapv', '-w', '-I', RT, '-foptimize-sibling-calls', '-fno-semantic-interposition']
+        if MAC: flags += ['-ffp-contract=off']   # no FMUL+FADD -> FMADD fusing on arm64 hosts: the guest rounds twice
         if not target_win: flags += ['-fPIC', '-fvisibility=hidden']
         flags += list(extra_flags)
     t0 = time.time()
@@ -232,6 +234,8 @@ def link_module(objs, cc, out, target_win, say):
         cmd = [cc, '-shared', '-o', out, '@objects.rsp']
         if not target_win: cmd += ['-lm']
         else: cmd += ['-static-libgcc']
+        # the module calls into the runtime executable (-rdynamic on Linux); ld64 wants those left for dyld
+        if MAC and not target_win: cmd += ['-undefined', 'dynamic_lookup']
     err = run_cc(cmd, cc, cwd=bdir)
     if err: raise SystemExit('Linking failed:\n' + err[-4000:])
     if is_tcc(cc):
@@ -266,7 +270,7 @@ def elf_stack_not_exec(path):
 
 
 def runtime_path(target_win, backend):
-    return os.path.join(HERE, 'bin', 'runtime_%s_%s%s' % ('win64' if target_win else 'linux', backend,
+    return os.path.join(HERE, 'bin', 'runtime_%s_%s%s' % ('win64' if target_win else 'macos' if MAC else 'linux', backend,
                                                            '.exe' if target_win else ''))
 
 
@@ -276,18 +280,19 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
         raise SystemExit('TCC cannot build the runtime: build it once with GCC (--build-runtime --cc gcc), '
                          'or use the prebuilt one from the release (%s).' % os.path.relpath(runtime_path(target_win, backend), HERE))
     gl = backend != 'headless'
+    osd = 'win' if target_win else 'mac' if MAC else 'lin'   # runtime/<lib>/<osd>/ prebuilt static libraries
     extra = ['gpu_gl', 'gl_load', 'shader', 'shader_proc', 'astc', 'glq', 'glq_gen'] if gl else ['gpu_nogl', 'shader_proc']
     srcs = [os.path.join(RT, s + '.c') for s in RUNTIME_SRC + extra] + [os.path.join(RT, 'backend_%s.c' % backend), os.path.join(RT, 'entry.c')]
     if gl: srcs += [os.path.join(RT, 'bcn', 'bcn.cpp'), os.path.join(RT, 'bcn', 'bcdec.cpp')]
     # LSFG (uses the user's Lossless.dll), desktop GL only
     spvc = None
     if gl and backend in ('win32', 'x11'):
-        spvc = os.path.join(RT, 'spvc', 'win' if target_win else 'lin', 'libspvc.a')
+        spvc = os.path.join(RT, 'spvc', osd, 'libspvc.a')
         if os.path.isfile(spvc): srcs += [os.path.join(RT, 'lsfg.c'), os.path.join(RT, 'lsfg_spvc.cpp')]
         else: spvc = None
     if gl and not spvc: srcs += [os.path.join(RT, 'lsfg_stub.c')]
     # renderer=vulkan: Eden's video_core (GPL-3.0) when runtime/edenvk/<os>/libedenvk.a is built (runtime/edenvk/build_lib.py)
-    evk = os.path.join(RT, 'edenvk', 'win' if target_win else 'lin')
+    evk = os.path.join(RT, 'edenvk', osd)
     evk_libs = [os.path.join(evk, 'libedenvk.a'), os.path.join(evk, 'libsirit.a')]
     edenvk = gl and backend in ('win32', 'x11') and all(os.path.isfile(x) for x in evk_libs) and not os.environ.get('SWR_NO_EDENVK')
     if not edenvk: srcs += [os.path.join(RT, 'edenvk_stub.c')]
@@ -297,27 +302,30 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
     menu = target_win and backend == 'win32'
     # OpenJamboree online play: the host's built-in server (runtime/online.c) on Mbed TLS + nghttp2, built once by
     # tools/build_net_libs.py into runtime/{mbedtls,nghttp2}/<os>/; without them the runtime builds without hosting
-    netlibs = [os.path.join(RT, 'mbedtls', 'win' if target_win else 'lin', 'libmbedtls.a'), os.path.join(RT, 'nghttp2', 'win' if target_win else 'lin', 'libnghttp2.a')]
+    netlibs = [os.path.join(RT, 'mbedtls', osd, 'libmbedtls.a'), os.path.join(RT, 'nghttp2', osd, 'libnghttp2.a')]
     online = gl and all(os.path.isfile(x) for x in netlibs)
     srcs += [os.path.join(RT, 'online.c'), os.path.join(RT, 'npln.c')] if online else [os.path.join(RT, 'online_stub.c')]
     if menu: srcs += [os.path.join(RT, 'menu.cpp')] + [os.path.join(RT, 'imgui', f) for f in
                       ('imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp', 'imgui_impl_opengl3.cpp')]
     # NVDEC/VIC video: link OpenH264 (BSD) statically if we have it for this target
-    oh = os.path.join(RT, 'oh264', 'win' if target_win else 'lin')
+    oh = os.path.join(RT, 'oh264', osd)
     h264_libs = [os.path.join(oh, 'libdecoder.a'), os.path.join(oh, 'libcommon.a')]
     if not all(os.path.isfile(lib) for lib in h264_libs):
         h264_libs = [os.path.join(oh, 'libopenh264.a')]
-    h264 = all(os.path.isfile(lib) for lib in h264_libs) and backend in ('win32', 'x11', 'headless')
+    h264 = all(os.path.isfile(lib) for lib in h264_libs) and backend in ('win32', 'x11', 'sdl', 'headless')
     srcs += [os.path.join(RT, 'host1x.c')]
-    if not target_win: srcs += [os.path.join(RT, 'glibc_compat.c')]   # runs on glibc 2.34+ (Ubuntu 22.04, Debian 12)
+    if not target_win and not MAC: srcs += [os.path.join(RT, 'glibc_compat.c')]   # runs on glibc 2.34+ (Ubuntu 22.04, Debian 12)
     # hwopus: libopus (BSD), same rule as OpenH264
-    op = os.path.join(RT, 'opus', 'win' if target_win else 'lin')
-    opus = os.path.isfile(os.path.join(op, 'libopus.a')) and backend in ('win32', 'x11', 'headless')
+    op = os.path.join(RT, 'opus', osd)
+    opus = os.path.isfile(os.path.join(op, 'libopus.a')) and backend in ('win32', 'x11', 'sdl', 'headless')
     # VP9 WebM movies: indexed from RomFS and decoded with libvpx (BSD), linked when runtime/vp9/<os>/libvpx.a exists
-    vp = os.path.join(RT, 'vp9', 'win' if target_win else 'lin')
-    vp9 = os.path.isfile(os.path.join(vp, 'libvpx.a')) and backend in ('win32', 'x11', 'headless')
-    cmd = [cc] + ([] if target_win else ['-std=gnu17']) + ['-O' + opt, '-w', '-fno-strict-aliasing', '-Wl,-S', '-I', RT, '-I', os.path.join(RT, 'bcn'), '-I', os.path.join(RT, 'spvc'), '-I', os.path.join(RT, 'oh264', 'include'), '-I', os.path.join(RT, 'opus', 'include')] + srcs + ['-o', out]
+    vp = os.path.join(RT, 'vp9', osd)
+    vp9 = os.path.isfile(os.path.join(vp, 'libvpx.a')) and backend in ('win32', 'x11', 'sdl', 'headless')
+    # clang refuses -std=gnu17 on the .cpp files of the same command, and gnu17 is already its default for C
+    cmd = [cc] + ([] if target_win or MAC else ['-std=gnu17']) + ['-O' + opt, '-w', '-fno-strict-aliasing', '-Wl,-S', '-I', RT, '-I', os.path.join(RT, 'bcn'), '-I', os.path.join(RT, 'spvc'), '-I', os.path.join(RT, 'oh264', 'include'), '-I', os.path.join(RT, 'opus', 'include')] + srcs + ['-o', out]
     if target_win and backend == 'win32': cmd += ['-DSWR_RECORD_AUDIO']
+    if MAC: cmd += ['-I', os.path.join(RT, 'khronos')]   # Khronos GL/glcorearb.h, which macOS doesn't ship
+    if backend == 'sdl': cmd += ['-DSWR_BACKEND_SDL']   # audio.c: SDL3 output instead of dlopen'd SDL2
     if not h264: cmd += ['-DSWR_NO_H264']
     if not opus: cmd += ['-DSWR_NO_OPUS']
     if vp9: cmd += ['-DSWR_HAVE_VP9', '-I', os.path.join(RT, 'vp9', 'include')]
@@ -334,10 +342,14 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
     if edenvk: cmd += evk_libs + (['-luuid', '-lole32', '-lshell32', '-lntdll'] if target_win else [])
     if spvc or h264 or edenvk or menu:
         # static on Linux too, so the runtime doesn't depend on the libstdc++ version of the distro
-        cmd += ['-lstdc++'] if target_win else ['-Wl,-Bstatic', '-lstdc++', '-Wl,-Bdynamic', '-static-libgcc']
+        cmd += ['-lstdc++'] if target_win else ['-lc++'] if MAC else ['-Wl,-Bstatic', '-lstdc++', '-Wl,-Bdynamic', '-static-libgcc']
     if target_win:
         cmd += ['-static', '-lws2_32', '-liphlpapi', '-lgdi32', '-lwinmm', '-luser32', '-lopengl32', '-lcomdlg32', '-lshell32', '-mwindows' if backend == 'win32' else '-mconsole']
         if backend == 'win32': cmd += ['-lmfplat', '-lmfreadwrite', '-lmfuuid', '-lole32']
+    elif MAC:
+        # executables export their globals by default on macOS, so the game module finds the runtime without -rdynamic
+        cmd += ['-lpthread', '-lm', '-Wl,-U,_swr_module_static']   # main.c's weak hook: ld64 wants weak undefineds named
+        if backend == 'sdl': cmd += sdl3_flags()
     else:
         cmd += ['-lpthread', '-ldl', '-lm', '-rdynamic']
         if backend == 'x11': cmd += ['-lX11', '-lGL']
@@ -437,6 +449,15 @@ def check_writable(*paths):
                 raise SystemExit('%s is in use. Close the game and try again.' % p)
 
 
+def sdl3_flags():
+    """SDL3 from Homebrew (brew install sdl3): pkg-config when it knows it, else Homebrew's prefix"""
+    try:
+        return subprocess.run(['pkg-config', '--cflags', '--libs', 'sdl3'], capture_output=True, text=True, check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        p = '/opt/homebrew' if os.path.isdir('/opt/homebrew/include/SDL3') else '/usr/local'
+        return ['-I', p + '/include', '-L', p + '/lib', '-Wl,-rpath,' + p + '/lib', '-lSDL3']
+
+
 INI = """; %(title)s - SwitchRecomp settings
 ; This file is rewritten (organized, with every option explained) the first time the game starts.
 [Display]
@@ -454,7 +475,7 @@ def main():
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     ap.add_argument('--chunk', type=int, default=30000, help='instructions per C file')
     ap.add_argument('--target', choices=['auto', 'win64', 'linux'], default='auto')
-    ap.add_argument('--backend', choices=['auto', 'win32', 'x11', 'headless'], default='auto')
+    ap.add_argument('--backend', choices=['auto', 'win32', 'x11', 'sdl', 'headless'], default='auto')
     ap.add_argument('--native', action='store_true', help='optimize for THIS processor (-march=native)')
     ap.add_argument('--no-build', action='store_true', help='only generate the C code and copy the game data')
     ap.add_argument('--keep-c', action='store_true', help=argparse.SUPPRESS)   # the C is always kept, for rebuilds
@@ -466,7 +487,7 @@ def main():
     a = ap.parse_args()
     say = (lambda m: None) if a.quiet else (lambda m: print(m, flush=True))
     target_win = a.target == 'win64' or (a.target == 'auto' and sys.platform.startswith('win'))
-    backend = a.backend if a.backend != 'auto' else ('win32' if target_win else 'x11')
+    backend = a.backend if a.backend != 'auto' else ('win32' if target_win else 'sdl' if MAC else 'x11')
     if a.build_runtime:
         cc = find_cc(a.cc, target_win)
         if not cc: raise SystemExit('C compiler not found: %s' % (a.cc or 'gcc'))
@@ -500,7 +521,7 @@ def main():
     os.makedirs(outdir, exist_ok=True)
     base = os.path.join(outdir, title)
     exe = base + ('.exe' if target_win else '')
-    modout = base + ('_code.dll' if target_win else '_code.so')
+    modout = base + ('_code.dll' if target_win else '_code.dylib' if MAC else '_code.so')
 
     if not a.no_build: check_writable(exe, modout)
     hints = []

@@ -139,4 +139,10 @@ runtime/mbedtls/win/
 runtime/mbedtls/lin/
 runtime/nghttp2/win/
 runtime/nghttp2/lin/
+runtime/mbedtls/mac/
+runtime/nghttp2/mac/
+bin/runtime_macos_*
+# macOS OpenH264/Opus are built from source by tools/build_linux_libs.sh, like Linux
+runtime/oh264/mac/
+runtime/opus/mac/
 _work/obj_*/

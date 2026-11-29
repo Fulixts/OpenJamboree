@@ -51,6 +51,16 @@ u32 fcvt_u32(f64 x, int rm){ if(isnan64(x)) return 0; x=fp_round(x,rm);
   if(x>=4294967296.0) return 0xFFFFFFFFu; if(x<=0) return 0; return (u32)(i64)x; }
 
 /* ================================================================ min/max */
+#if defined(__aarch64__) && !defined(__TINYC__)
+/* arm64 host: min/max and the reciprocal steps are the guest's own instructions, NaN rules and fused rounding
+   included (the host FPCR follows the guest's, main.c). The C versions below are for x86 */
+#define SWR_A64_HOST 1
+#define A64_FP2_(name, T, ins, r) T name(T a, T b){ T x; __asm__(ins " %" r "0, %" r "1, %" r "2" : "=w"(x) : "w"(a), "w"(b)); return x; }
+A64_FP2_(fp_max32, f32, "fmax", "s") A64_FP2_(fp_min32, f32, "fmin", "s") A64_FP2_(fp_max64, f64, "fmax", "d") A64_FP2_(fp_min64, f64, "fmin", "d")
+A64_FP2_(fp_maxnm32, f32, "fmaxnm", "s") A64_FP2_(fp_minnm32, f32, "fminnm", "s") A64_FP2_(fp_maxnm64, f64, "fmaxnm", "d") A64_FP2_(fp_minnm64, f64, "fminnm", "d")
+A64_FP2_(fp_recps32, f32, "frecps", "s") A64_FP2_(fp_rsqrts32, f32, "frsqrts", "s") A64_FP2_(fp_recps64, f64, "frecps", "d") A64_FP2_(fp_rsqrts64, f64, "frsqrts", "d")
+#endif
+#if !defined(SWR_A64_HOST)
 f32 fp_max32(f32 a,f32 b){ if(isnan32(a)) return a+a; if(isnan32(b)) return b+b; if(a==0&&b==0){ u32 x,y; memcpy(&x,&a,4); memcpy(&y,&b,4); return (x&y)>>31? a : (x>>31? b : a); } return a>b?a:b; }
 
 f32 fp_min32(f32 a,f32 b){ if(isnan32(a)) return a+a; if(isnan32(b)) return b+b; if(a==0&&b==0){ u32 x,y; memcpy(&x,&a,4); memcpy(&y,&b,4); return (x|y)>>31? (x>>31?a:b) : a; } return a<b?a:b; }
@@ -58,6 +68,8 @@ f32 fp_min32(f32 a,f32 b){ if(isnan32(a)) return a+a; if(isnan32(b)) return b+b;
 f64 fp_max64(f64 a,f64 b){ if(isnan64(a)) return a+a; if(isnan64(b)) return b+b; if(a==0&&b==0){ u64 x,y; memcpy(&x,&a,8); memcpy(&y,&b,8); return (x&y)>>63? a : (x>>63? b : a); } return a>b?a:b; }
 
 f64 fp_min64(f64 a,f64 b){ if(isnan64(a)) return a+a; if(isnan64(b)) return b+b; if(a==0&&b==0){ u64 x,y; memcpy(&x,&a,8); memcpy(&y,&b,8); return (x|y)>>63? (x>>63?a:b) : a; } return a<b?a:b; }
+
+#endif
 
 static int qnan32(f32 a){ u32 x; memcpy(&x,&a,4); return isnan32(a) && (x&0x00400000); }
 
@@ -86,6 +98,7 @@ static f64 arm_fma_(f64 d, f64 a, f64 b){ f64 r; int nn=nan3_(d,a,b,&r);
   if(qnan64(d) && ((isinf64_(a) && b==0) || (a==0 && isinf64_(b)))) return dnan64_();
   if(nn) return r; r=fp_fma64(a,b,d); return isnan64(r)? dnan64_() : r; }
 
+#if !defined(SWR_A64_HOST)
 f32 fp_maxnm32(f32 a,f32 b){ if(qnan32(a)&&!isnan32(b)) return b; if(qnan32(b)&&!isnan32(a)) return a; return fp_max32(a,b); }
 
 f32 fp_minnm32(f32 a,f32 b){ if(qnan32(a)&&!isnan32(b)) return b; if(qnan32(b)&&!isnan32(a)) return a; return fp_min32(a,b); }
@@ -93,6 +106,7 @@ f32 fp_minnm32(f32 a,f32 b){ if(qnan32(a)&&!isnan32(b)) return b; if(qnan32(b)&&
 f64 fp_maxnm64(f64 a,f64 b){ if(qnan64(a)&&!isnan64(b)) return b; if(qnan64(b)&&!isnan64(a)) return a; return fp_max64(a,b); }
 
 f64 fp_minnm64(f64 a,f64 b){ if(qnan64(a)&&!isnan64(b)) return b; if(qnan64(b)&&!isnan64(a)) return a; return fp_min64(a,b); }
+#endif
 
 f32 fp_nan32(f32 r, f32 a, f32 b){ (void)a;(void)b; return r; }
 
@@ -118,7 +132,7 @@ f64 fp_sqrt64(f64 x){ if(x<0){ u64 n=0x7FF8000000000000ull; memcpy(&x,&n,8); ret
 
 f32 fp_sqrt32(f32 x){ if(x<0){ u32 n=0x7FC00000u; memcpy(&x,&n,4); return x; } return (f32)fp_sqrt64((f64)x); }
 
-#if defined(__FMA__) && !defined(__TINYC__)
+#if (defined(__FMA__) || defined(__ARM_FEATURE_FMA)) && !defined(__TINYC__)
 static f32 fma_raw32_(f32 a, f32 b, f32 c){ return __builtin_fmaf(a,b,c); }
 
 static f64 fma_raw64_(f64 a, f64 b, f64 c){ return __builtin_fma(a,b,c); }
@@ -214,6 +228,7 @@ f32 fp_rsqrte32(f32 x){ u32 b; memcpy(&b,&x,4); b=(u32)rsqrte_bits(b,32); memcpy
 
 f64 fp_rsqrte64(f64 x){ u64 b; memcpy(&b,&x,8); b=rsqrte_bits(b,64); memcpy(&x,&b,8); return x; }
 
+#if !defined(SWR_A64_HOST)
 f32 fp_recps32(f32 a, f32 b){ if((a==0&&(b>3.4e38f||b<-3.4e38f))||(b==0&&(a>3.4e38f||a<-3.4e38f))) return 2.0f; return (f32)(2.0-(f64)a*(f64)b); }
 
 f64 fp_recps64(f64 a, f64 b){ if((a==0&&(b>1.7e308||b<-1.7e308))||(b==0&&(a>1.7e308||a<-1.7e308))) return 2.0; return fp_fma64(dneg_(a),b,2.0); }   /* fused on the console */
@@ -221,6 +236,7 @@ f64 fp_recps64(f64 a, f64 b){ if((a==0&&(b>1.7e308||b<-1.7e308))||(b==0&&(a>1.7e
 f32 fp_rsqrts32(f32 a, f32 b){ if((a==0&&(b>3.4e38f||b<-3.4e38f))||(b==0&&(a>3.4e38f||a<-3.4e38f))) return 1.5f; return (f32)((3.0-(f64)a*(f64)b)*0.5); }
 
 f64 fp_rsqrts64(f64 a, f64 b){ if((a==0&&(b>1.7e308||b<-1.7e308))||(b==0&&(a>1.7e308||a<-1.7e308))) return 1.5; return fp_fma64(dneg_(a),b,3.0)/2.0; }
+#endif
 
 u32 urecpe32(u32 x){ if(!(x&0x80000000u)) return 0xFFFFFFFFu; return (recip_est(x>>23)|0x100)<<23; }
 
@@ -258,7 +274,17 @@ u64 swr_decode_bitmask(u32 N, u32 imms, u32 immr, u32 ds){
   u64 welem=bmask(S+1); if(R) welem=((welem>>R)|(welem<<(esize-R)))&bmask(esize);
   u64 r=0; for(u32 i=0;i<ds;i+=esize) r|=welem<<i; return ds==32? (u32)r : r; }
 
+#if defined(__ARM_FEATURE_CRC32) && !defined(__TINYC__)
+#include <arm_acle.h>
+#endif
 u32 swr_crc32(u32 acc, u64 val, int bytes, int castagnoli){
+#if defined(__ARM_FEATURE_CRC32) && !defined(__TINYC__)
+  switch(bytes){   /* arm64 host: the guest's own instruction */
+    case 1: return castagnoli? __crc32cb(acc,(u8)val) : __crc32b(acc,(u8)val);
+    case 2: return castagnoli? __crc32ch(acc,(u16)val) : __crc32h(acc,(u16)val);
+    case 4: return castagnoli? __crc32cw(acc,(u32)val) : __crc32w(acc,(u32)val);
+    case 8: return castagnoli? __crc32cd(acc,val) : __crc32d(acc,val); }
+#endif
   u32 poly= castagnoli? 0x82F63B78u : 0xEDB88320u;
   for(int i=0;i<bytes;i++){ acc^=(u8)(val>>(i*8)); for(int k=0;k<8;k++) acc= (acc>>1)^((acc&1)? poly : 0); }
   return acc; }
@@ -296,7 +322,7 @@ void swr_fence(void){ __asm__ __volatile__("mfence" : : : "memory"); }
 #endif
 #else
 u32 swr_cas128(u64* p, u64 o0, u64 o1, u64 n0, u64 n1){
-#if defined(__x86_64__) && defined(__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16)
+#if (defined(__x86_64__) || defined(__aarch64__)) && defined(__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16)
   unsigned __int128 o=((unsigned __int128)o1<<64)|o0, n=((unsigned __int128)n1<<64)|n0;
   return __sync_bool_compare_and_swap((unsigned __int128*)p,o,n);
 #else

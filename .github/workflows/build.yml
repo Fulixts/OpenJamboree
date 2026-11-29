@@ -95,9 +95,42 @@ jobs:
             dist/*.tar.xz
             bin/runtime_linux_x11
 
+  macos:
+    needs: check
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Build packages
+        run: brew install sdl3 cmake pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: |
+            runtime/oh264/mac
+            runtime/opus/mac
+          key: macos-libs-${{ hashFiles('tools/build_*.sh', 'setup.py') }}
+      - name: Libraries and runtime (setup.py)
+        run: python3 setup.py
+      - name: arm64 host checks (recompiled C bit-exact, 16 KB pages)
+        run: |
+          python3 tools/ci/test_arm64_helpers.py
+          clang -std=gnu17 -w -fno-strict-aliasing -Iruntime tools/ci/test_mac_pages.c runtime/plat.c -o /tmp/test_mac_pages
+          /tmp/test_mac_pages
+      - name: Package (Recomp Launcher tar.xz)
+        run: |
+          v=$([ "$GITHUB_REF_TYPE" = tag ] && echo "${GITHUB_REF_NAME#v}" || echo "0.0.0-ci.$GITHUB_RUN_NUMBER")
+          bash launcher/make_release_macos.sh "$v"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/*.tar.xz
+            bin/runtime_macos_sdl
+
   release:
     if: github.ref_type == 'tag'
-    needs: [windows, linux]
+    needs: [windows, linux, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -110,4 +143,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "OpenJamboree $GITHUB_REF_NAME" \
             --notes "Builds Super Mario Party Jamboree 2.3.0 from your own dump. Recomp Launcher: pick the base .nsp, the 2.3.0 update .nsp and your prod.keys." \
-            out/windows/dist/*.zip out/linux/dist/*.tar.xz
+            out/windows/dist/*.zip out/linux/dist/*.tar.xz out/macos/dist/*.tar.xz

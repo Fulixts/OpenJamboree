@@ -472,7 +472,11 @@ static int load_code(void){
 #if defined(_WIN32)
   snprintf(p,sizeof p,"%s%s_code.dll",g_exedir,g_exename);
 #else
+  #ifdef __APPLE__
+  snprintf(p,sizeof p,"%s%s_code.dylib",g_exedir,g_exename);
+#else
   snprintf(p,sizeof p,"%s%s_code.so",g_exedir,g_exename);
+#endif
 #endif
   void* h=plat_dl_open(p);
   if(!h){

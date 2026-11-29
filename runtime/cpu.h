@@ -8,6 +8,12 @@
 #include <stddef.h>
 #include <string.h>
 
+/* guest FMUL then FADD round twice; clang's default fp-contract=on would fuse a*b+c written in one expression into
+   an FMA on hosts that have one (arm64), so keep every fusion explicit (FMLA32/FMLA64, fp_fma*) */
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64;
 typedef int8_t i8; typedef int16_t i16; typedef int32_t i32; typedef int64_t i64;
 typedef float f32; typedef double f64;
@@ -305,7 +311,8 @@ u32 swr_cas128(u64* p, u64 o0, u64 o1, u64 n0, u64 n1);
 #define DMB_LD()     __atomic_thread_fence(__ATOMIC_ACQUIRE)
 #endif
 SWR_INLINE u64 ldx(CPU* c, u8* M, u64 a, u32 sz){
-  u64 v; switch(sz){ case 0: v=RD8(a); break; case 1: v=RD16(a); break; case 2: v=RD32(a); break; default: v=RD64(a); }
+  /* LDAXR acquires (an arm64 host reorders a plain load); harmless for LDXR, the STXR CAS orders the rest */
+  u64 v; switch(sz){ case 0: v=LDAR_(u8,a); break; case 1: v=LDAR_(u16,a); break; case 2: v=LDAR_(u32,a); break; default: v=LDAR_(u64,a); }
   c->excl_addr=a; c->excl_val=v; c->excl_size=sz; c->excl_on=1; return v; }
 
 SWR_INLINE u32 stx(CPU* c, u8* M, u64 a, u32 sz, u64 v){
@@ -325,6 +332,12 @@ SWR_INLINE u64 swr_lse_new(u32 sz, u32 op, u64 o, u64 v){
     case 4: return so>sv? o : v; case 5: return so<sv? o : v; case 6: return o>v? o : v; case 7: return o<v? o : v; }
   return v; }
 SWR_INLINE u64 swr_ld_sz(u8* M, u64 a, u32 sz){
+#if !defined(__TINYC__)
+  /* acquire: a CASA that fails must still order the loads after it on an arm64 host (free on x86) */
+  switch(sz){ case 0: return __atomic_load_n((u8*)MP(a),__ATOMIC_ACQUIRE); case 1: return __atomic_load_n((u16*)MP(a),__ATOMIC_ACQUIRE);
+    case 2: return __atomic_load_n((u32*)MP(a),__ATOMIC_ACQUIRE); }
+  return __atomic_load_n((u64*)MP(a),__ATOMIC_ACQUIRE);
+#endif
   switch(sz){ case 0: return *(volatile u8*)MP(a); case 1: return *(volatile u16*)MP(a); case 2: return *(volatile u32*)MP(a); }
   return *(volatile u64*)MP(a); }
 SWR_INLINE u32 swr_cas_sz(u8* M, u64 a, u32 sz, u64 o, u64 n){
@@ -346,8 +359,8 @@ SWR_INLINE void swr_casp(u8* M, u64 a, u32 sz, u64* e0, u64* e1, u64 n0, u64 n1)
     if(swr_cas128((u64*)MP(a),o0,o1,n0,n1)) return; } }
 
 SWR_INLINE void ldxp(CPU* c, u8* M, u64 a, u32 sz, u64* v1, u64* v2){
-  if(sz==2){ u64 t=RD64(a); *v1=(u32)t; *v2=t>>32; c->excl_val=t; c->excl_val2=0; }
-  else { *v1=RD64(a); *v2=RD64(a+8); c->excl_val=*v1; c->excl_val2=*v2; }
+  if(sz==2){ u64 t=LDAR_(u64,a); *v1=(u32)t; *v2=t>>32; c->excl_val=t; c->excl_val2=0; }
+  else { *v1=LDAR_(u64,a); *v2=RD64(a+8); c->excl_val=*v1; c->excl_val2=*v2; }
   c->excl_addr=a; c->excl_size=sz|0x10; c->excl_on=1; }
 
 SWR_INLINE u32 stxp(CPU* c, u8* M, u64 a, u32 sz, u64 v1, u64 v2){
@@ -387,7 +400,14 @@ static inline f64 fneg64_(f64 x){ u64 u; memcpy(&u,&x,8); u^=1ull<<63; memcpy(&x
 #define FNEG32(x) (-(x))
 #define FNEG64(x) (-(x))
 #endif
-#if defined(__FMA__) && !defined(__TINYC__)
+#if defined(__aarch64__) && !defined(__TINYC__)
+/* arm64 host: FMADD itself (vector FMLA/FMLS in the SIMD helpers). __builtin_fma would do the math too, but the
+   compiler may swap a and b, which changes which NaN comes out when both are NaNs */
+SWR_INLINE f32 fmla32_(f32 d, f32 a, f32 b){ f32 r; __asm__("fmadd %s0, %s1, %s2, %s3" : "=w"(r) : "w"(a), "w"(b), "w"(d)); return r; }
+SWR_INLINE f64 fmla64_(f64 d, f64 a, f64 b){ f64 r; __asm__("fmadd %d0, %d1, %d2, %d3" : "=w"(r) : "w"(a), "w"(b), "w"(d)); return r; }
+#define FMLA32(d,a,b) fmla32_((d),(a),(b))
+#define FMLA64(d,a,b) fmla64_((d),(a),(b))
+#elif defined(__FMA__) && !defined(__TINYC__)
 #define FMLA32(d,a,b) __builtin_fmaf((a),(b),(d))
 #define FMLA64(d,a,b) __builtin_fma((a),(b),(d))
 #else

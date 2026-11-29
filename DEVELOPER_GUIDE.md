@@ -35,6 +35,16 @@ sudo apt install build-essential gcc python3 \
 - `libegl-dev` and Mesa (llvmpipe): offscreen replay of captured shaders (section 5.4).
 - `wine` (optional): runs the Windows build to check it starts.
 
+### macOS (Apple Silicon)
+
+```sh
+xcode-select --install
+brew install sdl3 cmake pkg-config mesa python3
+```
+
+`python3 setup.py` builds the libraries (`runtime/*/mac`) and the runtimes. `mesa` provides the OpenGL 4.6 at run
+time (`docs/MACOS.md`). macOS builds only for itself: no Windows cross target.
+
 ### Windows
 
 Run `setup.py`. It downloads Python 3.14 (NuGet) and GCC (conda-forge) into the SwitchRecomp folder and checks
@@ -52,7 +62,8 @@ python3 switchrecomp.py --build-runtime --target linux --backend x11      --cc g
 python3 switchrecomp.py --build-runtime --target win64 --backend win32    --cc x86_64-w64-mingw32-gcc
 python3 switchrecomp.py --build-runtime --target linux --backend headless --cc gcc
 python3 switchrecomp.py --build-runtime --target win64 --backend headless --cc x86_64-w64-mingw32-gcc
-# outputs: bin/runtime_linux_x11, bin/runtime_win64_win32.exe, bin/runtime_*_headless[.exe]
+python3 switchrecomp.py --build-runtime --backend sdl --cc clang   # on a Mac (setup.py does this)
+# outputs: bin/runtime_macos_sdl, bin/runtime_macos_headless, bin/runtime_linux_x11, bin/runtime_win64_win32.exe, bin/runtime_*_headless[.exe]
 
 # the GUI tool (SwitchRecomp.exe / SwitchRecomp.bin)
 tool/build_tool.sh SwitchRecomp.exe        # Windows tool, cross-built

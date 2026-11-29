@@ -42,6 +42,7 @@ Built on **SwitchRecomp by MZ Labs** (AGPL v3), with fixes for this game. See [`
 | Board spaces | render along the paths |
 | Minigame select | roulette over the board (bonus, 1 vs 3, 2 vs 2 and 4-player rounds seen) |
 | Button prompts | Follow the active Xbox or Nintendo Switch Pro Controller on Windows OpenGL, including the board turn menu and balloon destination selector |
+| macOS (Apple Silicon) | builds, component tests pass; not played with the game (no dump on the dev Mac) |
 | Known issues | first entry to some boards stalls for a few seconds; occasional small lag spikes; full parties and board events still to test (see the playtest log in the port notes) |
 
 Full notes, every bug with its cause and fix, and the plan: [`docs/JAMBOREE_PORT.md`](docs/JAMBOREE_PORT.md).
@@ -49,6 +50,7 @@ Full notes, every bug with its cause and fix, and the plan: [`docs/JAMBOREE_PORT
 ## What you need
 
 - Windows 10/11 x64 or Linux x86_64, a GPU with OpenGL 4.3+ (tested on NVIDIA RTX 4060 Ti and RTX 3060).
+- Or an Apple Silicon Mac (macOS 26 for the GPU path; builds, not played yet): see [`docs/MACOS.md`](docs/MACOS.md).
 - Your own Super Mario Party Jamboree with the 1.1.0 update, dumped from your own Switch, with `exefs/` and `romfs/`
   extracted using your own keys.
 
@@ -69,7 +71,9 @@ python launcher/prepare.py --keys prod.keys --base <base game>.nsp --update <upd
 3. Start `games/SuperMarioPartyJamboree.exe` (Linux: `games/SuperMarioPartyJamboree`).
 
 Already have `exefs/` and `romfs/` extracted? `python switchrecomp.py <that folder> --link` recompiles it directly.
-macOS is not supported yet: [`docs/PLATFORMS.md`](docs/PLATFORMS.md) explains why and what it would take.
+macOS (Apple Silicon): `brew install sdl3 cmake pkg-config mesa python3`, then the same two commands; the game is
+`games/SuperMarioPartyJamboree`. It builds but has not been played yet, and it has no Esc menu or F6 recording:
+[`docs/MACOS.md`](docs/MACOS.md).
 
 Saves go to `games/<Game>_data/save/`. Controls and options: [`README.txt`](README.txt) (F1 in game shows the keys).
 Keyboard: arrows = D-pad, WASD = left stick, IJKL = right stick, U/O = stick clicks, X/Space = A, Z = B, C = X, V = Y,

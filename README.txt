@@ -75,6 +75,10 @@ notice) that the recompiler and every recompiled game show when they start.
 --------------------------------------------------------------------------------
   Requirements: Windows 10/11 64-bit, GPU with OpenGL 4.3 or newer (keep the
   driver up to date). Linux and the Steam Deck work through Proton.
+  Apple Silicon Mac (builds, not played yet): brew install sdl3 cmake pkg-config mesa python3,
+  then python3 setup.py. OpenGL 4.6 comes from Mesa (macOS 26 for the GPU; otherwise the CPU,
+  slow); gl_provider= in the .ini picks it. No Esc menu, F6 recording or renderer=vulkan.
+  See docs/MACOS.md.
 
   Controls
     Xbox / Nintendo Switch Pro Controller: prompts follow the active pad on OpenGL.

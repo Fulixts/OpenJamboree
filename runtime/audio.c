@@ -58,6 +58,21 @@ static int host_open(void){ WAVEFORMATEX f; memset(&f,0,sizeof f); f.wFormatTag=
     if(waveOutPrepareHeader(device,&hdr[i],sizeof hdr[i])){ device_close(); return 0; }}
   LOG("audio: Windows waveOut, 48000 Hz stereo PCM16 enabled\n"); return 1;
 }
+#elif defined(SWR_BACKEND_SDL)
+/* SDL3 backend (backend_sdl.c, macOS): SDL3 is linked, one audio stream on the default playback device. The
+   handle and the two calls mirror the SDL2 path below so host_write stays the same */
+#include <SDL3/SDL.h>
+static SDL_AudioStream* stream; static u32 device;
+static u32 sdl3_queued(u32 d){ (void)d; int n=SDL_GetAudioStreamQueued(stream); return n>0? (u32)n : 0; }
+static int sdl3_queue(u32 d,const void* p,u32 n){ (void)d; return SDL_PutAudioStreamData(stream,p,(int)n)? 0 : -1; }
+static const struct { u32(*queued)(u32); int(*queue)(u32,const void*,u32); } sdl={sdl3_queued,sdl3_queue};
+static void device_close(void){ if(stream) SDL_DestroyAudioStream(stream); stream=NULL; device=0; }
+static int host_open(void){
+  SDL_AudioSpec spec={SDL_AUDIO_S16LE,2,48000};
+  if(!SDL_InitSubSystem(SDL_INIT_AUDIO) || !(stream=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,NULL,NULL))){
+    WARN("audio: SDL3 output failed: %s\n",SDL_GetError()); return 0; }
+  SDL_ResumeAudioStreamDevice(stream); device=1; LOG("audio: SDL3, 48000 Hz stereo PCM16 enabled\n"); return 1;
+}
 #else
 /* SDL2 is optional and loaded at run time, same as the linux controller backend */
 typedef struct { int freq; u16 format; u8 channels,silence; u16 samples,padding; u32 size; void(*callback)(void*,u8*,int); void* userdata; } AudioSpec;
