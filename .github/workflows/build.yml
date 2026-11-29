@@ -142,5 +142,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "OpenJamboree $GITHUB_REF_NAME" \
-            --notes "Builds Super Mario Party Jamboree 2.3.0 from your own dump. Recomp Launcher: pick the base .nsp, the 2.3.0 update .nsp and your prod.keys." \
+            --notes "Builds Super Mario Party Jamboree 2.3.0 from your own dump. Recomp Launcher: pick the base .nsp, the 2.3.0 update .nsp and your prod.keys. macOS (Apple Silicon, not played yet): brew install sdl3 cmake pkg-config python3 mesa, then see README-macOS.txt and docs/MACOS.md." \
             out/windows/dist/*.zip out/linux/dist/*.tar.xz out/macos/dist/*.tar.xz
