@@ -1,8 +1,9 @@
-OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - 0.2.1 (fork Fulixts/OpenJamboree, 2026-11-29)
+OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - 0.2.2 (fork Fulixts/OpenJamboree, 2026-11-29; 0.2.1 = everything below the Volume line)
 
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Volume: a slider in the Esc menu's new Audio tab (and volume= 0..100 in the .ini) scales the game's sound, live.
 - Fork: merged upstream up to its PR #16 (the lines below from "The Windows playtest build" down). The fork keeps
   Esc for its in-game menu, its own SDL3 controller path and the on-disk texture cache.
 - Fork: online play between PCs over ZeroTier, no server: one PC's game hosts (Mario Party > Todo o mundo), friends

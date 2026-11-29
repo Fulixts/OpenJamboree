@@ -166,6 +166,14 @@ static void tab_game(void) {
   ImGui::TextDisabled("Opções marcadas \"próximo início\" pedem fechar e abrir o jogo.");
 }
 
+static void tab_audio(void) {
+  ImGui::Text("Volume do jogo");
+  int vol = iv("volume", 100);
+  ImGui::SetNextItemWidth(-1);
+  if (ImGui::SliderInt("##volume", &vol, 0, 100, "%d%%")) seti("volume", vol);
+  ImGui::TextDisabled("Muda na hora. Arraste ou clique com Ctrl para digitar o valor.");
+}
+
 static void tab_graphics(void) {
   ImGui::SeparatorText("Qualidade da imagem");
   static const char* const dn[] = {"Modo TV: 1080p (mais nítido)", "Modo portátil: 720p (mais leve)"};
@@ -284,6 +292,7 @@ extern "C" void menu_draw_gl(void) {
   if (ImGui::BeginTabBar("tabs")) {
     if (ImGui::BeginTabItem("Jogo")) { tab_game(); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Gráficos")) { tab_graphics(); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Áudio")) { tab_audio(); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Controles")) { tab_controls(); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Rede")) { tab_network(); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Sobre")) { tab_about(); ImGui::EndTabItem(); }
