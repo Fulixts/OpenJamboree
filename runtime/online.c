@@ -31,10 +31,77 @@ typedef int SOCKET;
 #include "mbedtls/net_sockets.h"
 #include "psa/crypto.h"
 #include "mbedtls/debug.h"
+#include "mbedtls/x509_crt.h"
+#include "mbedtls/oid.h"
 #define NGHTTP2_STATICLIB
 #include "nghttp2/nghttp2.h"
 
 extern const char* ini_value(const char*, const char*);
+
+/* ============================================================ certificates (same on every build) */
+/* Every build makes the same CA and server certificate from a public seed, so no file has to go from the host to
+   the friends. shortcut: anyone with an OpenJamboree build can pose as a host on your ZeroTier network; the trust
+   only exists inside the game's own online mode, never in the OS. A per-host CA would need the friends to fetch it. */
+static int fixed_entropy(void* p, unsigned char* out, size_t n){ u32* c=p; for(size_t i=0;i<n;i++) out[i]=(u8)(((*c)++*2654435761u)>>24); return 0; }
+static int save(const char* d, const char* name, const void* b, size_t n){
+  char p[1200]; snprintf(p,sizeof p,"%s/%s",d,name); FILE* f=fopen(p,"wb"); if(!f) return 0;
+  size_t w=fwrite(b,1,n,f); fclose(f); return w==n; }
+static const char* const k_names[]={"t-adf89f68-lp1.lp1.t.npln.srv.nintendo.net","gamesync.npln.nintendo.net","*.npln.srv.nintendo.net",
+  "*.lp1.t.npln.srv.nintendo.net","*.lp1.npln.srv.nintendo.net","*.srv.nintendo.net","*.nintendo.net","*.lp1.p.srv.nintendo.net",
+  "*.p.srv.nintendo.net","*.npln.nintendo.net"};   /* every name the game connects to: .agents/docs/online-network.md */
+
+/* writes <exe>_online/ca.der, leaf.pem, leaf.key once (stamp "gen1"; it replaces older hand-made files) */
+void online_certs_ensure(void){
+  char d[1100], st[1200]; snprintf(d,sizeof d,"%s%s_online",g_exedir,g_exename); snprintf(st,sizeof st,"%s/gen1",d);
+  FILE* f=fopen(st,"rb"); if(f){ fclose(f); return; }
+  plat_mkdir(d); psa_crypto_init();
+  mbedtls_ctr_drbg_context rng; mbedtls_pk_context ca, leaf; mbedtls_x509write_cert w; u32 ctr=1;
+  mbedtls_ctr_drbg_init(&rng); mbedtls_pk_init(&ca); mbedtls_pk_init(&leaf);
+  static u8 der[4096], pem[8192], key[8192]; int ok=0, r, n=0;
+  r=mbedtls_ctr_drbg_seed(&rng,fixed_entropy,&ctr,(const u8*)"openjamboree-ca-1",17);
+  if(!r) r=mbedtls_pk_setup(&ca,mbedtls_pk_info_from_type(MBEDTLS_PK_RSA));
+  if(!r) r=mbedtls_rsa_gen_key(mbedtls_pk_rsa(ca),mbedtls_ctr_drbg_random,&rng,2048,65537);
+  if(!r) r=mbedtls_pk_setup(&leaf,mbedtls_pk_info_from_type(MBEDTLS_PK_RSA));
+  if(!r) r=mbedtls_rsa_gen_key(mbedtls_pk_rsa(leaf),mbedtls_ctr_drbg_random,&rng,2048,65537);
+  if(!r){   /* the CA */
+    mbedtls_x509write_crt_init(&w); u8 sn=1;
+    mbedtls_x509write_crt_set_version(&w,MBEDTLS_X509_CRT_VERSION_3); mbedtls_x509write_crt_set_md_alg(&w,MBEDTLS_MD_SHA256);
+    mbedtls_x509write_crt_set_subject_key(&w,&ca); mbedtls_x509write_crt_set_issuer_key(&w,&ca);
+    r=mbedtls_x509write_crt_set_subject_name(&w,"CN=OpenJamboree local CA");
+    if(!r) r=mbedtls_x509write_crt_set_issuer_name(&w,"CN=OpenJamboree local CA");
+    if(!r) r=mbedtls_x509write_crt_set_serial_raw(&w,&sn,1);
+    if(!r) r=mbedtls_x509write_crt_set_validity(&w,"20250101000000","20450101000000");
+    if(!r) r=mbedtls_x509write_crt_set_basic_constraints(&w,1,-1);
+    if(!r) r=mbedtls_x509write_crt_set_key_usage(&w,MBEDTLS_X509_KU_KEY_CERT_SIGN|MBEDTLS_X509_KU_CRL_SIGN);
+    if(!r) r=mbedtls_x509write_crt_set_subject_key_identifier(&w);
+    if(!r){ n=mbedtls_x509write_crt_der(&w,der,sizeof der,mbedtls_ctr_drbg_random,&rng); if(n<0) r=n; }
+    mbedtls_x509write_crt_free(&w); }
+  if(!r){   /* the server certificate, signed by the CA */
+    mbedtls_x509write_crt_init(&w); u8 sn=2;
+    mbedtls_x509_san_list san[sizeof k_names/sizeof *k_names]; memset(san,0,sizeof san);
+    for(size_t i=0;i<sizeof k_names/sizeof *k_names;i++){ san[i].node.type=MBEDTLS_X509_SAN_DNS_NAME;
+      san[i].node.san.unstructured_name.p=(u8*)k_names[i]; san[i].node.san.unstructured_name.len=strlen(k_names[i]);
+      san[i].next= i+1<sizeof k_names/sizeof *k_names? &san[i+1] : NULL; }
+    mbedtls_asn1_sequence eku={{MBEDTLS_ASN1_OID,MBEDTLS_OID_SIZE(MBEDTLS_OID_SERVER_AUTH),(u8*)MBEDTLS_OID_SERVER_AUTH},NULL};
+    mbedtls_x509write_crt_set_version(&w,MBEDTLS_X509_CRT_VERSION_3); mbedtls_x509write_crt_set_md_alg(&w,MBEDTLS_MD_SHA256);
+    mbedtls_x509write_crt_set_subject_key(&w,&leaf); mbedtls_x509write_crt_set_issuer_key(&w,&ca);
+    r=mbedtls_x509write_crt_set_subject_name(&w,"CN=t-adf89f68-lp1.lp1.t.npln.srv.nintendo.net");
+    if(!r) r=mbedtls_x509write_crt_set_issuer_name(&w,"CN=OpenJamboree local CA");
+    if(!r) r=mbedtls_x509write_crt_set_serial_raw(&w,&sn,1);
+    if(!r) r=mbedtls_x509write_crt_set_validity(&w,"20250101000000","20450101000000");
+    if(!r) r=mbedtls_x509write_crt_set_basic_constraints(&w,0,-1);
+    if(!r) r=mbedtls_x509write_crt_set_key_usage(&w,MBEDTLS_X509_KU_DIGITAL_SIGNATURE|MBEDTLS_X509_KU_KEY_ENCIPHERMENT);
+    if(!r) r=mbedtls_x509write_crt_set_ext_key_usage(&w,&eku);
+    if(!r) r=mbedtls_x509write_crt_set_subject_alternative_name(&w,san);
+    if(!r) r=mbedtls_x509write_crt_pem(&w,pem,sizeof pem,mbedtls_ctr_drbg_random,&rng);
+    if(!r) r=mbedtls_pk_write_key_pem(&leaf,key,sizeof key);
+    mbedtls_x509write_crt_free(&w); }
+  /* x509write_crt_der writes at the end of the buffer */
+  if(!r) ok= save(d,"ca.der",der+sizeof der-n,(size_t)n) && save(d,"leaf.pem",pem,strlen((char*)pem)) && save(d,"leaf.key",key,strlen((char*)key)) && save(d,"gen1","1",1);
+  if(ok) LOG("online: certificates made in %s (the same on every build)\n",d);
+  else { char e[160]; mbedtls_strerror(r,e,sizeof e); LOG("online: could not make the certificates in %s: %s\n",d,e); }
+  mbedtls_pk_free(&ca); mbedtls_pk_free(&leaf); mbedtls_ctr_drbg_free(&rng);
+}
 
 /* ============================================================ TLS setup (once) */
 static mbedtls_entropy_context g_ent; static mbedtls_ctr_drbg_context g_drbg;
@@ -285,8 +352,8 @@ static void nat_thread(void* arg){ (void)arg;
 
 /* started once, by the first online call, on the PC that hosts (online_host empty or one of its own addresses) */
 void online_server_start(void){
-  static int started; if(started) return; started=1;
-  if(!online_is_host()) return;
+  static int started; if(started || !online_is_host()) return;   /* called again when the Esc menu switches to hosting */
+  started=1;
 #ifdef _WIN32
   WSADATA wd; WSAStartup(MAKEWORD(2,2),&wd);
 #endif

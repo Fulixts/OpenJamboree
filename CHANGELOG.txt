@@ -3,6 +3,19 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - 0.3.0 (fork F
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: the Esc menu's Rede tab only shows host/join, players, network and nickname: no certificate line and no
+  talk of Nintendo's servers. The certificates are still made by the game itself, out of sight.
+- Fork: multiplayer over any virtual LAN, no server: ZeroTier, Hamachi, Radmin VPN, Tailscale, WireGuard or the home
+  network. The adapter is found by itself (the one that reaches online_host/lan_peers, then ZeroTier/Radmin/Hamachi);
+  on Tailscale/WireGuard, which carry no broadcast, one side lists the other in lan_peers (Esc menu > Rede) and both
+  see each other. Bug 27.
+- Fork: the game never looks up a server outside the players' PCs: Nintendo names go to the host, any other name
+  is refused (logged), and the network profile names the host as DNS.
+- Fork: local wireless (ldn) rooms: a friend who vanishes (sleep, dropped VPN) is dropped in about 10 s instead of
+  freezing the room; the room list asks three times; joins use the address the room really answers from. Linux:
+  the game's socket options (broadcast, reuse, buffers) now reach the right host options. Bug 27.
+- Fork: online works from a fresh build: every build makes the same certificates itself (nothing to copy from the
+  host), and the Esc menu's Rede tab lists the players on the network with an "Entrar" button next to each host.
 - macOS on Apple Silicon: the runtime and the game build (python3 setup.py, then launcher/prepare.py); not played with
   the game yet. Install: brew install sdl3 cmake pkg-config mesa python3. See docs/MACOS.md.
 - macOS: OpenGL 4.3+ comes from Mesa (zink on KosmicKrisp, llvmpipe as fallback); gl_provider= / SWR_GL_PROVIDER picks it.

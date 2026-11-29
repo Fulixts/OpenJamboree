@@ -717,7 +717,7 @@ static SvcObj* new_pctl(void){ return svcobj_new("pctl",pctl_disp,0); }
 static void net_trace(const char* who, IpcCtx* c);
 /* online=1 in the .ini (docs/ONLINE_SPEC.md, work in progress): nifm answers "connected" so the game goes on into its
    online mode, and every call it makes there shows up in the log. off by default: the game stays offline */
-static int online_on(void){ static int v=-1; if(v<0){ extern const char* ini_value(const char*, const char*); v=strcmp(ini_value("online","0"),"0")!=0; if(v){ LOG("online: nifm reports a connection (online=1)\n"); extern void online_server_start(void); online_server_start(); } } return v; }
+static int online_on(void){ static int v=-1; if(v<0){ extern const char* ini_value(const char*, const char*); v=strcmp(ini_value("online","0"),"0")!=0; if(v){ LOG("online: nifm reports a connection (online=1)\n"); extern void online_certs_ensure(void); online_certs_ensure(); extern void lan_lobby_start(void); lan_lobby_start(); extern void online_server_start(void); online_server_start(); } } return v; }
 static int nifm_req(SvcObj* o, IpcCtx* c){ (void)o;
   if(online_on()) net_trace("nifm IRequest",c);
   switch(c->cmd){ case 0: out32(c,online_on()? 3 : 1); return 0; case 1: return online_on()? 0 : RC(110,300);
@@ -730,8 +730,8 @@ static int nifm_gen(SvcObj* o, IpcCtx* c){ (void)o;
   switch(c->cmd){ case 4: out_obj(c,svcobj_new("IRequest",nifm_req,0)); return 0; case 2: out_obj(c,svcobj_new("IScanRequest",nifm_req,0)); return 0;
     case 5: { /* GetCurrentNetworkProfile (0x17C, Ryujinx NetworkProfileData): online play reads it before it connects */
       if(!online_on()) return RC(110,300);
-      extern u32 lan_nifm_ip_nbo(void), lan_nifm_mask_nbo(void); u64 a,s; buf_out(c,0,&a,&s); if(!a || s<0x17C) return RC(110,300);
-      u8* p=GP(a); memset(p,0,0x17C); u32 ip=lan_nifm_ip_nbo(), m=lan_nifm_mask_nbo(), dns=0x08080808u;
+      extern u32 lan_nifm_ip_nbo(void), lan_nifm_mask_nbo(void), lan_nifm_dns_nbo(void); u64 a,s; buf_out(c,0,&a,&s); if(!a || s<0x17C) return RC(110,300);
+      u8* p=GP(a); memset(p,0,0x17C); u32 ip=lan_nifm_ip_nbo(), m=lan_nifm_mask_nbo(), dns=lan_nifm_dns_nbo();
       p[0]=1; memcpy(p+1,&ip,4); memcpy(p+5,&m,4);                 /* IpAddressSetting: dhcp, ip, mask (gateway 0) */
       p[0xD]=1; memcpy(p+0xE,&dns,4);                              /* DnsSetting */
       u16 mtu=1500; memcpy(p+0xC0,&mtu,2);

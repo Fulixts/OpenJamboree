@@ -330,11 +330,11 @@ static const IniOpt INI_FG[]={
   {NULL,NULL,NULL}};
 
 static const IniOpt INI_LAN[]={
-  {"lan_interface","","Network for local wireless play (LAN or ZeroTier): the IP of the adapter to use, e.g. 10.147.17.5.\n;   Empty = a ZeroTier adapter if there is one, else the one with internet. The Esc menu lists them"},
+  {"lan_interface","","Network for multiplayer (home LAN, ZeroTier, Hamachi, Radmin VPN, Tailscale, WireGuard): the IP of the adapter to use,\n;   e.g. 10.147.17.5. Empty = the adapter that reaches online_host/lan_peers, else a virtual-LAN adapter, else the one with internet"},
   {"online","0","Online play between PCs over ZeroTier (Mario Party > Todo o mundo): 1 = on. One PC hosts, friends join it.\n;   The Esc menu's Rede tab sets this, online_host and nickname"},
-  {"online_host","","Online play: the ZeroTier IP of the player who hosts (their game plays Nintendo's servers). Empty = this PC hosts"},
+  {"online_host","","Online play: the IP of the player who hosts (ZeroTier, Hamachi, Radmin, Tailscale or LAN). Empty = this PC hosts"},
   {"nickname","Player","Your name as other players see it (up to 31 bytes)"},
-  {"lan_peers","","Other PCs that also get every room announcement as unicast, separated by commas (VPNs without broadcast,\n;   or 127.0.0.2 to test two copies of the game on one PC with lan_interface=127.0.0.1)"},
+  {"lan_peers","","Other PCs that also get every room announcement as unicast, separated by commas. Needed only on networks without\n;   broadcast (Tailscale, WireGuard), and there on one side is enough. Or 127.0.0.2 to test two copies on one PC with lan_interface=127.0.0.1"},
   {NULL,NULL,NULL}};
 
 static const IniOpt INI_AUDIO[]={

@@ -19,7 +19,7 @@ KNOWN_MAIN = {
     'c84556140322105b8c705feef3dbf5bde2ccb8556fb96687e2c6fe4837db82fb': '2.3.0',
 }
 # bump when a release changes what the build makes (runtime, recompiler, extras): the next run rebuilds
-BUILD_VERSION = 2
+BUILD_VERSION = 3
 PY = sys.executable
 
 

@@ -16,6 +16,7 @@
 #endif
 #endif
 #include "rt.h"
+#include "lan_kind.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +37,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <signal.h>
 typedef int SOCKET;
 #define INVALID_SOCKET (-1)
 #define SOCKET_ERROR (-1)
@@ -45,16 +47,19 @@ typedef int SOCKET;
 
 extern const char* ini_value(const char*, const char*);
 u32 online_host_ip(void);
+u16 online_port(void);
 #define plat_sleep_ms(ms) plat_sleep_ns((i64)(ms)*1000000)
 
 /* ============================================================ adapter */
-typedef struct { u32 ip, mask; char name[96]; int zt; } NetIf;   /* ip and mask in host order */
+typedef struct { u32 ip, mask; char name[96]; int kind, nobc; } NetIf;   /* ip and mask in host order; kind: lan_kind.h, nobc: no broadcast */
 static NetIf g_if; static int g_if_ready;
-static u32 g_peers[16]; static int g_npeers;
+static u32 g_peers[16]; static int g_npeers; static PMutex g_peerlk; static int g_peerlk_ok;   /* the lock: writers only */
 
 static void net_startup(void){
 #ifdef _WIN32
   static int done; if(!done){ WSADATA w; WSAStartup(MAKEWORD(2,2),&w); done=1; }
+#else
+  signal(SIGPIPE,SIG_IGN);   /* a send to a friend who just left must fail, not kill the game */
 #endif
 }
 
@@ -72,15 +77,20 @@ int lan_list_ifaces(NetIf* out, int max){
       u32 pl=u->OnLinkPrefixLength; out[n].ip=ip; out[n].mask= pl? 0xFFFFFFFFu<<(32-pl) : 0;
       WideCharToMultiByte(CP_UTF8,0,p->FriendlyName,-1,out[n].name,sizeof out[n].name,NULL,NULL);
       char desc[160]; WideCharToMultiByte(CP_UTF8,0,p->Description,-1,desc,sizeof desc,NULL,NULL);
-      out[n].zt= strstr(desc,"ZeroTier")!=NULL || strstr(out[n].name,"ZeroTier")!=NULL; n++; } }
+      out[n].kind=lan_if_kind(out[n].name,desc,ip); out[n].nobc=lan_kind_nobc(out[n].kind);
+      if(out[n].mask==0xFFFFFFFFu) out[n].nobc=1;
+      out[n].mask=lan_fix_mask(ip,out[n].mask); n++; } }
   free(a);
 #else
   struct ifaddrs* l; if(getifaddrs(&l)) return 0;
   for(struct ifaddrs* p=l;p && n<max;p=p->ifa_next){
-    if(!p->ifa_addr || p->ifa_addr->sa_family!=AF_INET || (p->ifa_flags&IFF_LOOPBACK) || !(p->ifa_flags&IFF_UP)) continue;
+    if(!p->ifa_addr || p->ifa_addr->sa_family!=AF_INET || (p->ifa_flags&IFF_LOOPBACK) || !(p->ifa_flags&IFF_UP) || !(p->ifa_flags&IFF_RUNNING)) continue;
     u32 ip=ntohl(((struct sockaddr_in*)p->ifa_addr)->sin_addr.s_addr); if((ip>>16)==0xA9FE) continue;
-    out[n].ip=ip; out[n].mask= p->ifa_netmask? ntohl(((struct sockaddr_in*)p->ifa_netmask)->sin_addr.s_addr) : 0xFFFFFF00u;
-    snprintf(out[n].name,sizeof out[n].name,"%s",p->ifa_name); out[n].zt= !strncmp(p->ifa_name,"zt",2); n++; }
+    u32 m= p->ifa_netmask? ntohl(((struct sockaddr_in*)p->ifa_netmask)->sin_addr.s_addr) : 0;
+    out[n].ip=ip; snprintf(out[n].name,sizeof out[n].name,"%s",p->ifa_name);
+    out[n].kind=lan_if_kind(p->ifa_name,NULL,ip);
+    out[n].nobc= lan_kind_nobc(out[n].kind) || m==0xFFFFFFFFu || !(p->ifa_flags&IFF_BROADCAST) || (p->ifa_flags&IFF_POINTOPOINT);
+    out[n].mask=lan_fix_mask(ip,m); n++; }
   freeifaddrs(l);
 #endif
   return n; }
@@ -101,24 +111,42 @@ void lan_pick(void){
   const char* want=ini_value("lan_interface","");
   memset(&g_if,0,sizeof g_if);
   u32 w= *want? parse_ip(want) : 0;
+  if(!g_peerlk_ok){ pm_init(&g_peerlk); g_peerlk_ok=1; }
+  pm_lock(&g_peerlk); g_npeers=0; const char* p=ini_value("lan_peers","");
+  while(*p && g_npeers<16){ u32 ip=parse_ip(p); if(ip) g_peers[g_npeers++]=ip; while(*p && *p!=',' && *p!=';' && *p!=' ') p++; while(*p==',' || *p==';' || *p==' ') p++; }
+  pm_unlock(&g_peerlk);
   if(w && (w>>24)==127){ g_if.ip=w; g_if.mask=0xFF000000u; snprintf(g_if.name,sizeof g_if.name,"loopback (test)"); }
-  for(int i=0;i<n && !g_if.ip && w;i++) if(l[i].ip==w || (l[i].mask && (l[i].ip&l[i].mask)==(w&l[i].mask) && !(w&~l[i].mask))) g_if=l[i];
-  for(int i=0;i<n && !g_if.ip && !w;i++) if(l[i].zt) g_if=l[i];
+  for(int i=0;i<n && !g_if.ip && w;i++) if(l[i].ip==w || ((l[i].ip&l[i].mask)==(w&l[i].mask) && !(w&~l[i].mask))) g_if=l[i];
+  /* automatic: the adapter that reaches the host or a listed friend (any kind), then ZeroTier, Radmin, Hamachi,
+     then the one with the default route */
+  u32 known[17]; int nk=0; known[nk++]=parse_ip(ini_value("online_host","")); for(int i=0;i<g_npeers;i++) known[nk++]=g_peers[i];
+  for(int k=0;k<nk && !g_if.ip && !w;k++) for(int i=0;i<n && !g_if.ip && known[k];i++) if(((l[i].ip^known[k])&l[i].mask)==0) g_if=l[i];
+  for(int kind=IF_ZEROTIER;kind<IF_KINDS && !g_if.ip && !w;kind++) for(int i=0;i<n && !g_if.ip && lan_kind_auto(kind);i++) if(l[i].kind==kind) g_if=l[i];
   if(!g_if.ip && !w){ u32 d=default_route_ip(); for(int i=0;i<n && !g_if.ip;i++) if(l[i].ip==d) g_if=l[i]; }
   if(!g_if.ip && n && !w) g_if=l[0];
   if(!g_if.mask) g_if.mask=0xFFFFFF00u;
-  g_npeers=0; const char* p=ini_value("lan_peers","");
-  while(*p && g_npeers<16){ u32 ip=parse_ip(p); if(ip) g_peers[g_npeers++]=ip; while(*p && *p!=',' && *p!=';' && *p!=' ') p++; while(*p==',' || *p==';' || *p==' ') p++; }
   char a[20],m[20]; ip_str(g_if.ip,a); ip_str(g_if.mask,m);
-  if(g_if.ip) LOG("lan: adapter %s, %s mask %s%s, %d peer(s)\n",g_if.name,a,m,g_if.zt? " (ZeroTier)" : "",g_npeers);
+  if(g_if.ip) LOG("lan: adapter %s, %s mask %s%s%s%s, %d peer(s)\n",g_if.name,a,m,g_if.kind? " (" : "",lan_kind_name[g_if.kind],g_if.kind? ")" : "",g_npeers);
   else LOG("lan: no usable network adapter (lan_interface=%s)\n",want);
+  if(g_if.nobc) LOG("lan: %s carries no broadcast: friends are found through lan_peers= and through whoever reaches this PC first\n",g_if.name);
   g_if_ready=1; }
 
 static void need_if(void){ if(!g_if_ready) lan_pick(); }
 u32 lan_ip(void){ need_if(); return g_if.ip; }
 u32 lan_mask(void){ need_if(); return g_if.mask; }
 const char* lan_if_name(void){ need_if(); return g_if.name; }
+int lan_if_nobc(void){ need_if(); return g_if.nobc; }
+const char* lan_if_kind_name(void){ need_if(); return lan_kind_name[g_if.kind]; }
 static u32 lan_bcast(void){ return g_if.ip | ~g_if.mask; }
+/* on an adapter without broadcast, a friend whose packet reached us is sent our broadcasts as unicast from then on.
+   Readers don't lock: the slot is written before the count is published (release), and slots are never removed */
+static void learn_peer(u32 ip){
+  if(!g_if.nobc || !ip || ip==g_if.ip || (ip>>24)==127) return;
+  pm_lock(&g_peerlk); int n=g_npeers, known=0;
+  for(int i=0;i<n;i++) if(g_peers[i]==ip) known=1;
+  if(!known && n<16){ g_peers[n]=ip; __atomic_store_n(&g_npeers,n+1,__ATOMIC_RELEASE); }
+  pm_unlock(&g_peerlk);
+  if(!known && n<16){ char t[20]; ip_str(ip,t); LOG("lan: %s added to the peers (no broadcast here)\n",t); } }
 
 static void sock_quiet_udp(SOCKET s){
 #ifdef _WIN32
@@ -199,6 +227,8 @@ static void signal_ev(void){ if(L.ev) kevent_signal(L.ev); }
 static void set_state(int s){ if(L.state!=s){ LOG("lan: ldn state %d -> %d\n",L.state,s); L.state=s; signal_ev(); } }
 
 /* node join/leave bits for GetNetworkInfoLatestUpdate, from the IsConnected flags (M:338-353) */
+static void close_peer(TcpPeer* p){ if(p->s!=INVALID_SOCKET){ CLOSESOCK(p->s); p->s=INVALID_SOCKET; } p->rxn=0; }
+
 static int node_bits(void){
   int changed=0;
   for(int i=0;i<8;i++){ u8 c=L.info[NI_NODE(i)+0xB];
@@ -213,16 +243,35 @@ static void my_node(u8* n){
 
 static int send_all(SOCKET s, const u8* p, int n){ while(n>0){ int r=send(s,(const char*)p,n,0); if(r<=0) return -1; p+=r; n-=r; } return 0; }
 
+/* room sockets: no Nagle, a 2 s send timeout (a stuck friend can't freeze the room) and keepalive, so a PC that
+   vanished (sleep, cable, VPN dropped) is noticed in about 10 s instead of never */
+static void tcp_tune(SOCKET s){
+  int one=1; setsockopt(s,IPPROTO_TCP,TCP_NODELAY,(const char*)&one,sizeof one); setsockopt(s,SOL_SOCKET,SO_KEEPALIVE,(const char*)&one,sizeof one);
+#ifdef _WIN32
+  DWORD ms=2000; setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,(const char*)&ms,sizeof ms);
+  struct tcp_keepalive ka={1,5000,1000}; DWORD r; WSAIoctl(s,SIO_KEEPALIVE_VALS,&ka,sizeof ka,NULL,0,&r,NULL,NULL);
+#else
+  struct timeval tv={2,0}; setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,(const char*)&tv,sizeof tv);
+  int idle=5, intv=1, cnt=5;
+#ifdef __APPLE__
+  setsockopt(s,IPPROTO_TCP,TCP_KEEPALIVE,&idle,sizeof idle);
+#else
+  setsockopt(s,IPPROTO_TCP,TCP_KEEPIDLE,&idle,sizeof idle);
+#endif
+  setsockopt(s,IPPROTO_TCP,TCP_KEEPINTVL,&intv,sizeof intv); setsockopt(s,IPPROTO_TCP,TCP_KEEPCNT,&cnt,sizeof cnt);
+#endif
+}
+
 /* host: recount, push the whole NetworkInfo to every station, update the node bits (M:423-444) */
 static void host_update(void){
   int cnt=1;
   for(int i=1;i<8;i++){ u8* nd=L.info+NI_NODE(i); nd[0xA]=(u8)i; if(L.st[i].s!=INVALID_SOCKET && nd[0xB]) cnt++; else if(L.st[i].s==INVALID_SOCKET) memset(nd,0,0x40), nd[0xA]=(u8)i; }
   L.info[0x67]=(u8)cnt;
-  u8 pk[2048]; int n=pk_build(pk,PK_SYNC,L.info,NI_SIZE);
-  for(int i=1;i<8;i++) if(L.st[i].s!=INVALID_SOCKET && L.info[NI_NODE(i)+0xB]) send_all(L.st[i].s,pk,n);
+  u8 pk[2048]; int n=pk_build(pk,PK_SYNC,L.info,NI_SIZE), dead=0;
+  for(int i=1;i<8;i++) if(L.st[i].s!=INVALID_SOCKET && L.info[NI_NODE(i)+0xB] && send_all(L.st[i].s,pk,n)){
+    LOG("lan: station %d stopped answering, dropped\n",i); close_peer(&L.st[i]); dead=1; }
+  if(dead){ host_update(); return; }   /* recount without them; each pass closes at least one, so it ends */
   if(node_bits()) signal_ev(); }
-
-static void close_peer(TcpPeer* p){ if(p->s!=INVALID_SOCKET){ CLOSESOCK(p->s); p->s=INVALID_SOCKET; } p->rxn=0; }
 
 static void destroy_network(void){
   for(int i=1;i<8;i++) close_peer(&L.st[i]);
@@ -250,9 +299,15 @@ static void tcp_input(TcpPeer* p, int slot){
     memmove(p->rx,p->rx+used,p->rxn-used); p->rxn-=used;
     if(slot>0 && type==PK_CONNECT && bn==0x40){
       memcpy(L.info+NI_NODE(slot),body,0x40); L.info[NI_NODE(slot)+0xA]=(u8)slot; L.info[NI_NODE(slot)+0xB]=1;
-      char a[20]; u32 ip; memcpy(&ip,body,4); ip_str(ip,a); LOG("lan: %.32s joined as node %d (%s)\n",(char*)body+0xC,slot,a);
+      /* the address the friend really comes from beats the one it reports (a friend on the wrong adapter) */
+      u32 ip; memcpy(&ip,body,4); struct sockaddr_in pa; socklen_t pl=sizeof pa;
+      if(!getpeername(p->s,(struct sockaddr*)&pa,&pl)){ u32 real=ntohl(pa.sin_addr.s_addr);
+        if(real!=ip){ char x[20],y[20]; ip_str(ip,x); ip_str(real,y); LOG("lan: node %d says it is %s but comes from %s: using %s\n",slot,x,y,y); ip=real; memcpy(L.info+NI_NODE(slot),&ip,4); } }
+      char a[20]; ip_str(ip,a); LOG("lan: %.32s joined as node %d (%s)\n",(char*)body+0xC,slot,a);
       host_update(); }
     else if(slot==0 && type==PK_SYNC && bn==NI_SIZE){
+      struct sockaddr_in pa; socklen_t pl=sizeof pa;
+      if(!getpeername(p->s,(struct sockaddr*)&pa,&pl)){ u32 real=ntohl(pa.sin_addr.s_addr); memcpy(body+NI_NODE(0),&real,4); }   /* as above */
       int changed=memcmp(L.info,body,NI_SIZE)!=0; memcpy(L.info,body,NI_SIZE);
       if(!L.synced){ L.synced=1; set_state(ST_STATION_CONNECTED); }
       if(node_bits() || changed) signal_ev(); } }
@@ -263,13 +318,15 @@ static void udp_input(void){
   int r=recvfrom(L.udp,(char*)buf,sizeof buf,0,(struct sockaddr*)&from,&fl);
   if(r<=0) return;
   u32 src=ntohl(from.sin_addr.s_addr);
-  if(src==g_if.ip || !in_subnet(src)) return;
+  if(src==g_if.ip || (!g_if.nobc && !in_subnet(src))) return;
   int type,bn; u8 body[NI_SIZE];
   if(pk_parse(buf,r,&type,body,&bn)<=0) return;
+  learn_peer(src);
   if(type==PK_SCAN && L.state==ST_AP_CREATED){
     u8 pk[2048]; int n=pk_build(pk,PK_SCANRESP,L.info,NI_SIZE);
     sendto(L.udp,(const char*)pk,n,0,(struct sockaddr*)&from,fl); }
   else if(type==PK_SCANRESP && bn==NI_SIZE && L.scanning){
+    memcpy(body+NI_NODE(0),&src,4);   /* join the address the room answered from, not the one it reports */
     int k=0; for(;k<L.nscan;k++) if(!memcmp(L.scan[k]+0x20,body+0x20,6)) break;
     if(k<24){ memcpy(L.scan[k],body,NI_SIZE); if(k==L.nscan) L.nscan++; } }
 }
@@ -290,7 +347,7 @@ static void net_thread(void* arg){ (void)arg;
     if(L.listener!=INVALID_SOCKET && FD_ISSET(L.listener,&rs)){
       struct sockaddr_in a; socklen_t al=sizeof a; SOCKET s=accept(L.listener,(struct sockaddr*)&a,&al);
       if(s!=INVALID_SOCKET){ int slot=0; for(int i=1;i<8 && !slot;i++) if(L.st[i].s==INVALID_SOCKET && i<L.info[0x66]) slot=i;
-        if(!slot){ CLOSESOCK(s); } else { int one=1; setsockopt(s,IPPROTO_TCP,TCP_NODELAY,(const char*)&one,sizeof one); L.st[slot].s=s; L.st[slot].rxn=0; } } }
+        if(!slot){ CLOSESOCK(s); } else { tcp_tune(s); L.st[slot].s=s; L.st[slot].rxn=0; } } }
     if(L.host.s!=INVALID_SOCKET && FD_ISSET(L.host.s,&rs)) tcp_input(&L.host,0);
     for(int i=1;i<8;i++) if(L.st[i].s!=INVALID_SOCKET && FD_ISSET(L.st[i].s,&rs)) tcp_input(&L.st[i],i);
     ulk(); } }
@@ -303,7 +360,7 @@ static int open_udp(void){
   struct sockaddr_in a={0}; a.sin_family=AF_INET; a.sin_port=htons(LAN_PORT);
   /* a loopback test address binds to itself so two instances on one PC each get their own 11452 */
   a.sin_addr.s_addr= (g_if.ip>>24)==127? htonl(g_if.ip) : INADDR_ANY;
-  if(bind(s,(struct sockaddr*)&a,sizeof a)){ LOG("lan: UDP %d is busy (error %d)\n",LAN_PORT,SOCK_ERR); CLOSESOCK(s); return 0; }
+  if(bind(s,(struct sockaddr*)&a,sizeof a)){ LOG("lan: cannot bind UDP %d (error %d: busy, or a 127.x test address the OS lacks)\n",LAN_PORT,SOCK_ERR); CLOSESOCK(s); return 0; }
   L.udp=s;
   if(!L.thread){ L.thread=1; plat_thread(net_thread,NULL,1<<20); }
   return 1; }
@@ -313,7 +370,7 @@ static void close_udp(void){ if(L.udp!=INVALID_SOCKET){ CLOSESOCK(L.udp); L.udp=
 static void send_scan(void){
   u8 pk[16]; int n=pk_build(pk,PK_SCAN,NULL,0);
   struct sockaddr_in a={0}; a.sin_family=AF_INET; a.sin_port=htons(LAN_PORT);
-  if((g_if.ip>>24)!=127){ a.sin_addr.s_addr=htonl(lan_bcast()); sendto(L.udp,(const char*)pk,n,0,(struct sockaddr*)&a,sizeof a); }
+  if((g_if.ip>>24)!=127 && !g_if.nobc){ a.sin_addr.s_addr=htonl(lan_bcast()); sendto(L.udp,(const char*)pk,n,0,(struct sockaddr*)&a,sizeof a); }
   for(int i=0;i<g_npeers;i++){ a.sin_addr.s_addr=htonl(g_peers[i]); sendto(L.udp,(const char*)pk,n,0,(struct sockaddr*)&a,sizeof a); } }
 
 /* ScanFilter at raw+8 (docs/LAN_SPEC.md 1.3) */
@@ -341,15 +398,16 @@ static int ldn_svc(SvcObj* o, IpcCtx* c){ (void)o;
     case 4: { if(st!=ST_AP_CREATED && st!=ST_STATION_CONNECTED){ rc=LDN_RC(32); break; } u8 sp[0x20]={0}; memcpy(sp+0x10,L.info+0x10,16); outbytes(c,sp,0x20); break; }
     case 5: { if(st!=ST_AP_CREATED && st!=ST_STATION_CONNECTED){ rc=LDN_RC(32); break; }
       u8 nc[0x20]={0}; memcpy(nc,L.info,0x10); memcpy(nc+0x10,L.info+0x48,2); nc[0x12]=L.info[0x66]; memcpy(nc+0x14,L.info+NI_NODE(0)+0x2E,2); outbytes(c,nc,0x20); break; }
-    case 100: if(!L.ev) L.ev=kevent_new("ldn state",1); out_copy_h(c,h_new(&L.ev->o)); break;
+    case 100: if(!L.ev){ L.ev=kevent_new("ldn state",1); kobj_ref(&L.ev->o); }   /* ours too: the game may close its handle */
+      out_copy_h(c,h_new(&L.ev->o)); break;
     case 101: { buf_out(c,0,&a,&s); if(a && s){ memset(GP(a),0,s); memcpy(GP(a),L.info,s<NI_SIZE? s : NI_SIZE); }
       u64 b,bs; buf_out(c,1,&b,&bs); for(u64 i=0;i<8 && b && (i+1)*8<=bs;i++){ memset(GP(b)+i*8,0,8); GP(b)[i*8]=L.upd[i]; }
       memset(L.upd,0,8); break; }
     case 102: case 103: {
       if(st==ST_STATION_CONNECTED || st==ST_ERROR || st==ST_NONE){ rc=LDN_RC(32); break; }
-      u8 filt[0x60]; memcpy(filt,c->raw+8,c->raw_size>=0x68? 0x60 : 0);
-      L.nscan=0; L.scanning=1; if(open_udp()) send_scan();
-      ulk(); plat_sleep_ms(1000); lk();
+      u8 filt[0x60]={0}; memcpy(filt,c->raw+8,c->raw_size>=0x68? 0x60 : 0);
+      L.nscan=0; L.scanning=1;
+      for(int k=0;k<3;k++){ if(open_udp()) send_scan(); ulk(); plat_sleep_ms(k<2? 300 : 400); lk(); }   /* a lost datagram on Wi-Fi/VPN must not hide the room */
       L.scanning=0;
       buf_out(c,0,&a,&s); u32 cap=(u32)(s/NI_SIZE), n=0;
       for(int i=0;i<L.nscan && n<cap;i++) if(scan_match(L.scan[i],filt)) memcpy(GP(a)+(u64)n++*NI_SIZE,L.scan[i],NI_SIZE);
@@ -412,7 +470,7 @@ static int ldn_svc(SvcObj* o, IpcCtx* c){ (void)o;
       sock_nonblock(t,0);
       lk();
       if(!ok){ LOG("lan: could not reach the host at %s:%d\n",hs,LAN_PORT); CLOSESOCK(t); rc=LDN_RC(64); break; }
-      int one=1; setsockopt(t,IPPROTO_TCP,TCP_NODELAY,(const char*)&one,sizeof one);
+      tcp_tune(t);
       memcpy(L.info,ni,NI_SIZE); memset(L.prev_conn,0,8); memset(L.upd,0,8); L.synced=0;
       L.host.s=t; L.host.rxn=0;
       u8 me[0x40]; my_node(me); u8 pk[256]; int n=pk_build(pk,PK_CONNECT,me,0x40); send_all(t,pk,n);
@@ -420,7 +478,7 @@ static int ldn_svc(SvcObj* o, IpcCtx* c){ (void)o;
       LOG("lan: joining %.32s at %s\n",(char*)ni+NI_NODE(0)+0xC,hs);
       /* wait up to 4 s for the first SyncNetwork (R) */
       for(int i=0;i<80 && !L.synced && L.host.s!=INVALID_SOCKET;i++){ ulk(); plat_sleep_ms(50); lk(); }
-      if(!L.synced){ close_peer(&L.host); rc=LDN_RC(66); LOG("lan: the host did not answer\n"); }
+      if(!L.synced){ close_peer(&L.host); memset(L.info,0,NI_SIZE); rc=LDN_RC(66); LOG("lan: the host did not answer\n"); }
       break; }
     case 304: if(st!=ST_STATION_CONNECTED){ rc=LDN_RC(32); break; } station_drop(1); break;
     case 400: case 402:
@@ -481,6 +539,16 @@ static u32 lx_errno(int e, int connecting){
 static void bsd_ret(IpcCtx* c, int ret, u32 err){ out32(c,(u32)ret); out32(c,err); }
 static void bsd_fail(IpcCtx* c, int connecting){ int e=SOCK_ERR; u32 lx=lx_errno(e,connecting); if(lx==22){ static int said; if(said<20){ said++; LOG("lan: bsd cmd %u host error %d -> EINVAL\n",c->cmd,e); } } bsd_ret(c,-1,lx); }
 
+/* the game's SOL_SOCKET option numbers are FreeBSD's: Windows and macOS share them, Linux does not */
+static int host_sockopt(int on){
+#ifdef __linux__
+  switch(on){ case 2: return SO_ACCEPTCONN; case 4: return SO_REUSEADDR; case 8: return SO_KEEPALIVE; case 0x10: return SO_DONTROUTE;
+    case 0x20: return SO_BROADCAST; case 0x80: return SO_LINGER; case 0x100: return SO_OOBINLINE;
+    case 0x1001: return SO_SNDBUF; case 0x1002: return SO_RCVBUF; case 0x1003: return SO_SNDLOWAT; case 0x1004: return SO_RCVLOWAT;
+    case 0x1005: return SO_SNDTIMEO; case 0x1006: return SO_RCVTIMEO; case 0x1007: return SO_ERROR; case 0x1008: return SO_TYPE; }
+#endif
+  return on; }
+
 /* FreeBSD sockaddr_in (u8 len, u8 family) <-> host */
 static int sa_in(u64 a, u64 s, struct sockaddr_in* o){
   memset(o,0,sizeof *o); o->sin_family=AF_INET;
@@ -504,10 +572,10 @@ static int host_flags(u32 f){ int h=0; if(f&1) h|=MSG_OOB; if(f&2) h|=MSG_PEEK;
 /* broadcasts also go to every lan_peers PC as unicast; 255.255.255.255 becomes the subnet broadcast */
 static int send_to(u32 fd, const u8* p, int n, int fl, struct sockaddr_in* to){
   u32 dst=ntohl(to->sin_addr.s_addr), bc=lan_bcast();
-  int is_bc= dst==0xFFFFFFFFu || (lan_ip() && dst==bc);
+  int is_bc= dst==0xFFFFFFFFu || (lan_ip() && dst==bc && bc!=lan_ip());
   int r=n;
   if(is_bc){
-    if((lan_ip()>>24)!=127){ to->sin_addr.s_addr=htonl(bc); r=sendto(g_fd[fd].s,(const char*)p,n,fl,(struct sockaddr*)to,sizeof *to); }
+    if((lan_ip()>>24)!=127 && !g_if.nobc){ to->sin_addr.s_addr=htonl(bc); r=sendto(g_fd[fd].s,(const char*)p,n,fl,(struct sockaddr*)to,sizeof *to); }
     for(int i=0;i<g_npeers;i++){ struct sockaddr_in t=*to; t.sin_addr.s_addr=htonl(g_peers[i]); sendto(g_fd[fd].s,(const char*)p,n,fl,(struct sockaddr*)&t,sizeof t); }
     return r; }
   return sendto(g_fd[fd].s,(const char*)p,n,fl,(struct sockaddr*)to,sizeof *to); }
@@ -569,7 +637,7 @@ int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
       SOCKET h=socket(AF_INET,type==1? SOCK_STREAM : SOCK_DGRAM,proto? (int)proto : (type==1? IPPROTO_TCP : IPPROTO_UDP));
       if(h==INVALID_SOCKET){ pm_unlock(&g_fdlk); bsd_fail(c,0); return 0; }
       g_fd[f].s=h; g_fd[f].type=(int)type; g_fd[f].nonblock=nb; g_fd[f].bound=0; pm_unlock(&g_fdlk);
-      if(type==2) sock_quiet_udp(h);
+      if(type==2){ int one=1; sock_quiet_udp(h); setsockopt(h,SOL_SOCKET,SO_BROADCAST,(const char*)&one,sizeof one); }   /* a broadcast sent before any bind */
       if(nb) sock_nonblock(h,1);
       LOG("lan: socket %d (%s)\n",f,type==1? "TCP" : "UDP");
       bsd_ret(c,f,0); return 0; }
@@ -645,7 +713,6 @@ int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
       buf_in(c,0,&a,&s); struct sockaddr_in me; if(!sa_in(a,s,&me)){ bsd_ret(c,-1,22); return 0; }
       /* a loopback test instance binds its own 127.x address so two games on one PC don't share ports */
       if(me.sin_addr.s_addr==INADDR_ANY && (lan_ip()>>24)==127) me.sin_addr.s_addr=htonl(lan_ip());
-      if(g_fd[fd].type==2){ int one=1; setsockopt(g_fd[fd].s,SOL_SOCKET,SO_BROADCAST,(const char*)&one,sizeof one); }
       int r=bind(g_fd[fd].s,(struct sockaddr*)&me,sizeof me);
       if(r){ bsd_fail(c,0); return 0; }
       g_fd[fd].bound=1; LOG("lan: socket %u bound to port %u\n",fd,ntohs(me.sin_port)); bsd_ret(c,0,0); return 0; }
@@ -669,7 +736,7 @@ int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
       i32 lv=(i32)in32(c,4), on=(i32)in32(c,8); buf_out(c,0,&a,&s);
       int hl= lv==0xFFFF? SOL_SOCKET : lv; char v[64]={0}; socklen_t vl=sizeof v;
       if(lv==0xFFFF && on==0x1007){ int e=0; socklen_t el=sizeof e; getsockopt(g_fd[fd].s,SOL_SOCKET,SO_ERROR,(char*)&e,&el); u32 le= e? lx_errno(e,0) : 0; if(a && s>=4) memcpy(GP(a),&le,4); bsd_ret(c,0,0); out32(c,4); return 0; }
-      if(getsockopt(g_fd[fd].s,hl,on,v,&vl)){ if(a && s) memset(GP(a),0,s); bsd_ret(c,0,0); out32(c,(u32)(s<4? s : 4)); return 0; }
+      if(getsockopt(g_fd[fd].s,hl,lv==0xFFFF? host_sockopt(on) : on,v,&vl)){ if(a && s) memset(GP(a),0,s); bsd_ret(c,0,0); out32(c,(u32)(s<4? s : 4)); return 0; }
       if(a) memcpy(GP(a),v,(size_t)(s<(u64)vl? s : (u64)vl)); bsd_ret(c,0,0); out32(c,(u32)vl); return 0; }
     case 18: if(!fd_ok(fd)){ bsd_ret(c,-1,9); return 0; } if(listen(g_fd[fd].s,(int)in32(c,4))) bsd_fail(c,0); else bsd_ret(c,0,0); return 0;
     case 19: {
@@ -700,7 +767,8 @@ int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
       DWORD ms;
       if(lv==0xFFFF && (on==0x1005 || on==0x1006) && s>=16){ i64 sec,us; memcpy(&sec,v,8); memcpy(&us,v+8,8); ms=(DWORD)(sec*1000+us/1000); v=(const char*)&ms; vl=4; }
 #endif
-      if(lv==0xFFFF && on==0x200) on=SO_REUSEADDR;     /* SO_REUSEPORT */
+      if(lv==0xFFFF && on==0x200) on=4;     /* SO_REUSEPORT -> SO_REUSEADDR, as tested: real REUSEPORT lets two copies share a port */
+      if(lv==0xFFFF) on=host_sockopt(on);
       if(setsockopt(g_fd[fd].s,hl,on,v,vl)){ static int said; if(said<20){ said++; LOG("lan: setsockopt %d/%d ignored (error %d)\n",lv,on,SOCK_ERR); } }
       bsd_ret(c,0,0); return 0; }
     case 22: if(!fd_ok(fd)){ bsd_ret(c,-1,9); return 0; }
@@ -756,16 +824,18 @@ int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
 /* nifm answers that agree with the adapter LDN uses (network byte order here) */
 u32 lan_nifm_ip_nbo(void){ return htonl(lan_ip()); }
 u32 lan_nifm_mask_nbo(void){ return htonl(lan_mask()); }
+u32 lan_nifm_dns_nbo(void){ return htonl(online_host_ip()); }   /* the host answers every name the game may ask */
 
 /* adapters for the menu's network picker: "name (ip)" and the ip text */
 int lan_menu_ifaces(char labels[][128], char ips[][20], int max){
   NetIf l[32]; int n=lan_list_ifaces(l,32); if(n>max) n=max;
-  for(int i=0;i<n;i++){ ip_str(l[i].ip,ips[i]); snprintf(labels[i],128,"%s%s (%s)",l[i].zt? "ZeroTier: " : "",l[i].name,ips[i]); }
+  for(int i=0;i<n;i++){ ip_str(l[i].ip,ips[i]); snprintf(labels[i],128,"%s%s%s (%s)",lan_kind_name[l[i].kind],l[i].kind? ": " : "",l[i].name,ips[i]); }
   return n; }
 
 /* ============================================================ sfdnsres: DNS for online play (docs/ONLINE_SPEC.md)
    every *.nintendo.net name points at the host's game (online_host= in the .ini, empty = this PC), which plays
-   Nintendo's servers for everyone on the ZeroTier network; any other name uses the PC's own DNS. answers use the
+   Nintendo's servers for everyone on the ZeroTier network. Nothing else is looked up: the game never reaches a server
+   outside the players' own PCs (a numeric address is used as is, any other name is "not found"). answers use the
    packed addrinfo of the real service: big-endian header 0xBEEFCAFE, then the address as Ryujinx writes it */
 u32 online_host_ip(void){
   const char* host=ini_value("online_host","");
@@ -779,6 +849,50 @@ int online_is_host(void){
   if(!host){ LOG("online: invalid online_host IPv4 address\n"); return 0; }
   return host==lan_ip();
 }
+/* ============================================================ lobby: every game with online=1 says hello every 2 s
+   (UDP broadcast on port 47450 of the chosen adapter, plus lan_peers): "OJLOBBY2", an instance id, 1 if it hosts, its server port, the
+   nickname. The Esc menu lists who answered in the last 6 s, so players see each other before the online mode starts */
+#define LOBBY_PORT 47450
+typedef struct { u32 ip, id; int host; u16 port; char nick[32]; u64 seen; } LobbyPeer;
+static LobbyPeer g_lob[16]; static PMutex g_loblk; static u32 g_lobid;
+static void lobby_thread(void* arg){ (void)arg;
+  SOCKET s=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP); if(s==INVALID_SOCKET) return;
+  int one=1; setsockopt(s,SOL_SOCKET,SO_REUSEADDR,(const char*)&one,sizeof one); setsockopt(s,SOL_SOCKET,SO_BROADCAST,(const char*)&one,sizeof one);
+  sock_quiet_udp(s);
+  struct sockaddr_in a={0}; a.sin_family=AF_INET; a.sin_port=htons(LOBBY_PORT); a.sin_addr.s_addr=INADDR_ANY;
+  if(bind(s,(struct sockaddr*)&a,sizeof a)){ LOG("lan: lobby port %d is busy (error %d)\n",LOBBY_PORT,SOCK_ERR); CLOSESOCK(s); return; }
+  u64 last=0;
+  for(;;){
+    u64 now=plat_ns();
+    if(now-last>2000000000ull){ last=now;
+      u8 pk[48]; memcpy(pk,"OJLOBBY2",8); memcpy(pk+8,&g_lobid,4); pk[12]=(u8)!*ini_value("online_host","");   /* "hosting" = chose to host (two copies on one PC share an IP) */
+      u16 sp=online_port(); memcpy(pk+13,&sp,2);   /* joiners must use the host's port, not their own online_port */
+      snprintf((char*)pk+15,32,"%s",ini_value("nickname","Player")); int n=15+(int)strlen((char*)pk+15)+1;
+      struct sockaddr_in b=a; b.sin_addr.s_addr=htonl(lan_bcast()); if(!g_if.nobc) sendto(s,(const char*)pk,n,0,(struct sockaddr*)&b,sizeof b);
+      for(int i=0;i<g_npeers;i++){ b.sin_addr.s_addr=htonl(g_peers[i]); sendto(s,(const char*)pk,n,0,(struct sockaddr*)&b,sizeof b); } }
+    fd_set rs; FD_ZERO(&rs); FD_SET(s,&rs); struct timeval tv={0,500000};
+    if(select((int)s+1,&rs,NULL,NULL,&tv)<=0) continue;
+    u8 in[64]; struct sockaddr_in f; socklen_t fl=sizeof f; int n=recvfrom(s,(char*)in,sizeof in-1,0,(struct sockaddr*)&f,&fl);
+    if(n<16 || memcmp(in,"OJLOBBY2",8)) continue;
+    u32 id; memcpy(&id,in+8,4); if(id==g_lobid) continue;   /* our own broadcast */
+    learn_peer(ntohl(f.sin_addr.s_addr));   /* Tailscale/WireGuard: one side lists the other, both see each other */
+    in[n]=0; pm_lock(&g_loblk); int k=-1;
+    for(int i=0;i<16 && k<0;i++) if(g_lob[i].seen && g_lob[i].id==id) k=i;
+    for(int i=0;i<16 && k<0;i++) if(!g_lob[i].seen || now-g_lob[i].seen>60000000000ull) k=i;
+    if(k>=0){ g_lob[k].ip=ntohl(f.sin_addr.s_addr); g_lob[k].id=id; g_lob[k].host=in[12]; memcpy(&g_lob[k].port,in+13,2); snprintf(g_lob[k].nick,32,"%s",(char*)in+15); g_lob[k].seen=plat_ns(); }
+    pm_unlock(&g_loblk); } }
+void lan_lobby_start(void){
+  static int started; if(started) return; started=1;
+  net_startup(); need_if(); pm_init(&g_loblk); g_lobid=(u32)(plat_ns()^(u64)rand()<<16)|1u;
+  plat_thread(lobby_thread,NULL,1<<16); }
+/* players seen in the last 6 s; ip as text */
+int lan_lobby_list(char nick[][32], char ip[][20], int* host, u16* port, int max){
+  if(!g_lobid) return 0;   /* lobby not started (online=0) */
+  int n=0; u64 now=plat_ns(); pm_lock(&g_loblk);
+  for(int i=0;i<16 && n<max;i++) if(g_lob[i].seen && now-g_lob[i].seen<6000000000ull){
+    snprintf(nick[n],32,"%s",g_lob[i].nick); ip_str(g_lob[i].ip,ip[n]); host[n]=g_lob[i].host; port[n]=g_lob[i].port; n++; }
+  pm_unlock(&g_loblk); return n; }
+
 u16 online_port(void){
   int port=atoi(ini_value("online_port","47443"));
   return port>0 && port<=65535? (u16)port : 47443;
@@ -802,10 +916,11 @@ static int resolve_name(const char* name, u32* ips, int max){
   /* no name (getaddrinfo(NULL, port): the game asking for its own address before it opens a socket, e.g. Pia):
      the adapter the game plays on, not whatever the OS picks (another adapter breaks the peer-to-peer setup) */
   if(!*name){ ips[0]= lan_ip()? lan_ip() : 0x7F000001u; return 1; }
-  struct addrinfo h={0},*r=NULL; h.ai_family=AF_INET;
-  if(getaddrinfo(name,NULL,&h,&r) || !r) return 0;
-  int n=0; for(struct addrinfo* p=r;p && n<max;p=p->ai_next) ips[n++]=ntohl(((struct sockaddr_in*)p->ai_addr)->sin_addr.s_addr);
-  freeaddrinfo(r); return n; }
+  (void)max; struct in_addr ad;
+  if(inet_pton(AF_INET,name,&ad)==1){ ips[0]=ntohl(ad.s_addr); return 1; }
+  if(!strcmp(name,"localhost")){ ips[0]=0x7F000001u; return 1; }
+  LOG("online: dns %s refused (only Nintendo names, which go to the host, and numeric addresses)\n",name);
+  return 0; }
 
 int lan_sfdnsres_disp(SvcObj* o, IpcCtx* c){ (void)o;
   net_startup();
