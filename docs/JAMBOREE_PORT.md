@@ -444,7 +444,7 @@ Keyboard (runtime defaults): arrows = D-pad, WASD = left stick, X/Space = A, Z =
   after a successful compile. It stages the executable if the game is in use and keeps one rollback copy.
   Use `-ApplyPending` after closing the game. The developer guide describes the separate bundled launcher update.
 - `volume=` (0..100, default 100): scales the final mix in `audio.c` before it goes to the sound device; the Esc
-  menu's Jogo tab has a slider that applies it at once. The game's own mix stays untouched.
+  menu's Audio tab has a slider that applies it at once. The game's own mix stays untouched.
 - `game_dump=` (new `[Game]` section in the game's `.ini`): exefs and romfs are read from the user's own extracted
   dump where it is. Saves, `sdmc` and fonts stay in `<name>_data/`. If neither `game_dump` nor `<name>_data/` has
   `exefs/main`, a folder picker asks for the dump (3 tries, then a clear error). The dump's `main.npdm` program id

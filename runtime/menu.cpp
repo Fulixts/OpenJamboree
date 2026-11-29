@@ -158,14 +158,20 @@ static void tab_game(void) {
   ImGui::Spacing();
   bool fs = backend_is_fullscreen() != 0;
   if (ImGui::Checkbox("Tela cheia", &fs)) { backend_request_fullscreen(fs ? 1 : 0); seti("fullscreen", fs ? 1 : 0); }
-  int vol = iv("volume", 100);
-  if (ImGui::SliderInt("Volume", &vol, 0, 100, "%d%%")) seti("volume", vol);
   toggle("Pular o vídeo de abertura", "skip_intro", 1, "Toca só 1 segundo da abertura de 3 minutos. Vale no próximo início.");
   static const char* const ln[] = {"Português (Brasil)", "English (US)", "English (UK)", "Español (Latinoamérica)", "Español", "Français", "Deutsch", "Italiano", "日本語"};
   static const char* const lv[] = {"17", "1", "12", "14", "5", "2", "3", "4", "0"};
   combo("Idioma do jogo", "language", ln, lv, 9, "1");
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vale no próximo início.");
   ImGui::TextDisabled("Opções marcadas \"próximo início\" pedem fechar e abrir o jogo.");
+}
+
+static void tab_audio(void) {
+  ImGui::Text("Volume do jogo");
+  int vol = iv("volume", 100);
+  ImGui::SetNextItemWidth(-1);
+  if (ImGui::SliderInt("##volume", &vol, 0, 100, "%d%%")) seti("volume", vol);
+  ImGui::TextDisabled("Muda na hora. Arraste ou clique com Ctrl para digitar o valor.");
 }
 
 static void tab_graphics(void) {
@@ -286,6 +292,7 @@ extern "C" void menu_draw_gl(void) {
   if (ImGui::BeginTabBar("tabs")) {
     if (ImGui::BeginTabItem("Jogo")) { tab_game(); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Gráficos")) { tab_graphics(); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Áudio")) { tab_audio(); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Controles")) { tab_controls(); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Rede")) { tab_network(); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Sobre")) { tab_about(); ImGui::EndTabItem(); }
