@@ -78,18 +78,16 @@ UNAUTHENTICATED/UNAVAILABLE with no traffic). Names seen so far:
 
 A wildcard covers one label only (`*.nintendo.net` does not cover `gamesync.npln.nintendo.net`).
 
-Making them by hand with OpenSSL (the CA once, the leaf whenever the name list changes):
+**Made automatically, the same on every build** (`online_certs_ensure` in `runtime/online.c`, run when the online
+mode starts): an RSA-2048 CA and a server certificate with the names above, generated with Mbed TLS from a fixed
+public seed, written to `<exe>_online/` (`ca.der`, `leaf.pem`, `leaf.key`, stamp `gen1`). Two builds make
+byte-identical files, so nothing goes from the host to the friends. Older hand-made files are replaced once (no
+`gen1` stamp). Builds without the TLS library (`online_stub.c`) cannot make them.
 
-```
-openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 3650 -subj "/CN=OpenJamboree local CA"
-openssl x509 -in ca.pem -outform der -out ca.der
-openssl req -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -subj "/CN=t-adf89f68-lp1.lp1.t.npln.srv.nintendo.net"
-openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 3650 -sha256 -extfile leaf.ext
-```
-
-`leaf.ext` holds `basicConstraints=CA:FALSE`, `keyUsage=critical,digitalSignature,keyEncipherment`,
-`extendedKeyUsage=serverAuth` and the `subjectAltName=DNS:...` list above. Every player needs the same `ca.der`
-(only the host needs `leaf.*`). Generating these automatically at setup is still to do.
+Risk, accepted by the owner (2026-11-29): the CA key is the same for everyone who builds OpenJamboree, so anyone on
+your ZeroTier network with a build could pose as the host. The trust only exists inside the game's online mode (the
+runtime gives this CA to the game; the OS never trusts it). A per-host CA would need the friends to fetch it from the
+host first.
 
 ## Patches to the game (`nxloader.py`, 2.3.0 `main`, build id `D70CE172...`)
 
@@ -126,6 +124,7 @@ Remove one only after a two-player test passes without it.
 - TCP `online_port` (47443): the built-in server.
 - UDP 10025 and 10125: Pia's NAT check.
 - UDP `online_stun_port` (3478): STUN.
+- UDP 47450 (every player): the lobby announcements.
 - The UDP ports Pia uses between players (to be confirmed once players connect).
 
 ## Two PCs over ZeroTier
@@ -133,11 +132,13 @@ Remove one only after a two-player test passes without it.
 1. Both PCs join the same ZeroTier network; note the host's ZeroTier IP.
 2. Host: `online=1`, `online_host=` (empty). Friend: `online=1`, `online_host=<host ZeroTier IP>`.
    On Windows the Esc menu's **Rede** tab sets these (online on/off, "Eu hospedo" / "Entro no PC de um amigo" with
-   the host's IP, the adapter, the nickname) and checks the certificate files. The menu is Windows-only: on Linux
-   edit the .ini.
+   the host's IP, the adapter, the nickname). Its **Jogadores na rede** list shows every game with online=1 on the
+   network (the lobby: each game broadcasts its nickname and whether it hosts every 2 s on UDP 47450); "Entrar" next
+   to a host sets `online_host` to it. Choosing "Eu hospedo" with the game open starts the server at once. The menu
+   is Windows-only: on Linux edit the .ini (the Linux game still announces itself in the lobby).
 3. Both: `lan_interface=<own ZeroTier IP>` if the PC has more than one adapter; `nickname=<name>` (default
    `Player`) is the name the other players see.
-4. The friend's game needs the host's `ca.der` in its `<exe>_online/` folder (the host's leaf files stay on the host).
+4. Certificates: none to copy. Every build makes the same ones (see Certificates).
 5. Firewall: every player's game receives Pia traffic directly on a random UDP port, so allow the game program
    itself, not ports. Windows marks the ZeroTier network as Public: allow it on Public networks (or mark the
    network Private). On Linux nothing is needed unless a firewall (ufw/firewalld) is on; then allow the ZeroTier

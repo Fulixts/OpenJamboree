@@ -444,6 +444,9 @@ Keyboard (runtime defaults): arrows = D-pad, WASD = left stick, X/Space = A, Z =
 - `_work/playtest-build.ps1` builds the current Windows OpenGL checkout and updates `games/Recomp.exe` only
   after a successful compile. It stages the executable if the game is in use and keeps one rollback copy.
   Use `-ApplyPending` after closing the game. The developer guide describes the separate bundled launcher update.
+- Online from a fresh build: `online_certs_ensure` (`online.c`) makes the same CA and server certificate on every
+  build from a fixed seed, and a lobby (`lan.c`, UDP 47450) lets the Esc menu's Rede tab list the players on the
+  network and join a host with one click. Details and the accepted risk: `.agents/docs/online-network.md`.
 - `volume=` (0..100, default 100): scales the final mix in `audio.c` before it goes to the sound device; the Esc
   menu's Audio tab has a slider that applies it at once. The game's own mix stays untouched.
 - `game_dump=` (new `[Game]` section in the game's `.ini`): exefs and romfs are read from the user's own extracted

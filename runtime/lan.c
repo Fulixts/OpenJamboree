@@ -779,6 +779,48 @@ int online_is_host(void){
   if(!host){ LOG("online: invalid online_host IPv4 address\n"); return 0; }
   return host==lan_ip();
 }
+/* ============================================================ lobby: every game with online=1 says hello every 2 s
+   (UDP broadcast on port 47450 of the chosen adapter, plus lan_peers): "OJLOBBY1", an instance id, 1 if it hosts, the
+   nickname. The Esc menu lists who answered in the last 6 s, so players see each other before the online mode starts */
+#define LOBBY_PORT 47450
+typedef struct { u32 ip, id; int host; char nick[32]; u64 seen; } LobbyPeer;
+static LobbyPeer g_lob[16]; static PMutex g_loblk; static u32 g_lobid;
+static void lobby_thread(void* arg){ (void)arg;
+  SOCKET s=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP); if(s==INVALID_SOCKET) return;
+  int one=1; setsockopt(s,SOL_SOCKET,SO_REUSEADDR,(const char*)&one,sizeof one); setsockopt(s,SOL_SOCKET,SO_BROADCAST,(const char*)&one,sizeof one);
+  sock_quiet_udp(s);
+  struct sockaddr_in a={0}; a.sin_family=AF_INET; a.sin_port=htons(LOBBY_PORT); a.sin_addr.s_addr=INADDR_ANY;
+  if(bind(s,(struct sockaddr*)&a,sizeof a)){ LOG("lan: lobby port %d is busy (error %d)\n",LOBBY_PORT,SOCK_ERR); CLOSESOCK(s); return; }
+  u64 last=0;
+  for(;;){
+    u64 now=plat_ns();
+    if(now-last>2000000000ull){ last=now;
+      u8 pk[48]; memcpy(pk,"OJLOBBY1",8); memcpy(pk+8,&g_lobid,4); pk[12]=(u8)!*ini_value("online_host","");   /* "hosting" = chose to host (two copies on one PC share an IP) */
+      snprintf((char*)pk+13,32,"%s",ini_value("nickname","Player")); int n=13+(int)strlen((char*)pk+13)+1;
+      struct sockaddr_in b=a; b.sin_addr.s_addr=htonl(lan_bcast()); sendto(s,(const char*)pk,n,0,(struct sockaddr*)&b,sizeof b);
+      for(int i=0;i<g_npeers;i++){ b.sin_addr.s_addr=htonl(g_peers[i]); sendto(s,(const char*)pk,n,0,(struct sockaddr*)&b,sizeof b); } }
+    fd_set rs; FD_ZERO(&rs); FD_SET(s,&rs); struct timeval tv={0,500000};
+    if(select((int)s+1,&rs,NULL,NULL,&tv)<=0) continue;
+    u8 in[64]; struct sockaddr_in f; socklen_t fl=sizeof f; int n=recvfrom(s,(char*)in,sizeof in-1,0,(struct sockaddr*)&f,&fl);
+    if(n<14 || memcmp(in,"OJLOBBY1",8)) continue;
+    u32 id; memcpy(&id,in+8,4); if(id==g_lobid) continue;   /* our own broadcast */
+    in[n]=0; pm_lock(&g_loblk); int k=-1;
+    for(int i=0;i<16 && k<0;i++) if(g_lob[i].seen && g_lob[i].id==id) k=i;
+    for(int i=0;i<16 && k<0;i++) if(!g_lob[i].seen || now-g_lob[i].seen>60000000000ull) k=i;
+    if(k>=0){ g_lob[k].ip=ntohl(f.sin_addr.s_addr); g_lob[k].id=id; g_lob[k].host=in[12]; snprintf(g_lob[k].nick,32,"%s",(char*)in+13); g_lob[k].seen=plat_ns(); }
+    pm_unlock(&g_loblk); } }
+void lan_lobby_start(void){
+  static int started; if(started) return; started=1;
+  net_startup(); need_if(); pm_init(&g_loblk); g_lobid=(u32)(plat_ns()^(u64)rand()<<16)|1u;
+  plat_thread(lobby_thread,NULL,1<<16); }
+/* players seen in the last 6 s; ip as text */
+int lan_lobby_list(char nick[][32], char ip[][20], int* host, int max){
+  if(!g_lobid) return 0;   /* lobby not started (online=0) */
+  int n=0; u64 now=plat_ns(); pm_lock(&g_loblk);
+  for(int i=0;i<16 && n<max;i++) if(g_lob[i].seen && now-g_lob[i].seen<6000000000ull){
+    snprintf(nick[n],32,"%s",g_lob[i].nick); ip_str(g_lob[i].ip,ip[n]); host[n]=g_lob[i].host; n++; }
+  pm_unlock(&g_loblk); return n; }
+
 u16 online_port(void){
   int port=atoi(ini_value("online_port","47443"));
   return port>0 && port<=65535? (u16)port : 47443;

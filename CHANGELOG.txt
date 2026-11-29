@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - 0.3.0 (fork F
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: online works from a fresh build: every build makes the same certificates itself (nothing to copy from the
+  host), and the Esc menu's Rede tab lists the players on the network with an "Entrar" button next to each host.
 - macOS on Apple Silicon: the runtime and the game build (python3 setup.py, then launcher/prepare.py); not played with
   the game yet. Install: brew install sdl3 cmake pkg-config mesa python3. See docs/MACOS.md.
 - macOS: OpenGL 4.3+ comes from Mesa (zink on KosmicKrisp, llvmpipe as fallback); gl_provider= / SWR_GL_PROVIDER picks it.

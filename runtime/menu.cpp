@@ -21,6 +21,8 @@ int backend_is_fullscreen(void);
 void backend_request_quit(void);
 int lan_menu_ifaces(char labels[][128], char ips[][20], int max);
 const char* lan_if_name(void);
+int lan_lobby_list(char nick[][32], char ip[][20], int* host, int max);
+void online_server_start(void);
 unsigned lan_ip(void);
 extern char g_exename[], g_exedir[];
 }
@@ -221,13 +223,25 @@ static bool online_file(const char* name) {   /* <exe>_online/<name> exists */
 
 static void tab_network(void) {
   ImGui::TextWrapped("Online entre PCs pela ZeroTier, sem servidor: um PC hospeda (o jogo dele faz o papel dos servidores "
-                     "da Nintendo) e os amigos entram nele. No jogo: Mario Party > Todo o mundo. Mudanças aqui valem ao reabrir o jogo.");
-  toggle("Online ligado", "online", 0, "Desligado, o jogo diz que não há internet.");
-  ImGui::SeparatorText("Quem hospeda");
+                     "da Nintendo) e os amigos entram nele. No jogo: Mario Party > Todo o mundo.");
+  toggle("Online ligado", "online", 0, "Ligar ou desligar vale ao reabrir o jogo.");
   static char host[64], nick[32]; static int role = -1;
   if (role < 0) { snprintf(host, sizeof host, "%s", ini_value("online_host", "")); role = *host ? 1 : 0;
                   snprintf(nick, sizeof nick, "%s", ini_value("nickname", "Player")); }
-  if (ImGui::RadioButton("Eu hospedo", &role, 0)) ini_set_apply("online_host", "");
+  ImGui::SeparatorText("Jogadores na rede");
+  { static char pn[16][32], pip[16][20]; static int ph[16];
+    int np = lan_lobby_list(pn, pip, ph, 16);
+    if (!iv("online", 0)) ImGui::TextDisabled("Ligue o online e reabra o jogo para ver quem está na rede.");
+    else if (!np) ImGui::TextDisabled("Ninguém mais com o jogo aberto na rede ainda.");
+    for (int i = 0; i < np; i++) {
+      ImGui::PushID(i);
+      ImGui::Text("%s  %s  (%s)", pn[i], ph[i] ? "hospedando" : "esperando", pip[i]);
+      if (ph[i]) { ImGui::SameLine(); if (ImGui::SmallButton("Entrar")) { snprintf(host, sizeof host, "%s", pip[i]); role = 1; ini_set_apply("online_host", host); } }
+      ImGui::PopID();
+    }
+  }
+  ImGui::SeparatorText("Quem hospeda");
+  if (ImGui::RadioButton("Eu hospedo", &role, 0)) { ini_set_apply("online_host", ""); if (iv("online", 0)) online_server_start(); }
   ImGui::SameLine();
   if (ImGui::RadioButton("Entro no PC de um amigo", &role, 1)) ini_set_apply("online_host", host);
   if (role == 1 && ImGui::InputText("IP do host na ZeroTier", host, sizeof host)) ini_set_apply("online_host", host);
@@ -251,14 +265,12 @@ static void tab_network(void) {
   const ImVec4 ok(0.4f, 0.9f, 0.4f, 1), bad(1, 0.45f, 0.4f, 1);
   bool on = iv("online", 0) != 0, ca = online_file("ca.der");
   ImGui::TextColored(on ? ok : bad, on ? "Online ligado" : "Online desligado");
+  if (on) ImGui::TextColored(ca ? ok : bad, ca ? "Certificados: ok (feitos sozinhos, iguais em todo build)" : "Certificados ainda não feitos: reabra o jogo com o online ligado");
   if (role == 0) {
-    bool leaf = online_file("leaf.pem") && online_file("leaf.key");
-    ImGui::Text("Passe este IP ao amigo: %u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
-    ImGui::TextColored(leaf && ca ? ok : bad, leaf && ca ? "Certificados do host: ok" : "Faltam ca.der, leaf.pem ou leaf.key na pasta %s_online", g_exename);
-    ImGui::TextDisabled("Mande o seu ca.der ao amigo. O firewall precisa liberar este jogo nas redes públicas (a ZeroTier é Pública no Windows).");
+    ImGui::Text("Você hospeda. Seu IP na rede: %u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+    ImGui::TextDisabled("O firewall precisa liberar este jogo nas redes públicas (a ZeroTier é Pública no Windows).");
   } else {
-    ImGui::TextColored(*host ? ok : bad, *host ? "Host: %s" : "Digite o IP do host", host);
-    ImGui::TextColored(ca ? ok : bad, ca ? "Certificado do host (ca.der): ok" : "Falta o ca.der do host na pasta %s_online", g_exename);
+    ImGui::TextColored(*host ? ok : bad, *host ? "Você entra no jogo de: %s" : "Escolha um host na lista ou digite o IP", host);
   }
 }
 
