@@ -158,6 +158,8 @@ static void tab_game(void) {
   ImGui::Spacing();
   bool fs = backend_is_fullscreen() != 0;
   if (ImGui::Checkbox("Tela cheia", &fs)) { backend_request_fullscreen(fs ? 1 : 0); seti("fullscreen", fs ? 1 : 0); }
+  int vol = iv("volume", 100);
+  if (ImGui::SliderInt("Volume", &vol, 0, 100, "%d%%")) seti("volume", vol);
   toggle("Pular o vídeo de abertura", "skip_intro", 1, "Toca só 1 segundo da abertura de 3 minutos. Vale no próximo início.");
   static const char* const ln[] = {"Português (Brasil)", "English (US)", "English (UK)", "Español (Latinoamérica)", "Español", "Français", "Deutsch", "Italiano", "日本語"};
   static const char* const lv[] = {"17", "1", "12", "14", "5", "2", "3", "4", "0"};
