@@ -33,6 +33,8 @@ jobs:
           python -c "import json,jsonschema; jsonschema.Draft7Validator(json.load(open('/tmp/schema.json'))).validate(json.load(open('recomplauncher.json'))); print('ok')"
       - name: Intro trimmer on a synthetic movie
         run: python tools/ci/test_trim_intro.py
+      - name: LAN adapter detection (ZeroTier, Hamachi, Radmin, Tailscale, WireGuard)
+        run: gcc -Wall -Iruntime tools/ci/test_lan_kind.c -o /tmp/test_lan_kind && /tmp/test_lan_kind
       - name: No game files or keys tracked
         run: |
           if git ls-files | grep -iE '\.(nsp|nsz|xci|nca|nso|nro|keys|bfres|bntx)$|(^|/)(exefs|romfs)/'; then

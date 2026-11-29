@@ -59,6 +59,12 @@ clang -std=gnu17 -w -fno-strict-aliasing -Iruntime tools/ci/test_mac_pages.c run
 cc -O1 -I runtime -I runtime/khronos tools/ci/test_gl_provider.c runtime/gl_load.c $(pkg-config --cflags --libs sdl3) -o test_gl_provider && ./test_gl_provider
 ```
 
+Any OS, after a change to `runtime/lan_kind.h` or the adapter pick in `runtime/lan.c` (also in CI's check job):
+
+```sh
+cc -Wall -Iruntime tools/ci/test_lan_kind.c -o test_lan_kind && ./test_lan_kind   # prints "lan_kind: ok"
+```
+
 Pass when each exits 0 (`test_gl_provider` prints `PASS`). Run them after any change to `a64.py`, `runtime/cpu.h`,
 `cpu_helpers.c`, `runtime/plat.c` or `runtime/gl_load.c`. `docs/MACOS.md` has the details.
 

@@ -21,6 +21,8 @@ int backend_is_fullscreen(void);
 void backend_request_quit(void);
 int lan_menu_ifaces(char labels[][128], char ips[][20], int max);
 const char* lan_if_name(void);
+const char* lan_if_kind_name(void);
+int lan_if_nobc(void);
 int lan_lobby_list(char nick[][32], char ip[][20], int* host, unsigned short* port, int max);
 void online_server_start(void);
 unsigned lan_ip(void);
@@ -216,14 +218,9 @@ static void tab_controls(void) {
                      "F8 = acelerar o jogo (1x, 2x, 4x)   F9 = um Joy-Con só (minijogos de movimento)   F11 = tela cheia");
 }
 
-static bool online_file(const char* name) {   /* <exe>_online/<name> exists */
-  char p[1400]; snprintf(p, sizeof p, "%s%s_online/%s", g_exedir, g_exename, name);
-  return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
-}
-
 static void tab_network(void) {
-  ImGui::TextWrapped("Online entre PCs pela ZeroTier, sem servidor: um PC hospeda (o jogo dele faz o papel dos servidores "
-                     "da Nintendo) e os amigos entram nele. No jogo: Mario Party > Todo o mundo.");
+  ImGui::TextWrapped("Jogue com amigos pela ZeroTier, Hamachi, Radmin VPN, Tailscale ou na mesma rede de casa: um PC hospeda "
+                     "e os outros entram nele. No jogo: Mario Party > Todo o mundo.");
   toggle("Online ligado", "online", 0, "Ligar ou desligar vale ao reabrir o jogo.");
   static char host[64], nick[32]; static int role = -1;
   if (role < 0) { snprintf(host, sizeof host, "%s", ini_value("online_host", "")); role = *host ? 1 : 0;
@@ -244,28 +241,34 @@ static void tab_network(void) {
   if (ImGui::RadioButton("Eu hospedo", &role, 0)) { ini_set_apply("online_host", ""); if (iv("online", 0)) online_server_start(); }
   ImGui::SameLine();
   if (ImGui::RadioButton("Entro no PC de um amigo", &role, 1)) ini_set_apply("online_host", host);
-  if (role == 1 && ImGui::InputText("IP do host na ZeroTier", host, sizeof host)) ini_set_apply("online_host", host);
+  if (role == 1 && ImGui::InputText("IP do host na rede virtual", host, sizeof host)) ini_set_apply("online_host", host);
   ImGui::SeparatorText("Apelido");
   if (ImGui::InputText("Nome no jogo", nick, sizeof nick)) ini_set_apply("nickname", *nick ? nick : "Player");
   ImGui::SeparatorText("Rede usada");
   static char labels[16][128], ips[16][20]; static int n = -1;
   if (n < 0 || ImGui::Button("Procurar adaptadores")) n = lan_menu_ifaces(labels, ips, 16);
   const char* cur = ini_value("lan_interface", "");
-  const char* shown = *cur ? cur : "Automático (ZeroTier, senão a rede com internet)";
+  const char* autolabel = "Automático (ZeroTier, Radmin, Hamachi, Tailscale; senão a rede com internet)";
+  const char* shown = *cur ? cur : autolabel;
   for (int i = 0; i < n; i++) if (!strcmp(cur, ips[i])) shown = labels[i];
   if (ImGui::BeginCombo("Adaptador", shown)) {
-    if (ImGui::Selectable("Automático (ZeroTier, senão a rede com internet)", !*cur)) ini_set_apply("lan_interface", "");
+    if (ImGui::Selectable(autolabel, !*cur)) ini_set_apply("lan_interface", "");
     for (int i = 0; i < n; i++) if (ImGui::Selectable(labels[i], !strcmp(cur, ips[i]))) ini_set_apply("lan_interface", ips[i]);
     ImGui::EndCombo();
   }
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Escolha o adaptador da ZeroTier se o PC tiver mais de uma rede.");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Escolha o adaptador da rede virtual (ZeroTier, Hamachi...) se o PC tiver mais de uma rede.");
   unsigned ip = lan_ip();
-  ImGui::Text("Em uso: %s  %u.%u.%u.%u", lan_if_name(), ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+  ImGui::Text("Em uso: %s %s  %u.%u.%u.%u", lan_if_kind_name(), lan_if_name(), ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+  static char peers[256]; static int peers_init;
+  if (!peers_init) { snprintf(peers, sizeof peers, "%s", ini_value("lan_peers", "")); peers_init = 1; }
+  if (ImGui::InputText("IPs dos amigos (opcional)", peers, sizeof peers)) ini_set_apply("lan_peers", peers);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Separados por vírgula. Só é preciso em redes sem broadcast (Tailscale, WireGuard); vale ao reabrir o jogo.");
+  if (lan_if_nobc() && !*peers)
+    ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Esta rede não leva broadcast: ponha o IP de um amigo acima (basta um dos dois lados).");
   ImGui::SeparatorText("Conferência");
   const ImVec4 ok(0.4f, 0.9f, 0.4f, 1), bad(1, 0.45f, 0.4f, 1);
-  bool on = iv("online", 0) != 0, ca = online_file("ca.der");
+  bool on = iv("online", 0) != 0;
   ImGui::TextColored(on ? ok : bad, on ? "Online ligado" : "Online desligado");
-  if (on) ImGui::TextColored(ca ? ok : bad, ca ? "Certificados: ok (feitos sozinhos, iguais em todo build)" : "Certificados ainda não feitos: reabra o jogo com o online ligado");
   if (role == 0) {
     ImGui::Text("Você hospeda. Seu IP na rede: %u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
     ImGui::TextDisabled("O firewall precisa liberar este jogo nas redes públicas (a ZeroTier é Pública no Windows).");

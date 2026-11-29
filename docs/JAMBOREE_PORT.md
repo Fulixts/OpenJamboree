@@ -41,6 +41,7 @@ Last updated 2026-11-29. Keep this table current with every change (see `AGENTS.
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
+| Multiplayer between PCs | online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). **Not tested between two real PCs** nor with any VPN other than ZeroTier. Local wireless (ldn) is implemented but has never been seen in use by this game version |
 | Owner checks | M1-M10 and M12 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
@@ -439,6 +440,42 @@ Keyboard (runtime defaults): arrows = D-pad, WASD = left stick, X/Space = A, Z =
   opened fell from 668 ms to 622 ms. Both runs had six gaps over 50 ms. Texture work in the slowest
   frame was 297 ms before and 316 ms after, so the pair does not isolate a board-wide speedup.
 
+### Bug 27: multiplayer only found the friends over ZeroTier
+
+Found by reading the code (five parallel audits of `runtime/lan.c`, `online.c`, `npln.c`, `svc_core.c`), not in play:
+there is no dump on the dev Mac. Nothing here has run with the game yet.
+
+- **Adapter.** Only ZeroTier was recognized (Windows: "ZeroTier" in the name; elsewhere: a `zt*` name, which macOS
+  ZeroTier doesn't use: it is `feth*`). With Hamachi, Radmin VPN, Tailscale or WireGuard the runtime took the home
+  network, so the game announced an address the friends can't reach. Now `lan_kind.h` classifies each adapter by
+  name, description and address range (Radmin 26/8, Hamachi 25/8; 100.64/10 counts as Tailscale only on a `utun`
+  interface, since phone hotspots use it too), and the automatic pick takes the adapter whose subnet holds
+  `online_host` or a `lan_peers` address, then ZeroTier, Radmin, Hamachi, then the default route. Tailscale and
+  WireGuard are only picked through that first rule, so a home-LAN player who also runs Tailscale keeps the home
+  network. Checked by `tools/ci/test_lan_kind.c` in CI.
+- **No broadcast.** Tailscale and WireGuard carry only unicast and often report a /32 mask, which made the "subnet
+  broadcast" this PC's own address: room scans and lobby announcements went nowhere and a reply from a friend who was
+  not in `lan_peers` was dropped. Such adapters (and any `IFF_POINTOPOINT` / no `IFF_BROADCAST` interface) are marked:
+  the mask gets a real subnet, broadcasts are only sent as unicast to the peers, packets from any address are
+  accepted, and whoever reaches this PC is added to the peers, so one side listing the other is enough.
+- **ldn rooms** (`lan.c`): the state event had a single reference, so the game closing its handle freed it under the
+  network thread (now `kobj_ref`). A friend who vanished never left the room and a full send buffer froze every ldn
+  call: room sockets now have keepalive (~10 s) and a 2 s send timeout, and a failed send drops that station. SIGPIPE
+  could kill the game on Linux/macOS (now ignored). The scan sends three times instead of once, the scan filter is
+  zeroed, and joins use the address the room really answered from (scan reply source, `getpeername`), not the one
+  each PC reports.
+- **Sockets** (`bsd:u`): the game's SOL_SOCKET option numbers are FreeBSD's; Linux uses others (FreeBSD SO_BROADCAST
+  0x20 is Linux SO_SNDBUFFORCE), and failures were hidden. `host_sockopt` maps them on Linux. UDP sockets get
+  SO_BROADCAST when created (not only on bind). SO_REUSEPORT still becomes SO_REUSEADDR on every OS, as tested.
+- **No server outside the players' PCs.** Names other than Nintendo's (which go to the host) used to be looked up in
+  the PC's own DNS; now only numeric addresses and `localhost` resolve, and the refusal is logged. The nifm network
+  profile named 8.8.8.8 as DNS; it names the host now. The TURN entry in the ICE set points at the host too (it only
+  answers STUN Binding; no relay is needed on a flat virtual LAN).
+- The Esc menu's Rede tab no longer shows a certificate line or mentions Nintendo's servers (owner's request,
+  2026-11-29): the player only picks host or join. The built-in server and the automatic certificates stay; they
+  are what lets the game's online mode run between PCs, since this game version has no local wireless mode.
+- `launcher/prepare.py` `BUILD_VERSION` 3, so existing installs rebuild with the online server and these fixes.
+
 ## 3. Features added
 
 - `_work/playtest-build.ps1` builds the current Windows OpenGL checkout and updates `games/Recomp.exe` only
@@ -658,6 +695,13 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 13. macOS: the Esc menu on the SDL backend (the menu is Win32 + OpenGL), then F6 recording.
 14. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
     turn and in an active minigame. See `docs/handoff/fast-forward.md`.
+15. Multiplayer on two real PCs (bug 27): online over ZeroTier, then Hamachi/Radmin (broadcast) and Tailscale (no
+    broadcast, `lan_peers` on one side). Look for `lan: adapter ... (<kind>)` and, with `SWR_ONLINE_UDP=1`, Pia
+    traffic between the two VPN addresses; grep both logs for `StationLeft`, `Disconnection Start` and
+    `dns ... refused` (a name the game needs that the host doesn't answer). Also whether Pia ever sends a TURN
+    Allocate (`STUN/TURN in` with a type other than Binding).
+16. Whether this game version uses local wireless (ldn:u) at all: browse every multiplayer menu and look for
+    `lan: ldn state` in the log.
 
 ## 9. Board coverage
 

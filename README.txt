@@ -103,10 +103,13 @@ notice) that the recompiler and every recompiled game show when they start.
   Options (MyGame.ini, rewritten on every start with all the available keys):
     docked=1               TV mode (1080p) instead of handheld (720p)
     volume=100             game volume, 0 .. 100 (also a slider in the Esc menu)
-    online=0               1 = online play over ZeroTier (Mario Party > Todo o mundo); takes effect on restart
-    online_host=           empty = this PC hosts; else the host's ZeroTier IP. The Esc menu's Rede tab lists
+    online=0               1 = online play over ZeroTier, Hamachi, Radmin VPN, Tailscale or the home network
+                           (Mario Party > Todo o mundo); takes effect on restart. No server: one PC hosts
+    online_host=           empty = this PC hosts; else the host's IP on that network. The Esc menu's Rede tab lists
                            the players on the network and fills this with "Entrar" next to a host
     nickname=Player        the name the other players see
+    lan_interface=         the adapter's IP; empty = found by itself (the network that reaches the host)
+    lan_peers=             friends' IPs, comma separated: only on Tailscale/WireGuard (no broadcast), one side is enough
     resolution=1           internal resolution scale (0.25 .. 4)
     fps_limit=1            1 = 60 FPS like the console, 0 = unlimited
     shadows=1              0 skips shadow maps (faster on weak GPUs)

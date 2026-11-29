@@ -117,7 +117,8 @@ Remove one only after a two-player test passes without it.
 | `online_short_alias` | `0` | `0` answers CreateGameSessionShortAlias as UNIMPLEMENTED (the game then goes on to the P2P setup, see problem 14); `1` answers it and the players stop before Pia. |
 | `online_relay_addr`, `online_relay_port` | empty, `0` | Pia relay server given in `docs/__gs/f` (none: players connect directly). |
 | `online_tls_debug` | `0` | mbedTLS debug level for the server. |
-| `lan_interface` | auto | The network adapter/IP to use (e.g. the ZeroTier adapter's IP). |
+| `lan_interface` | auto | The network adapter/IP to use. Auto: the adapter whose subnet holds `online_host` or a `lan_peers` address (any kind, Tailscale/WireGuard included), then ZeroTier, Radmin VPN, Hamachi, then the one with the default route. |
+| `lan_peers` | empty | Friends' IPs (comma separated) that also get every broadcast as unicast. Only needed on networks without broadcast (Tailscale, WireGuard); there one side is enough, the other learns it from the first packet. |
 
 ## Network ports to open on the host (Windows firewall)
 
@@ -149,6 +150,24 @@ Verified on one PC with two copies on the ZeroTier IP (2026-11-28): two 25-minut
 playing both copies went through several rounds and minigames without a disconnect. Once the game showed
 "A conexão está instável" for a moment and went on. Not yet tried between two real PCs, and the online mode has
 never run on Linux (the Linux runtime builds in CI; a Linux PC joining as a guest needs no network libraries).
+
+## Which virtual LAN (no server of ours anywhere)
+
+Anything that puts the PCs on one IP network works; the game's traffic goes straight between the PCs.
+
+| App | Broadcast | What to set | Note |
+|---|---|---|---|
+| Home network (same router) | yes | nothing | |
+| ZeroTier | yes | nothing | Windows marks it Public: allow the game there. macOS names it `feth*`. |
+| Radmin VPN | yes | nothing | 26.x addresses. |
+| Hamachi | yes (mesh network) | nothing | 25.x addresses; a hub-and-spoke network only links spokes to the hub. |
+| Tailscale | **no** | one friend's IP in `lan_peers` on either side | 100.64/10, /32 mask; the runtime widens it and sends broadcasts as unicast. |
+| WireGuard | **no** | as Tailscale | |
+
+The apps themselves need their own coordination servers (ZeroTier's roots, Hamachi/Radmin/Tailscale login) to set
+the network up; that is outside the game. The home network needs none. The game looks up no name outside the host:
+Nintendo names resolve to `online_host`, numeric addresses are used as is, any other name is refused and logged
+(`online: dns ... refused`).
 
 ## Testing on one PC
 

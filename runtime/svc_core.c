@@ -730,8 +730,8 @@ static int nifm_gen(SvcObj* o, IpcCtx* c){ (void)o;
   switch(c->cmd){ case 4: out_obj(c,svcobj_new("IRequest",nifm_req,0)); return 0; case 2: out_obj(c,svcobj_new("IScanRequest",nifm_req,0)); return 0;
     case 5: { /* GetCurrentNetworkProfile (0x17C, Ryujinx NetworkProfileData): online play reads it before it connects */
       if(!online_on()) return RC(110,300);
-      extern u32 lan_nifm_ip_nbo(void), lan_nifm_mask_nbo(void); u64 a,s; buf_out(c,0,&a,&s); if(!a || s<0x17C) return RC(110,300);
-      u8* p=GP(a); memset(p,0,0x17C); u32 ip=lan_nifm_ip_nbo(), m=lan_nifm_mask_nbo(), dns=0x08080808u;
+      extern u32 lan_nifm_ip_nbo(void), lan_nifm_mask_nbo(void), lan_nifm_dns_nbo(void); u64 a,s; buf_out(c,0,&a,&s); if(!a || s<0x17C) return RC(110,300);
+      u8* p=GP(a); memset(p,0,0x17C); u32 ip=lan_nifm_ip_nbo(), m=lan_nifm_mask_nbo(), dns=lan_nifm_dns_nbo();
       p[0]=1; memcpy(p+1,&ip,4); memcpy(p+5,&m,4);                 /* IpAddressSetting: dhcp, ip, mask (gateway 0) */
       p[0xD]=1; memcpy(p+0xE,&dns,4);                              /* DnsSetting */
       u16 mtu=1500; memcpy(p+0xC0,&mtu,2);
