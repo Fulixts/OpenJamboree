@@ -45,6 +45,7 @@ typedef int SOCKET;
 
 extern const char* ini_value(const char*, const char*);
 u32 online_host_ip(void);
+u16 online_port(void);
 #define plat_sleep_ms(ms) plat_sleep_ns((i64)(ms)*1000000)
 
 /* ============================================================ adapter */
@@ -780,10 +781,10 @@ int online_is_host(void){
   return host==lan_ip();
 }
 /* ============================================================ lobby: every game with online=1 says hello every 2 s
-   (UDP broadcast on port 47450 of the chosen adapter, plus lan_peers): "OJLOBBY1", an instance id, 1 if it hosts, the
+   (UDP broadcast on port 47450 of the chosen adapter, plus lan_peers): "OJLOBBY2", an instance id, 1 if it hosts, its server port, the
    nickname. The Esc menu lists who answered in the last 6 s, so players see each other before the online mode starts */
 #define LOBBY_PORT 47450
-typedef struct { u32 ip, id; int host; char nick[32]; u64 seen; } LobbyPeer;
+typedef struct { u32 ip, id; int host; u16 port; char nick[32]; u64 seen; } LobbyPeer;
 static LobbyPeer g_lob[16]; static PMutex g_loblk; static u32 g_lobid;
 static void lobby_thread(void* arg){ (void)arg;
   SOCKET s=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP); if(s==INVALID_SOCKET) return;
@@ -795,30 +796,31 @@ static void lobby_thread(void* arg){ (void)arg;
   for(;;){
     u64 now=plat_ns();
     if(now-last>2000000000ull){ last=now;
-      u8 pk[48]; memcpy(pk,"OJLOBBY1",8); memcpy(pk+8,&g_lobid,4); pk[12]=(u8)!*ini_value("online_host","");   /* "hosting" = chose to host (two copies on one PC share an IP) */
-      snprintf((char*)pk+13,32,"%s",ini_value("nickname","Player")); int n=13+(int)strlen((char*)pk+13)+1;
+      u8 pk[48]; memcpy(pk,"OJLOBBY2",8); memcpy(pk+8,&g_lobid,4); pk[12]=(u8)!*ini_value("online_host","");   /* "hosting" = chose to host (two copies on one PC share an IP) */
+      u16 sp=online_port(); memcpy(pk+13,&sp,2);   /* joiners must use the host's port, not their own online_port */
+      snprintf((char*)pk+15,32,"%s",ini_value("nickname","Player")); int n=15+(int)strlen((char*)pk+15)+1;
       struct sockaddr_in b=a; b.sin_addr.s_addr=htonl(lan_bcast()); sendto(s,(const char*)pk,n,0,(struct sockaddr*)&b,sizeof b);
       for(int i=0;i<g_npeers;i++){ b.sin_addr.s_addr=htonl(g_peers[i]); sendto(s,(const char*)pk,n,0,(struct sockaddr*)&b,sizeof b); } }
     fd_set rs; FD_ZERO(&rs); FD_SET(s,&rs); struct timeval tv={0,500000};
     if(select((int)s+1,&rs,NULL,NULL,&tv)<=0) continue;
     u8 in[64]; struct sockaddr_in f; socklen_t fl=sizeof f; int n=recvfrom(s,(char*)in,sizeof in-1,0,(struct sockaddr*)&f,&fl);
-    if(n<14 || memcmp(in,"OJLOBBY1",8)) continue;
+    if(n<16 || memcmp(in,"OJLOBBY2",8)) continue;
     u32 id; memcpy(&id,in+8,4); if(id==g_lobid) continue;   /* our own broadcast */
     in[n]=0; pm_lock(&g_loblk); int k=-1;
     for(int i=0;i<16 && k<0;i++) if(g_lob[i].seen && g_lob[i].id==id) k=i;
     for(int i=0;i<16 && k<0;i++) if(!g_lob[i].seen || now-g_lob[i].seen>60000000000ull) k=i;
-    if(k>=0){ g_lob[k].ip=ntohl(f.sin_addr.s_addr); g_lob[k].id=id; g_lob[k].host=in[12]; snprintf(g_lob[k].nick,32,"%s",(char*)in+13); g_lob[k].seen=plat_ns(); }
+    if(k>=0){ g_lob[k].ip=ntohl(f.sin_addr.s_addr); g_lob[k].id=id; g_lob[k].host=in[12]; memcpy(&g_lob[k].port,in+13,2); snprintf(g_lob[k].nick,32,"%s",(char*)in+15); g_lob[k].seen=plat_ns(); }
     pm_unlock(&g_loblk); } }
 void lan_lobby_start(void){
   static int started; if(started) return; started=1;
   net_startup(); need_if(); pm_init(&g_loblk); g_lobid=(u32)(plat_ns()^(u64)rand()<<16)|1u;
   plat_thread(lobby_thread,NULL,1<<16); }
 /* players seen in the last 6 s; ip as text */
-int lan_lobby_list(char nick[][32], char ip[][20], int* host, int max){
+int lan_lobby_list(char nick[][32], char ip[][20], int* host, u16* port, int max){
   if(!g_lobid) return 0;   /* lobby not started (online=0) */
   int n=0; u64 now=plat_ns(); pm_lock(&g_loblk);
   for(int i=0;i<16 && n<max;i++) if(g_lob[i].seen && now-g_lob[i].seen<6000000000ull){
-    snprintf(nick[n],32,"%s",g_lob[i].nick); ip_str(g_lob[i].ip,ip[n]); host[n]=g_lob[i].host; n++; }
+    snprintf(nick[n],32,"%s",g_lob[i].nick); ip_str(g_lob[i].ip,ip[n]); host[n]=g_lob[i].host; port[n]=g_lob[i].port; n++; }
   pm_unlock(&g_loblk); return n; }
 
 u16 online_port(void){

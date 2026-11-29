@@ -21,7 +21,7 @@ int backend_is_fullscreen(void);
 void backend_request_quit(void);
 int lan_menu_ifaces(char labels[][128], char ips[][20], int max);
 const char* lan_if_name(void);
-int lan_lobby_list(char nick[][32], char ip[][20], int* host, int max);
+int lan_lobby_list(char nick[][32], char ip[][20], int* host, unsigned short* port, int max);
 void online_server_start(void);
 unsigned lan_ip(void);
 extern char g_exename[], g_exedir[];
@@ -229,14 +229,14 @@ static void tab_network(void) {
   if (role < 0) { snprintf(host, sizeof host, "%s", ini_value("online_host", "")); role = *host ? 1 : 0;
                   snprintf(nick, sizeof nick, "%s", ini_value("nickname", "Player")); }
   ImGui::SeparatorText("Jogadores na rede");
-  { static char pn[16][32], pip[16][20]; static int ph[16];
-    int np = lan_lobby_list(pn, pip, ph, 16);
+  { static char pn[16][32], pip[16][20]; static int ph[16]; static unsigned short pp[16];
+    int np = lan_lobby_list(pn, pip, ph, pp, 16);
     if (!iv("online", 0)) ImGui::TextDisabled("Ligue o online e reabra o jogo para ver quem está na rede.");
     else if (!np) ImGui::TextDisabled("Ninguém mais com o jogo aberto na rede ainda.");
     for (int i = 0; i < np; i++) {
       ImGui::PushID(i);
       ImGui::Text("%s  %s  (%s)", pn[i], ph[i] ? "hospedando" : "esperando", pip[i]);
-      if (ph[i]) { ImGui::SameLine(); if (ImGui::SmallButton("Entrar")) { snprintf(host, sizeof host, "%s", pip[i]); role = 1; ini_set_apply("online_host", host); } }
+      if (ph[i]) { ImGui::SameLine(); if (ImGui::SmallButton("Entrar")) { snprintf(host, sizeof host, "%s", pip[i]); role = 1; ini_set_apply("online_host", host); seti("online_port", pp[i]); } }
       ImGui::PopID();
     }
   }
