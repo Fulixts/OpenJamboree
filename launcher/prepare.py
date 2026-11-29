@@ -56,7 +56,7 @@ def nsp_extract():
         if os.path.isfile(p): return p
     dotnet = shutil.which('dotnet')
     if not dotnet: fail('tools/%s is missing: use a release package, or install the .NET 10 SDK to build it' % exe)
-    rid = 'win-x64' if os.name == 'nt' else 'linux-x64'
+    rid = 'win-x64' if os.name == 'nt' else 'osx-arm64' if sys.platform == 'darwin' else 'linux-x64'
     run([dotnet, 'publish', os.path.join(HERE, 'tools', 'nsp_extract'), '-c', 'Release', '-r', rid,
          '-o', os.path.join(HERE, 'tools', 'nsp_extract', 'out')], 'Building nsp_extract')
     return os.path.join(HERE, 'tools', 'nsp_extract', 'out', exe)
@@ -102,7 +102,7 @@ def main():
     games = os.path.join(HERE, 'games')
     marker = os.path.join(games, 'openjamboree_build.json')
     inputs = stamp(a.base, a.update)
-    built = [os.path.join(games, f) for f in ((GAME + '.exe', GAME + '_code.dll') if os.name == 'nt' else (GAME, GAME + '_code.so'))]
+    built = [os.path.join(games, f) for f in ((GAME + '.exe', GAME + '_code.dll') if os.name == 'nt' else (GAME, GAME + ('_code.dylib' if sys.platform == 'darwin' else '_code.so')))]
     main_bin = os.path.join(dump, 'exefs', 'main')
 
     # 0) the right files, before anything slow
@@ -135,7 +135,7 @@ def main():
 
     # 4) runtime + game code (GCC, several minutes the first time; reused when nothing changed)
     progress(0.35, 'Building the runtime')
-    cc = ['--cc', 'gcc'] if os.name != 'nt' else []
+    cc = [] if os.name == 'nt' else ['--cc', 'clang' if sys.platform == 'darwin' else 'gcc']
     run([PY, '-u', os.path.join(HERE, 'switchrecomp.py'), '--build-runtime'] + cc, 'Building the runtime')
     progress(0.45, 'Recompiling the game code (10 to 30 minutes the first time)')
     os.makedirs(games, exist_ok=True)

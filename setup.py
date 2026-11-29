@@ -8,6 +8,8 @@
 # Windows: GCC 16.2 (mingw-w64) from conda-forge into gcc/, every package checked against its sha256.
 # Linux:   the system's GCC/G++ and X11/OpenGL headers (it says what to install if they are missing), OpenH264 and
 #          Opus built from their pinned sources (tools/build_linux_libs.sh), SDL2 from PyPI's pysdl2-dll into lib/.
+# macOS:   Apple Silicon, the Xcode Command Line Tools' clang, cmake, git and Homebrew's sdl3 (it says what to install),
+#          OpenH264 and Opus from the same pinned sources; builds bin/runtime_macos_headless and runtime_macos_sdl.
 # Nothing is installed system-wide and no game files are touched. The game itself: launcher/prepare.py.
 import argparse, hashlib, os, shutil, subprocess, sys, urllib.request, zipfile, io
 
@@ -68,6 +70,18 @@ def deps_linux():
     return 'gcc'
 
 
+def deps_macos():
+    if os.uname().machine != 'arm64': raise SystemExit('macOS: only Apple Silicon (arm64) is supported')
+    missing = [t for t in ('clang', 'make', 'cmake', 'git', 'pkg-config') if not shutil.which(t)]
+    if shutil.which('pkg-config') and subprocess.run(['pkg-config', '--exists', 'sdl3']).returncode: missing.append('sdl3')
+    if missing:
+        raise SystemExit('Missing: %s\nInstall them:\n'
+                         '  xcode-select --install                    (clang, make, git)\n'
+                         '  brew install cmake pkg-config sdl3' % ', '.join(missing))
+    run(['bash', os.path.join(HERE, 'tools', 'build_linux_libs.sh')], 'OpenH264 and Opus from source')
+    return 'clang'
+
+
 def main():
     ap = argparse.ArgumentParser(description='Gets the compiler and libraries, then builds the runtime.')
     ap.add_argument('--deps-only', action='store_true')
@@ -80,11 +94,13 @@ def main():
     elif LINUX:
         cc = deps_linux()
     elif sys.platform == 'darwin':
-        raise SystemExit('macOS is not supported yet: see docs/PLATFORMS.md (OpenGL 4.1 limit and 16 KB pages on Apple Silicon).')
+        cc = deps_macos()
     else:
         raise SystemExit('unsupported system: ' + sys.platform)
     run([sys.executable, '-u', os.path.join(HERE, 'tools', 'build_net_libs.py')], 'Mbed TLS and nghttp2 (online play host)')
     if a.deps_only: return
+    if sys.platform == 'darwin':   # headless too: background test runs
+        run([sys.executable, '-u', os.path.join(HERE, 'switchrecomp.py'), '--build-runtime', '--cc', cc, '--backend', 'headless'], 'the headless runtime')
     run([sys.executable, '-u', os.path.join(HERE, 'switchrecomp.py'), '--build-runtime', '--cc', cc], 'the runtime')
     say('\nReady. Build the game from your dump:\n'
         '  python launcher/prepare.py --keys prod.keys --base base.nsp --update update-2.3.0.nsp')

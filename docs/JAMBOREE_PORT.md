@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-11-28. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-11-29. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -40,6 +40,7 @@ Last updated 2026-11-28. Keep this table current with every change (see `AGENTS.
 | Audio | audren mixer runs (DSP-ADPCM voices, BFSTM streams); a stalled output device no longer freezes the game (bug 20). Not checked by ear |
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
+| macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
 | Owner checks | M1-M10 and M12 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
@@ -460,6 +461,14 @@ Keyboard (runtime defaults): arrows = D-pad, WASD = left stick, X/Space = A, Z =
   Faster speeds increase the live audio pitch. Guest rendering still runs on every game frame, while OpenGL
   window updates are paced at about 60 per second during fast-forward. Heavy scenes can run below the target.
 
+- macOS arm64 (`feat/macos`, `docs/MACOS.md`): `setup.py` / `switchrecomp.py` build `bin/runtime_macos_sdl` and
+  `runtime_macos_headless` with Apple clang; the game's C links to `<Game>_code.dylib`; SDL3 backend
+  (`runtime/backend_sdl.c`); OpenGL 4.3+ from Mesa over EGL surfaceless (zink on KosmicKrisp, llvmpipe fallback);
+  4 KB guest pages on 16 KB host pages (`runtime/plat.c`); real acquire/release atomics and native helpers on arm64
+  hosts (`a64.py`, `runtime/cpu.h`, `cpu_helpers.c`). The game's C is compiled with `-ffp-contract=off` on
+  macOS; `cpu.h` changed, so existing builds on every platform recompile once in full. Not on macOS: Esc menu, F6 recording, `renderer=vulkan`,
+  folder picker.
+
 ## 4. Diagnostic switches added
 
 | Env var | Effect |
@@ -487,6 +496,8 @@ Keyboard (runtime defaults): arrows = D-pad, WASD = left stick, X/Space = A, Z =
 | `SWR_WATCH_RT=<w>x<h>` | log what happens to RTs of that size: created, parked, revived, cleared (with the clear's registers), dropped, freed; `SWR_WATCH_RT_TRACE=1` traces the frame after a second clear in one frame |
 | `SWR_NO_ICON_SWAP=1` | disable position transforms for the button icon sheets and balloon confirm mask (bugs 11 and 22) |
 | `SWR_BACKGROUND=1` | background test mode: the window sits past the right edge of all monitors, is never activated, has no taskbar or Alt+Tab entry; sound is silenced (still sent to the device so audio timing is unchanged); the real pad, mouse and keyboard are ignored, only posted keys count. F7 captures and logs work as usual. `run.ps1` sets it unless `-Foreground` |
+| `SWR_GL_PROVIDER=auto/native/mesa/zink/llvmpipe` (or `gl_provider=` in the `.ini`) | SDL backend (macOS, also Linux): where the OpenGL 4.3 context comes from. `auto` is `mesa` on macOS; `mesa` tries zink, then llvmpipe |
+| `SWR_MESA_DIR=<prefix>` | SDL backend: use the Mesa under that prefix instead of Homebrew's |
 | `SWR_SPEED=1`, `SWR_SPEED=2` or `SWR_SPEED=4` | startup fast-forward target on OpenGL, for scripted tests. Invalid values use 1x |
 | `SWR_MUTE=1` | silence only, everything else as normal |
 | `SWR_SHOT8_EVERY=N[@s[,max]]` | an F7 capture every N presented frames, optionally from s seconds after the first frame and up to max captures (default 40, also subject to the shared screenshot budget) |
@@ -633,7 +644,14 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 8. Why the hints rebuild is slower (see above) before using it; audio by ear, performance on long sessions.
 9. Packaging: fold `get_gxx.py` into `tool/get_deps.py`, make `--link` the tool's default, and a release check that
    no file in the package came from the dump. `CHANGELOG.txt` has an OpenJamboree section, kept current per change.
-10. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
+10. macOS: owner playtest on an Apple Silicon Mac with a dump (nothing has run the game there yet): boot, shaders on
+    zink + KosmicKrisp, frame rate, audio, pads.
+11. macOS: share an IOSurface between Mesa and the Metal renderer instead of the full-frame readback (about 30 MB per
+    frame at 3456x2234).
+12. macOS: features KosmicKrisp lacks (`VK_EXT_custom_border_color`; geometry and tessellation if the game uses them)
+    make zink report GL 2.1, so GL 4.6 is forced with `MESA_GL_VERSION_OVERRIDE`. Check for wrong rendering.
+13. macOS: the Esc menu on the SDL backend (the menu is Win32 + OpenGL), then F6 recording.
+14. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
     turn and in an active minigame. See `docs/handoff/fast-forward.md`.
 
 ## 9. Board coverage

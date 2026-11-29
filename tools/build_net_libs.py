@@ -2,7 +2,7 @@
 # Builds the online server's libraries once, as static libraries the runtime links (like runtime/oh264/<os>):
 #   runtime/mbedtls/<os>/libmbedtls.a   Mbed TLS 3.6.8 (Apache-2.0)   TLS for the host's built-in server
 #   runtime/nghttp2/<os>/libnghttp2.a   nghttp2 1.71.0 (MIT)          HTTP/2 under gRPC
-# Uses the same compiler as the runtime (gcc/ from setup.py on Windows, the system's on Linux).
+# Uses the same compiler as the runtime (gcc/ from setup.py on Windows, the system's on Linux and macOS).
 #   python tools/build_net_libs.py [--force]
 import glob, os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RT = os.path.join(HERE, 'runtime')
 WIN = sys.platform.startswith('win')
-OSDIR = 'win' if WIN else 'lin'
+OSDIR = 'win' if WIN else 'mac' if sys.platform == 'darwin' else 'lin'
 
 
 def tool(name):

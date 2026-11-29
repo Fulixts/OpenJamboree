@@ -34,6 +34,8 @@ Background music decoders: dr_wav/dr_mp3 by David Reid and stb_vorbis by
 Sean Barrett and contributors. Their licenses are retained in tool/audio_decode/.
 Windows tool build libraries: SDL2, SDL2_image, SDL2_ttf (including FreeType and
 HarfBuzz); copyright/license notices are retained under tool/deps/.
+macOS OpenGL headers: runtime/khronos/GL/glcorearb.h and runtime/khronos/KHR/khrplatform.h from the Khronos
+Group's OpenGL/EGL registry (MIT), unchanged with their notices; macOS ships no glcorearb.h.
 
 Switch 2 graphics: the task/mesh pipeline emulation (runtime/gpu_gl.c mesh_run, the ISBE handling in sm86.c and
 shader.c) follows the stage buffer layout and register fields documented by the Eden Emulator Project and its

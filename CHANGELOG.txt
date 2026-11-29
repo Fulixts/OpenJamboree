@@ -3,6 +3,13 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - 0.2.1 (fork F
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- macOS on Apple Silicon: the runtime and the game build (python3 setup.py, then launcher/prepare.py); not played with
+  the game yet. Install: brew install sdl3 cmake pkg-config mesa python3. See docs/MACOS.md.
+- macOS: OpenGL 4.3+ comes from Mesa (zink on KosmicKrisp, llvmpipe as fallback); gl_provider= / SWR_GL_PROVIDER picks it.
+- macOS: SDL3 window, keyboard, pads, audio and F11/Alt+Enter fullscreen. No Esc menu, F6 recording or renderer=vulkan yet.
+- New release package OpenJamboree-v<version>-macOS-arm64.tar.xz.
+- The CPU helpers (cpu.h) changed for arm64 hosts (real acquire/release, CAS loads acquire); existing game builds on
+  every platform recompile once in full.
 - Fork: merged upstream up to its PR #16 (the lines below from "The Windows playtest build" down). The fork keeps
   Esc for its in-game menu, its own SDL3 controller path and the on-disk texture cache.
 - Fork: online play between PCs over ZeroTier, no server: one PC's game hosts (Mario Party > Todo o mundo), friends

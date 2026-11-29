@@ -191,4 +191,12 @@ extern PFNGLPROGRAMBINARYPROC p_glProgramBinary; extern PFNGLGETPROGRAMBINARYPRO
 #define glClipControl p_glClipControl
 #endif
 int swr_gl_load(void* (*getproc)(const char*));
+#if !defined(_WIN32)
+/* Mesa through EGL, offscreen (gl_load.c): driver "zink" or "llvmpipe" */
+int swr_egl_create(const char* driver, int w, int h, int nworkers);
+void* swr_egl_proc(const char* name);
+int swr_egl_worker_current(int k);
+int swr_egl_readback(void* dst, int w, int h);
+void swr_egl_destroy(void);
+#endif
 #endif
