@@ -55,7 +55,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; r=1
           elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] \
                && ! git tag --points-at HEAD | grep -q '^v' && ! git log -1 --format=%B | grep -qF '[skip release]'; then
-            last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+            last=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)   # no -rc tags
             IFS=. read -r a b c <<< "${last:-v0.0.0}"; v="${a#v}.$b.$((c+1))"; r=1
           else v="0.0.0-ci.$GITHUB_RUN_NUMBER"; r=0; fi
           echo "version $v, release $r"; echo "v=$v" >> "$GITHUB_OUTPUT"; echo "release=$r" >> "$GITHUB_OUTPUT"
