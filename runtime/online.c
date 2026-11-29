@@ -36,8 +36,6 @@ typedef int SOCKET;
 
 extern const char* ini_value(const char*, const char*);
 
-u16 online_port(void){ static int p; if(!p){ p=atoi(ini_value("online_port","47443")); if(p<=0 || p>65535) p=47443; } return (u16)p; }
-
 /* ============================================================ TLS setup (once) */
 static mbedtls_entropy_context g_ent; static mbedtls_ctr_drbg_context g_drbg;
 static mbedtls_x509_crt g_crt; static mbedtls_pk_context g_key; static mbedtls_ssl_config g_conf;
@@ -252,6 +250,8 @@ static void stun_thread(void* arg){ (void)arg;
   if(bind(s,(struct sockaddr*)&a,sizeof a)){ LOG("online: STUN port %u is busy\n",port); return; }
   LOG("online: STUN on UDP %u\n",port);
   for(;;){ u8 b[548]; struct sockaddr_in f; socklen_t fl=sizeof f; int n=recvfrom(s,(char*)b,sizeof b,0,(struct sockaddr*)&f,&fl);
+    { static int said; if(said<40 && n>=20){ said++; char hx[3*40+1]={0}; int sh= n>40? 40 : n; for(int i=0;i<sh;i++) sprintf(hx+i*3,"%02x ",b[i]);
+        LOG("online: STUN/TURN in from %s:%u, type %02x%02x, %d bytes: %s\n",inet_ntoa(f.sin_addr),ntohs(f.sin_port),b[0],b[1],n,hx); } }
     if(n<20 || b[0]!=0x00 || b[1]!=0x01 || b[4]!=0x21 || b[5]!=0x12 || b[6]!=0xA4 || b[7]!=0x42) continue;
     u16 xp=(u16)(ntohs(f.sin_port)^0x2112); u32 xi=ntohl(f.sin_addr.s_addr)^0x2112A442u;
     u8 r[32]={0x01,0x01,0x00,0x0C}; memcpy(r+4,b+4,16);                        /* success, length 12, magic + transaction id */
@@ -286,8 +286,7 @@ static void nat_thread(void* arg){ (void)arg;
 /* started once, by the first online call, on the PC that hosts (online_host empty or one of its own addresses) */
 void online_server_start(void){
   static int started; if(started) return; started=1;
-  const char* h=ini_value("online_host",""); extern u32 lan_ip(void);
-  if(*h){ unsigned x,y,z,w; u32 ip= sscanf(h,"%u.%u.%u.%u",&x,&y,&z,&w)==4? (x<<24)|(y<<16)|(z<<8)|w : 0; if(ip && ip!=lan_ip() && (ip>>24)!=127) return; }
+  if(!online_is_host()) return;
 #ifdef _WIN32
   WSADATA wd; WSAStartup(MAKEWORD(2,2),&wd);
 #endif

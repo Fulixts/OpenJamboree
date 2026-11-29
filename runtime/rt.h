@@ -312,6 +312,8 @@ typedef struct SwrModule {
 extern const SwrModule* g_mod;
 extern GuestFn* g_disp;
 extern char g_datadir[1024], g_dumpdir[1024], g_exename[256], g_exedir[1024];
+int online_is_host(void);
+u16 online_port(void);
 extern const RtAPI g_rtapi;
 int  loader_load(void);
 extern u64 g_code_lo, g_code_hi;

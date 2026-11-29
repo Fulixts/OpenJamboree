@@ -342,6 +342,10 @@ Leading guess: a per-call credentials step (gRPC fails such calls as `UNAVAILABL
 with `SWR_DUMP_GRPC=1` dumps every `grpc_call_start_batch` (`0x8a43310` is `CoreCodegen::grpc_call_start_batch`,
 found through `SWR_VTSLOT=9aa0048,108`) to see whether that call ever starts and with which metadata.
 
+Update (later on 2026-11-28): Gamesync, room documents, room counters, ICE/STUN and the bidirectional stream are
+in; both players now reach "Join End" in the same room, and the open point is Pia connecting them directly. The
+problem-by-problem log and the current next steps are in `.agents/docs/online-network.md`.
+
 Not done yet: Gamesync itself (document store + the `KeepUserSession` bidirectional stream; bex reads user-session
 documents with fields `uid`, `ussid`, `ucsid`, `st`, `att`, `ltc`, `tn`), Pia traffic between the players, and the
 two-PC test over ZeroTier.

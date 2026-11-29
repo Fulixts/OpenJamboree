@@ -546,6 +546,9 @@ static int do_poll(u8* pf, int n, int timeout_ms){
   return cnt; }
 
 int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
+  /* SWR_DUMP_GRPC=1: every 15 s, the status of the last gRPC calls (a call that fails inside the game shows here) */
+  { static int dg=-1; static u64 last; if(dg<0) dg=getenv("SWR_DUMP_GRPC")!=NULL;
+    if(dg){ u64 now=plat_ns(); if(!last) last=now; if(now-last>15000000000ull){ last=now; void grpc_status_dump(void); LOG("lan: last gRPC statuses:\n"); grpc_status_dump(); } } }
   /* SWR_VTSLOT=gotaddr,offset (hex): once the object the GOT entry points to exists, log its vtable slot (a target
      address to trace, e.g. gRPC CoreCodegen::grpc_call_start_batch) */
   { static int st=-1; static u64 ga, off; if(st<0){ const char* p=getenv("SWR_VTSLOT"); unsigned long long x=0,y=0; st= p && sscanf(p,"%llx,%llx",&x,&y)==2; ga=x; off=y; }
@@ -623,6 +626,10 @@ int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
       if(!sa_in(b,bs,&to)){ bsd_ret(c,-1,22); return 0; }
       pin(fd); int t=one_call_nonblock(fd,fl);
       int r=send_to(fd,GP(a),(int)s,host_flags(fl),&to); restore_block(fd,t);
+      /* SWR_ONLINE_UDP=1: where the game's UDP goes and how it starts (Pia's relay, STUN, peers) */
+      if(getenv("SWR_ONLINE_UDP")){ static int said; if(said<60){ said++; char ip[20]; ip_str(ntohl(to.sin_addr.s_addr),ip);
+          char hx[3*32+1]={0}; const u8* p=GP(a); for(u64 i=0;i<s && i<32;i++) sprintf(hx+i*3,"%02x ",p[i]);
+          LOG("lan: udp %u -> %s:%u (%u bytes, sent %d): %s\n",fd,ip,ntohs(to.sin_port),(unsigned)s,r,hx); } }
       if(r<0) bsd_fail(c,0); else bsd_ret(c,r,0); return 0; }
     case 12: {
       if(!fd_ok(fd)){ bsd_ret(c,-1,9); out32(c,0); return 0; }
@@ -760,7 +767,22 @@ int lan_menu_ifaces(char labels[][128], char ips[][20], int max){
    every *.nintendo.net name points at the host's game (online_host= in the .ini, empty = this PC), which plays
    Nintendo's servers for everyone on the ZeroTier network; any other name uses the PC's own DNS. answers use the
    packed addrinfo of the real service: big-endian header 0xBEEFCAFE, then the address as Ryujinx writes it */
-u32 online_host_ip(void){ const char* h=ini_value("online_host",""); u32 ip= *h? parse_ip(h) : 0; return ip? ip : (lan_ip()? lan_ip() : 0x7F000001u); }
+u32 online_host_ip(void){
+  const char* host=ini_value("online_host","");
+  if(!*host){ u32 local=lan_ip(); return local? local : 0x7F000001u; }
+  struct in_addr addr;
+  return inet_pton(AF_INET,host,&addr)==1? ntohl(addr.s_addr) : 0;
+}
+int online_is_host(void){
+  if(!*ini_value("online_host","")) return 1;
+  u32 host=online_host_ip();
+  if(!host){ LOG("online: invalid online_host IPv4 address\n"); return 0; }
+  return host==lan_ip();
+}
+u16 online_port(void){
+  int port=atoi(ini_value("online_port","47443"));
+  return port>0 && port<=65535? (u16)port : 47443;
+}
 
 static void be32w(u8* p, u32 v){ p[0]=(u8)(v>>24); p[1]=(u8)(v>>16); p[2]=(u8)(v>>8); p[3]=(u8)v; }
 
@@ -776,7 +798,10 @@ static u32 addrinfo_pack(u8* out, u64 cap, const char* name, u32* ips, int n, u1
   return (u32)o; }
 
 static int resolve_name(const char* name, u32* ips, int max){
-  if(strstr(name,"nintendo.net") || strstr(name,"nintendo.com")){ ips[0]=online_host_ip(); return 1; }
+  if(strstr(name,"nintendo.net") || strstr(name,"nintendo.com")){ ips[0]=online_host_ip(); return ips[0]!=0; }
+  /* no name (getaddrinfo(NULL, port): the game asking for its own address before it opens a socket, e.g. Pia):
+     the adapter the game plays on, not whatever the OS picks (another adapter breaks the peer-to-peer setup) */
+  if(!*name){ ips[0]= lan_ip()? lan_ip() : 0x7F000001u; return 1; }
   struct addrinfo h={0},*r=NULL; h.ai_family=AF_INET;
   if(getaddrinfo(name,NULL,&h,&r) || !r) return 0;
   int n=0; for(struct addrinfo* p=r;p && n<max;p=p->ai_next) ips[n++]=ntohl(((struct sockaddr_in*)p->ai_addr)->sin_addr.s_addr);

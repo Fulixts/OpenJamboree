@@ -4,7 +4,7 @@
 # The key times count from the moment the title music starts (SM_BGM_TITLE in the log), so slow first boots (shader
 # compiles) don't break it. Shots go to _work/shots/online_*.png.
 #   powershell -File _work/online_probe.ps1 [-Exe path] [-After 75] [-Trace]
-param([string]$Exe = (Join-Path (Split-Path -Parent $PSScriptRoot) "SuperMarioPartyJamboree.exe"), [int]$After = 150, [switch]$Trace, [switch]$Continue, [switch]$NoKill)
+param([string]$Exe = (Join-Path (Split-Path -Parent $PSScriptRoot) "SuperMarioPartyJamboree.exe"), [int]$After = 150, [switch]$Trace, [switch]$Continue, [switch]$NoKill, [switch]$Foreground)
 $ErrorActionPreference = "Stop"
 # seconds after the title music: keys (vk, "+" = together, "@ms" = hold)
 # phase 1 counts from the title music, phase 2 from the map music (SM_BGM_MENU_MAP): loads before the map vary a lot
@@ -26,8 +26,12 @@ $dir = Split-Path -Parent $Exe; $name = [IO.Path]::GetFileNameWithoutExtension($
 $out = Join-Path $PSScriptRoot "shots"; New-Item -ItemType Directory -Force $out | Out-Null
 # -NoKill: a second instance (another folder) next to one already running, for two-player tests
 if (-not $NoKill) { Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force }
-$env:SWR_BACKGROUND = "1"; $env:SWR_INPUT_UNFOCUSED = "1"
+# -Foreground: a normal visible window (only when the owner said the PC is free); keys still arrive unfocused
+if (-not $Foreground) { $env:SWR_BACKGROUND = "1" }; $env:SWR_INPUT_UNFOCUSED = "1"
 if ($Trace) { $env:SWR_TRACE_DYN = '8006000-b000000,89e7300-89e7308'; $env:SWR_DUMP_GRPC = '1' }
+# -Continue reads the game's own (bex) log to know when the search starts and when the online mode fails
+if ($Continue -and -not $env:SWR_TRACE_DYN) { $env:SWR_TRACE_DYN = 'a8061e0-a8061e4,8100000-8600000'; $env:SWR_TRACE_DYN_STR = '1'; $env:SWR_POKE_LOGLEVEL = '9a8c7e0,3' }
+$searching = $false
 $p = Start-Process -FilePath $Exe -WorkingDirectory $dir -PassThru
 Remove-Item Env:SWR_BACKGROUND, Env:SWR_INPUT_UNFOCUSED, Env:SWR_TRACE_DYN, Env:SWR_DUMP_GRPC -ErrorAction SilentlyContinue
 $t0 = Get-Date; $title = $null
@@ -64,7 +68,14 @@ while (((Get-Date) - $title).TotalSeconds -lt $After -and -not $p.HasExited) {
   # after Conectar: one shot every 15 s, no keys, to see where the game stops
   # with -Continue, A every 6 s goes on (board choice, matchmaking)
   if ($done) {
-    if ($Continue -and $el - $lastA -ge 6) { $lastA = $el; Send-Keys $h "58@600" }
+    # the online attempt failed (bex leaves the session): close every copy of the game at once, so a failed online
+    # mode never goes on into a local game, and report it
+    if (Seen '\[bex\] (Disconnection Start|LeaveSession Start)') {
+      Write-Output "online failed at $([int]$el) s (bex left the session): closing the game"
+      Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force; exit 2 }
+    # A only until the search starts (bex "Join Start"): later presses would answer the game's own dialogs
+    if (-not $searching -and (Seen '\[bex\] Join Start')) { $searching = $true; Write-Output "search started at $([int]$el) s: no more keys" }
+    if ($Continue -and -not $searching -and $el - $lastA -ge 6) { $lastA = $el; Send-Keys $h "58@600" }
     if ($el - $last -ge 15) { $last = $el; $f = Take-Shot $h ("online_after_" + [int]$el); if ($f) { Write-Output "shot $f" } }; continue }
   if ($el - $last -lt 2.5) { continue }
   $last = $el; $shot = Take-Shot $h ("online_" + $si); $si++
