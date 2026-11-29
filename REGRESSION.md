@@ -31,6 +31,11 @@ Pass when:
   `__pycache__`;
 - every new source file starts with the MZ Labs header and `CHANGELOG.txt` has a line for the change.
 
+For the Windows playtest updater, use `_work/playtest-build.ps1 -GameDir <isolated game folder>`.
+Verify that a successful build replaces a closed game’s executable and saves the previous one in `.playtest`.
+With that executable in use, verify that the current file stays in place and the new one is staged. Close it,
+run the same command with `-ApplyPending`, and compare the DLL, settings, and save hashes with the originals.
+
 The runtime prints the version `0.4.1` in the first line of every game log. A build that says anything else
 (`0.4.1-something`) is not a release build.
 
@@ -112,9 +117,23 @@ own menu, not a save state. For each game: does it reach the scene, does it look
 | GBA (Nintendo Switch Online) | any | boot | the Game Boy Advance menu shows, not black, not 2 s per frame |
 | Celeste, Brawlhalla | any | boot and first level | sound plays (audout) |
 | A Xenoblade title | any | boot | no out-of-memory crash (automatic extra memory) |
-| Any game | any | F5, F7, F1 | F5 writes a trace, F7 records with sound, F1 opens the settings |
+| Any game | any | F5, F6, F7, F1 | F5 writes a trace, F6 records with sound on Windows, F7 saves a PNG, F1 opens the settings |
 
 Compare against the previous runtime when something looks different: same scene, both screenshots side by side.
+
+### OpenJamboree fast-forward (Windows/OpenGL)
+
+Use an isolated replay of the same save for each run and link the existing dump in place. Run
+`_work/run.ps1 -GameDir <replay>` in its default background mode with `SWR_SPEED` set to 1, 2 and 4 in turn.
+Compare elapsed time between the same gameplay landmarks to measure the speed gain. In the `performance:`
+log line, FPS counts images the game submits for display per real second. Window swaps/s counts updates sent
+to the window. Startup and shader loading can affect these measurements.
+
+In a separate run, post F8 (`0x77`) at least three times and check that it returns to 1x. Take F5 and F7
+captures at a faster speed. Start F6 recording from fast-forward, press F8 during recording, then stop with F6
+and confirm that the game is still at 1x. On Windows, press F9 to switch to one Joy-Con and back. Exercise
+CPU board turns and an active minigame at the faster settings. The background runner mutes audio, so check
+audible transitions separately.
 
 ## Level 4: Intel on Windows
 
@@ -128,6 +147,49 @@ Intel's Windows driver is where most freezes come from (driver exclusive mode, t
   before (`shader_process`).
 
 ---
+
+## Background capture and replay cleanup
+
+Run a replay without `-ShotList`. Confirm that it produces no automatic screenshots with the default
+environment. With `SWR_TRACE_EVERY=150@2`, expect one trace containing draw data and no PPMs. To
+test a burst, set `SWR_SHOT8_EVERY=2`, `SWR_SHOT8_FLAG=1` with a `burst.flag` file, and
+`SWR_TEST_SHOT_LIMIT=3`. The two schedules share the three-image limit. An explicit F7 capture
+still works after the budget is exhausted. Run a one-frame trace with `SWR_TRACE_IMAGES=1` when
+checking that texture previews are available on request.
+
+Review `_work/finish-replay.ps1 -Replay <name>` before using `-Apply`. On a disposable replay,
+check that captures and shader caches are cleared while logs, saves and checkpoints remain.
+
+Prepare a replay with `-ShareBinaries` from an immutable build snapshot on the same NTFS volume.
+Check that both binaries are hard links and the save files and optional hints are independent copies.
+After cleaning up the replay binaries, verify that the snapshot can still seed another replay.
+
+## Xbox board and balloon controls
+
+Use Windows OpenGL with `pad_buttons=0`. In the balloon, highlight Mario Party and another unlocked destination.
+Each destination should show the bottom dot and open when you press A. Return from a board to check
+the highlighted confirm icon too. Connect an Xbox and Switch Pro Controller. On the balloon and
+turn menu, move a stick on each controller to switch between them. Nintendo A is the right button.
+Verify that the prompt changes with the input. Disconnect the active pad and confirm the other pad
+works. With `pad_buttons=1`, the right dot should be filled and Xbox B should confirm.
+
+With the Xbox layout on the board turn menu, check the bottom dot on Dice Block, the left dot on Look Around, and the top dot
+on Board. Test X and B before rolling. X opens Look Around, B returns from Look Around, and pressing B
+from the turn menu leaves it open. Y opens Board. Return to the turn menu, highlight Dice Block, and press
+A to bring up the dice. A should also confirm Items when that row is selected. In a background run, post
+X/Space, C, V, and Z for the guest A, X, Y, and B inputs.
+
+For the opening movie, leave it playing past the first forest flyover. Compare warm-cache present
+rates over the same movie interval with `SWR_SLOW_FRAME_MS=50`. In a board replay, enter and exit
+Look Around repeatedly, move the camera across multiple spaces, and check for a freeze or abnormal exit.
+
+## Cold board-entry timing
+
+Prepare a fresh `galleria-opening` replay for each build, sharing its binaries from an immutable build
+snapshot with `_work/save-library/prepare.ps1`. Use the same controls and configuration for each run.
+With `SWR_SLOW_FRAME_MS=50`, compare `performance.txt` over the 20 seconds after the board archive
+first appears in `Recomp.log`. Record the longest frame gap, counts above 50 ms, and texture work in
+the slow frames. Keep the timing logs and clean up generated caches and replay binaries after checking.
 
 ## When something breaks
 

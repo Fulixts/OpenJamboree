@@ -199,10 +199,11 @@ static void tab_controls(void) {
   static const char* const pv[] = {"0", "1"};
   combo("Botões do controle", "pad_buttons", pn, pv, 2, "0");
   ImGui::SeparatorText("Teclado");
-  ImGui::TextWrapped("Setas = direcional   WASD = analógico   X/Espaço = A   Z = B   C = X   V = Y\n"
-                     "Q = L   E = R   1 = ZL   3 = ZR   Enter = +   Backspace = -");
+  ImGui::TextWrapped("Setas = direcional   WASD = analógico   IJKL = analógico direito   U/O = clique dos analógicos\n"
+                     "X/Espaço = A   Z = B   C = X   V = Y   Q = L   E = R   1 = ZL   3 = ZR   Enter = +   Backspace = -");
   ImGui::SeparatorText("Atalhos");
-  ImGui::TextWrapped("Esc = este menu (no controle: View + Menu)   F3 = captura de tela   F7 = gravar vídeo   F11 = tela cheia");
+  ImGui::TextWrapped("Esc = este menu (no controle: View + Menu)   F3 = captura de tela   F6 = gravar vídeo   F7 = print em resolução cheia\n"
+                     "F8 = acelerar o jogo (1x, 2x, 4x)   F9 = um Joy-Con só (minijogos de movimento)   F11 = tela cheia");
 }
 
 static bool online_file(const char* name) {   /* <exe>_online/<name> exists */

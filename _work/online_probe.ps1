@@ -43,10 +43,10 @@ Write-Output "title at $([int]($title - $t0).TotalSeconds) s"
 $si = 0; $map = $null; $stage = 0; $last = 0; $done = $false; $phase = 0; $mapA = -100; $lastA = 0
 Add-Type -AssemblyName System.Drawing
 function Take-Shot($h, $tag) {   # shots get the copy's folder name as prefix: two copies share the shots folder
-  $cap = Join-Path $dir "captures"; $before = @(Get-ChildItem "$cap\F8_*.png" -ErrorAction SilentlyContinue | ForEach-Object FullName)
-  Send-Keys $h "77@100"
+  $cap = Join-Path $dir "captures"; $before = @(Get-ChildItem "$cap\F7_*.png" -ErrorAction SilentlyContinue | ForEach-Object FullName)
+  Send-Keys $h "76@100"
   for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 100
-    $g = Get-ChildItem "$cap\F8_*.png" -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.FullName } | Select-Object -First 1
+    $g = Get-ChildItem "$cap\F7_*.png" -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.FullName } | Select-Object -First 1
     if ($g) { Start-Sleep -Milliseconds 300; $f = Join-Path $out ((Split-Path $dir -Leaf) + "_$tag.png"); Move-Item $g.FullName $f -Force; return $f } }
   return $null }
 # stage 0: title -> L+R until menu00.nro loads; 1: A every 3 s until menu01.nro (balloon tour) loads;
@@ -61,7 +61,7 @@ while (((Get-Date) - $title).TotalSeconds -lt $After -and -not $p.HasExited) {
     if ($stage -eq 1) { if (Seen 'menu01.nro') { $stage = 2; Write-Output "balloon at $([int]$el) s" } else { Send-Keys $h "58" } }
     if ($stage -eq 2) { if (Seen 'SM_BGM_MENU_MAP') { $stage = 3; $map = Get-Date; Write-Output "map at $([int]$el) s" } else { Send-Keys $h "0D" } } }
   if (-not $map) { continue }
-  # stage 3: read the screen from F8 shots (1920x1080) every 2.5 s and press what that screen needs:
+  # stage 3: read the screen from F7 shots (1920x1080) every 2.5 s and press what that screen needs:
   # COM card pink -> Right; "Todo o mundo" card blue -> A; "Nao conectar" pink -> Left; "Conectar" pink -> A, done;
   # anything else (map, notices) -> A
   if (-not $done -and (Seen "internet request accepted")) { $done = $true; Write-Output "the game asked for the internet at $([int]$el) s" }
@@ -99,7 +99,7 @@ while (((Get-Date) - $title).TotalSeconds -lt $After -and -not $p.HasExited) {
   if (-not $act) { Write-Output ("screen {0,-13} -> wait  ({1:N0} s)" -f "other", $el); continue }
   $what = if ($world) { "world" } elseif ($com) { "COM" } elseif ($nocon) { "nao-conectar" } elseif ($con) { "conectar" } else { "other" }
   Write-Output ("screen {0,-13} -> {1}  ({2:N0} s)" -f $what, $act, $el)
-  Start-Sleep -Milliseconds 1000   # an F8 capture stalls a few frames: a key pressed and released inside it is never seen
+  Start-Sleep -Milliseconds 1000   # an F7 capture stalls a few frames: a key pressed and released inside it is never seen
   if ($act -notmatch "@") { $act += "@600" }
   Send-Keys $h $act
 }

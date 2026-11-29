@@ -48,6 +48,7 @@ void backend_ini(const char* k, const char* v){
   }
   else if(!strcmp(k,"mouse_invert")) g_mouse_invert=atoi(v)&3;
   else if(!strcmp(k,"pad_buttons")) g_pad_by_position=atoi(v)==1;
+  else if(!strcmp(k,"single_joycon")){ extern void hid_set_single(int); hid_set_single(atoi(v)==1); }
   else if(!strcmp(k,"script")) strncpy(g_script,v,8191);
   else if(!strcmp(k,"renderer")){   /* opengl (default), vulkan (the NVN layer, runtime/nvn) or eden (edenvk.h) */
     { static int set_nvn; int nv= !strcmp(v,"vulkan");
@@ -196,9 +197,16 @@ static void ls_launch(void){
 /* window title update for lsfg on/off, posted from the GPU thread */
 static char g_title[256];
 
+static void set_game_title(HWND h, const char* status){
+  char speed[32]="", title[416];
+  if(swr_speed_available()) snprintf(speed,sizeof speed,"  |  Speed: %dx",swr_speed());
+  snprintf(title,sizeof title,"%s%s%s%s",g_title,speed,status? "  |  " : "",status? status : "");
+  SetWindowTextA(h,title);
+}
+
 void backend_lsfg_state(int on, int mult){ if(g_hwnd) PostMessageA(g_hwnd,WM_APP+7,(WPARAM)on,(LPARAM)mult); }
 
-/* F7 recording state in the title bar */
+/* F6 recording state in the title bar */
 volatile int g_rec_toggle;
 
 void backend_rec_state(int on){ if(g_hwnd) PostMessageA(g_hwnd,WM_APP+8,(WPARAM)on,0); }
@@ -207,17 +215,17 @@ void backend_rec_state(int on){ if(g_hwnd) PostMessageA(g_hwnd,WM_APP+8,(WPARAM)
    gray page, rows with the value in cyan, cyan frame on the selected row, button hints at the bottom). the options
    get saved in the game's ini */
 #define CW_W 760
-#define CW_H 620
+#define CW_H 668
 #define CW_ROW 46
 #define CW_LIST_Y 84
 #define CW_NOPT 4
 static const char* inversion_names[]={"Normal", "Left / right inverted", "Up / down inverted", "Both inverted"};
 static const char* const cw_keys[][2]={
   {"D-Pad","Arrows"}, {"Left stick","W A S D"}, {"Right stick","I J K L (or the mouse)"}, {"A  B  X  Y","X/Space  Z  C  V"},
-  {"L  R  ZL  ZR","Q  E  1  3"}, {"+  -","Enter  Backspace"}, {"Controller","Xbox (XInput) pad"}};
+  {"L  R  ZL  ZR","Q  E  1  3"}, {"+  -","Enter  Backspace"}, {"Stick clicks","U  O"}, {"Controller","Xbox / Nintendo Switch Pro"}};
 static const char* const cw_fkeys[][2]={
   {"F1","This page"}, {"F3","Screenshot"}, {"F4","FPS limit on/off"}, {"F5","Diagnostic trace"},
-  {"F7","Record video"}, {"F8","Full resolution capture"}, {"F11","Fullscreen"}, {"Esc","Hold 1.5 s to quit"}};
+  {"F6","Record video"}, {"F7","Full resolution capture"}, {"F8","Fast-forward (OpenGL)"}, {"F9","Pro Controller / one Joy-Con"}, {"F11","Fullscreen"}, {"Esc","Hold 1.5 s to quit"}};
 static int cw_sel;
 static HFONT cw_font(int px, int weight){ return CreateFontA(-px,0,0,0,weight,0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,"Segoe UI"); }
 static void cw_value(int i, char* o, size_t n){
@@ -263,9 +271,9 @@ static void cw_paint(HWND h){
     RoundRect(dc,38,y-1,CW_W-38,y+CW_ROW+2,10,10); DeleteObject(pn); }
   int ky=CW_LIST_Y+CW_NOPT*CW_ROW+22;
   cw_text(dc,fs,"KEYBOARD",64,ky,300,24,DT_LEFT,dim); cw_text(dc,fs,"KEYS",410,ky,300,24,DT_LEFT,dim);
-  for(int i=0;i<7;i++){ int y=ky+28+i*28;
+  for(int i=0;i<(int)(sizeof cw_keys/sizeof cw_keys[0]);i++){ int y=ky+28+i*28;
     cw_text(dc,fs,cw_keys[i][0],64,y,120,28,DT_LEFT,text); cw_text(dc,fs,cw_keys[i][1],170,y,220,28,DT_LEFT,accent); }
-  for(int i=0;i<8;i++){ int y=ky+28+i*28;
+  for(int i=0;i<(int)(sizeof cw_fkeys/sizeof cw_fkeys[0]);i++){ int y=ky+28+i*28;
     cw_text(dc,fs,cw_fkeys[i][0],410,y,50,28,DT_LEFT,accent); cw_text(dc,fs,cw_fkeys[i][1],460,y,260,28,DT_LEFT,text); }
   cw_rect(dc,30,CW_H-60,CW_W-60,1,text);
   int x=cw_hint(dc,fk,fb,CW_W-40,CW_H-30,"A","Change");
@@ -314,10 +322,10 @@ static u64 keymap(WPARAM k){
     case VK_LEFT: return 1ull<<12; case VK_UP: return 1ull<<13; case VK_RIGHT: return 1ull<<14; case VK_DOWN: return 1ull<<15;
     /* stick keys, turned into axes later */
     case 'A': return 1ull<<40; case 'W': return 1ull<<41; case 'D': return 1ull<<42; case 'S': return 1ull<<43;
-    case 'J': return 1ull<<44; case 'I': return 1ull<<45; case 'L': return 1ull<<46; case 'K': return 1ull<<47; }
+    case 'J': return 1ull<<44; case 'I': return 1ull<<45; case 'L': return 1ull<<46; case 'K': return 1ull<<47;
+    case 'U': return 1ull<<4; case 'O': return 1ull<<5; }   /* stick buttons (L3 / R3; R3 also shakes a single Joy-Con) */
   return 0; }
 
-static u64 g_esc_t0;   /* when Esc went down (0 = up): held 1.5 s quits */
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
   switch(m){
   case WM_CLOSE: LOG("window: closed by the user or the system\n"); g_quit=1; return 0;
@@ -329,23 +337,29 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
   case WM_SYSKEYDOWN: if(w==VK_RETURN){ if(!(l&(1<<30))) set_fullscreen(!g_fullscreen); return 0; } if(w==VK_F4) break; /* let Alt+F4 through */
   /* fallthrough */
   case WM_KEYDOWN:
-    /* a held key auto repeats (bit 30), the one shot actions below only fire on the first press or holding F7
+    /* a held key auto repeats (bit 30), the one shot actions below only fire on the first press or holding F6
        would start and stop the recording every frame */
     /* Esc opens and closes the in-game menu (menu.cpp); quitting is a button there. while the menu is open it gets
        the keys and the game gets none */
-    if(w==VK_ESCAPE){ if(!(l&(1<<30))){ int was=menu_is_open(); menu_key(VK_ESCAPE,1); keys_held=0; mouse_capture(); (void)was; } return 0; }
+    if(w==VK_ESCAPE){ if(!(l&(1<<30))){ menu_key(VK_ESCAPE,1); keys_held=0; mouse_capture(); } return 0; }
     if(menu_is_open()){ menu_key((int)w,1); return 0; }
-    if((l&(1<<30)) && (w==VK_F1||w==VK_F3||w==VK_F4||w==VK_F5||w==VK_F7||w==VK_F8||w==VK_F11)) return 0;
+    if((l&(1<<30)) && (w==VK_F1||w==VK_F3||w==VK_F4||w==VK_F5||w==VK_F6||w==VK_F7||w==VK_F8||w==VK_F9||w==VK_F11)) return 0;
     if(w==VK_F11){ set_fullscreen(!g_fullscreen); return 0; }
     if(w==VK_F1){ show_controls(); return 0; }
     if(w==VK_F3){ g_shot_req=1; return 0; }
-    if(w==VK_F7){ g_rec_toggle=1; return 0; }
-    if(w==VK_F8){ extern volatile int g_shot8_req; g_shot8_req=1; return 0; }
+    if(w==VK_F6){ g_rec_toggle=1; return 0; }
+    if(w==VK_F8){ if(swr_speed_cycle()) set_game_title(h,NULL); return 0; }
+    if(w==VK_F7){ extern volatile int g_png_capture_req; g_png_capture_req=1; return 0; }
     if(w==VK_F5){ extern void gpu_gl_dump_rts(void); extern void kernel_dump_threads(void); extern __thread FILE* g_log_redirect;
       CreateDirectoryA("captures",NULL); FILE* f=fopen("captures/threads.txt","w");   /* written next to the trace */
       if(f){ g_log_redirect=f; kernel_dump_threads(); g_log_redirect=NULL; fclose(f); }
       kernel_dump_threads(); gpu_gl_dump_rts(); return 0; }
-    if(w==VK_F4){ g_opt_fps= g_opt_fps==0? 1 : 0; char t[64]; snprintf(t,sizeof t,"FPS limit: %s",g_opt_fps==0? "unlimited" : "60"); SetWindowTextA(h,t); { extern void ini_set(const char*, const char*); char v[8]; snprintf(v,sizeof v,"%d",g_opt_fps); ini_set("fps_limit",v); } return 0; }
+    if(w==VK_F9){ /* controller 1: Pro Controller or one Joy-Con held on its own. Motion minigames ask for one Joy-Con
+                     ("Use one Joy-Con to play motion minigames"): switch here, then answer Yes */
+      extern int hid_get_single(void); extern void hid_set_single(int); extern void ini_set(const char*, const char*);
+      int on=!hid_get_single(); hid_set_single(on); ini_set("single_joycon",on? "1" : "0");
+      set_game_title(h,on? "Controller: one Joy-Con (motion: right stick tilts, O shakes)" : "Controller: Pro Controller"); return 0; }
+    if(w==VK_F4){ g_opt_fps= g_opt_fps==0? 1 : 0; char t[64]; snprintf(t,sizeof t,"FPS limit: %s",g_opt_fps==0? "unlimited" : "60"); set_game_title(h,t); { extern void ini_set(const char*, const char*); char v[8]; snprintf(v,sizeof v,"%d",g_opt_fps); ini_set("fps_limit",v); } return 0; }
     keys_held|=keymap(w); return 0;
   case WM_SYSKEYUP: case WM_KEYUP: if(w==VK_ESCAPE) return 0; if(menu_is_open()) menu_key((int)w,0); keys_held&=~keymap(w); return 0;
   case WM_CHAR: if(menu_is_open() && w>=32) menu_char((unsigned)w); return 0;
@@ -361,8 +375,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
       InterlockedExchangeAdd(&g_mouse_dx,raw.data.mouse.lLastX); InterlockedExchangeAdd(&g_mouse_dy,raw.data.mouse.lLastY);
     }break;
   }
-  case WM_APP+8: { char t[300]; if(w) snprintf(t,sizeof t,"%s  |  RECORDING (F7 to stop)",g_title); else snprintf(t,sizeof t,"%s  |  Video saved in the recordings folder",g_title); SetWindowTextA(h,t); return 0; }
-  case WM_APP+7: { char t[160]; if(w) snprintf(t,sizeof t,"%s  |  LSFG ON x%d (frame generation)",g_title,(int)l); else snprintf(t,sizeof t,"%s  |  LSFG standby",g_title); SetWindowTextA(h,t); return 0; }
+  case WM_APP+8: set_game_title(h,w? "RECORDING (F6 to stop)" : "Video saved in the recordings folder"); return 0;
+  case WM_APP+7: { char t[64]; if(w) snprintf(t,sizeof t,"LSFG ON x%d (frame generation)",(int)l); else snprintf(t,sizeof t,"LSFG standby"); set_game_title(h,t); return 0; }
   case WM_SETCURSOR: if(menu_is_open()){ if(LOWORD(l)==HTCLIENT){ SetCursor(LoadCursor(NULL,IDC_ARROW)); return TRUE; } break; }
     if((g_fullscreen || (g_mouse_mode && !g_controls_open && GetForegroundWindow()==h)) && LOWORD(l)==HTCLIENT){ SetCursor(NULL); return TRUE; } break;
   }
@@ -381,7 +395,7 @@ static void win_thread(void* arg){ (void)arg;
   RECT r={0,0,1280,720}; AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);
   if(g_background){
     /* SWR_BACKGROUND=1 (automated tests): a shown window placed past the right edge of all monitors, never
-       activated, no taskbar or Alt+Tab entry. it still renders and takes posted keys, and F8 captures read the
+       activated, no taskbar or Alt+Tab entry. it still renders and takes posted keys, and F7 captures read the
        game's own image, so tests work while someone uses the PC */
     int x=GetSystemMetrics(SM_XVIRTUALSCREEN)+GetSystemMetrics(SM_CXVIRTUALSCREEN)+200, y=GetSystemMetrics(SM_YVIRTUALSCREEN);
     int w=r.right-r.left, h=r.bottom-r.top;
@@ -392,6 +406,7 @@ static void win_thread(void* arg){ (void)arg;
     SetWindowPos(g_hwnd,shown? HWND_TOP : HWND_BOTTOM,x,y,w,h,SWP_NOACTIVATE);
     LOG("window: background mode (%s at %d,%d, no focus, no sound, pad and keyboard ignored)\n",shown?"shown":"off-screen",x,y); }
   else g_hwnd=CreateWindowA("SwitchRecompWnd",g_title,WS_OVERLAPPEDWINDOW|WS_VISIBLE,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,NULL,NULL,hi,NULL);
+  set_game_title(g_hwnd,NULL);
   RAWINPUTDEVICE rid={1,2,0,g_hwnd}; RegisterRawInputDevices(&rid,1,sizeof rid);
   g_hdc=GetDC(g_hwnd);
   PIXELFORMATDESCRIPTOR pfd={sizeof pfd,1,PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL|PFD_DOUBLEBUFFER,PFD_TYPE_RGBA,32};
@@ -406,7 +421,8 @@ static void win_thread(void* arg){ (void)arg;
 void video_init(const char* title){
   snprintf(g_title,sizeof g_title,"%s - SwitchRecomp  (F1 help)",title);
   { const char* e=getenv("SWR_BACKGROUND"); g_background= e && *e=='1'; }
-  xinput_load(); timeBeginPeriod(1);
+  xinput_load();
+  timeBeginPeriod(1);
   g_ready=CreateEventA(NULL,TRUE,FALSE,NULL);
   _beginthread(win_thread,1<<20,NULL);
   WaitForSingleObject(g_ready,INFINITE);
@@ -483,7 +499,7 @@ void video_poll(void){
     }
     rx=(g_mouse_invert&1)?-g_mouse_rx:g_mouse_rx; ry=(g_mouse_invert&2)?-g_mouse_ry:g_mouse_ry;
   }
-  { extern int g_pad_icons_xbox; g_pad_icons_xbox=!g_pad_by_position; }   /* the on-screen button diamonds follow the mapping (gpu_gl.c) */
+  __atomic_store_n(&g_pad_icons_xbox,!g_pad_by_position,__ATOMIC_RELAXED);   /* the on-screen button diamonds follow the mapping (gpu_gl.c) */
   if((xget || sdl.ok) && focused){
     for(DWORD i=0;i<5;i++){ XST s;
       if(i==0){ if(!sdl_read(&s)) continue; }   /* SDL3 first: PlayStation and Xbox pads */
@@ -511,8 +527,6 @@ void video_poll(void){
 
 extern volatile u64 g_trace_at_ns;   /* SWR_TRACE_ON_FILE (svc_fs.c): when to take an F5 trace */
 void frontend_frame(void){
-  /* Esc held: checked every frame too, key repeat can be off */
-  if(g_esc_t0 && plat_ns()-g_esc_t0>=1500000000ull && (GetAsyncKeyState(VK_ESCAPE)&0x8000)){ g_esc_t0=0; LOG("window: Esc held, quitting\n"); g_quit=1; }
   if(g_trace_at_ns && plat_ns()>=g_trace_at_ns){ g_trace_at_ns=0; extern void gpu_gl_dump_rts(void); gpu_gl_dump_rts(); }
   extern u64 gpu_gl_screenshot(const char* path);
   if(g_shot_req){ g_shot_req=0; char p[MAX_PATH]; SYSTEMTIME t; GetLocalTime(&t); CreateDirectoryA("captures",NULL);

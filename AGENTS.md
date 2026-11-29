@@ -32,6 +32,25 @@ These rules apply to every AI coding agent and person working in this repo (Clau
   for commits, a footer for PR descriptions), add them.
 - Never push the local branch `old-local-history`: it holds pre-publication history, including game logs.
 
+## Documentation (required, every change)
+
+Docs are updated in the same commit (or at least the same PR) as the change they describe, never "later". Before
+every commit, check each of these and update what the change affects:
+- `docs/JAMBOREE_PORT.md`:
+  - section 1 **Status** table and its "Last updated" date: any area whose state changed;
+  - section 2 **Bugs**: each bug fixed or investigated, with its evidence, cause and fix (new number for a new bug);
+  - sections 3/4 **Features** and **Diagnostic switches**: every new key, `.ini` option or `SWR_*` variable;
+  - section 7 **Playtest log** and **Owner manual checks**: everything seen in play, fixed or not, and the owner's
+    verdicts when they come back;
+  - section 8 **Next steps**: remove what is done, add what was found; sections 9/10 when coverage changes.
+- `CHANGELOG.txt`, OpenJamboree section at the top: one user-facing line per change.
+- `README.md` status table and controls, and `README.txt` controls/options, when what a player sees or presses changes.
+- `DEVELOPER_GUIDE.md` / `REGRESSION.md` when a workflow, tool or regression check changes.
+- This file when a rule changes.
+
+A PR description lists which docs it updated. At the end of each request, report what the docs now say has
+changed, so the owner can see they're current.
+
 ## What must never be committed (public repo)
 
 `.gitignore` blocks these; still check `git status` and the staged file list before every commit:
@@ -45,10 +64,19 @@ These rules apply to every AI coding agent and person working in this repo (Clau
 
 ## Build and test
 
-- Rebuild the runtime: `python/python.exe _work/build.py` (about 30 s) → copy `_work/runtime_test.exe` to `games/Recomp.exe`.
-- Run and screenshot: `_work/run.ps1 -Seconds N -ShotList "a,b" -Tag t -Keys "t:vk,t:vk+vk@ms"` (uses the runtime's F8
-  capture). Path to a board with a save: see `docs/JAMBOREE_PORT.md`.
+- For an owner playtest update, run `_work/playtest-build.ps1` on the source checkout they want to test. It applies a
+  successful build when the game is closed and stages it when it is running. Use `-ApplyPending` after exit.
+  To build for an isolated test, use `python/python.exe _work/build.py <output>`.
+- Run with `_work/run.ps1 -Seconds N -Keys "t:vk,t:vk+vk@ms"`. Add `-ShotList "a,b" -Tag t` for specific F7
+  captures. Usually one to three screenshots cover a visual check. Path to a board with a save: see `docs/JAMBOREE_PORT.md`.
 - Test runs use background mode (the default in `run.ps1`, `SWR_BACKGROUND=1`): off-screen, never focused, muted,
   the owner's pad and keyboard ignored, so tests don't interrupt someone using the PC. Don't launch the game in the
   foreground (`-Foreground`, or `Recomp.exe` directly) unless the owner says it's fine at that time.
 - Record each bug's evidence, cause and fix in `docs/JAMBOREE_PORT.md` in the same PR as the fix.
+- When staging multiple replays of one build, share its binary snapshot on the same volume. Give each replay
+  its own working saves and logs. Use a fresh shader cache for cold-load comparisons. See the developer guide.
+- Before finishing, record the result and retain only the screenshots or trace files needed for review or an open
+  bug. Clear the generated artifacts from test replays created for the task once the needed evidence is saved.
+  Preview a completed replay with `_work/finish-replay.ps1 -Replay <name>`, then use `-Apply` to remove its captures
+  and shader cache. Add `-Binaries` when the replay's executable and DLL copies can be discarded. Keep checkpoints,
+  saves and logs. See the developer guide for the capture limits.

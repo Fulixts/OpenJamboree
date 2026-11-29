@@ -34,13 +34,15 @@ Built on **SwitchRecomp by MZ Labs** (AGPL v3), with fixes for this game. See [`
 | Boot, intro movie, title screen | works |
 | Saves | created and loaded; intro skippable once a save exists |
 | Menus, Party Plaza hub, tutorial, balloon tour, mode list | works |
-| Boards | Mega Wiggler's Tree Party plays (dice, HUD, CPU turns), 55-60 FPS |
-| Minigames | work (played through to the results and back to the board) |
+| Boards | all seven load and play their first turn; Mega Wiggler's Tree Party plays further (minigame and back, autosave), 55-60 FPS. Full 10-turn parties not played through yet |
+| Minigames | 107 of 112 played to the results in Minigame Bay (the other 5 are locked on the test save) |
+| Fast-forward | F8 cycles 1x, 2x and 4x on OpenGL. Actual speed depends on the scene and hardware |
+| Motion minigames | play as one Joy-Con: press F9, then the right stick (IJKL) tilts and O shakes |
 | Dialogs, text, dice counters, character previews | render (they were clipped away before) |
 | Board spaces | render along the paths |
 | Minigame select | roulette over the board (bonus, 1 vs 3, 2 vs 2 and 4-player rounds seen) |
-| Button prompts | follow the pad: Xbox labels by default, Switch positions with `pad_buttons=1` |
-| Known issues | character select can stutter when switching quickly; occasional small lag spikes; more minigames and boards still to test (see the playtest log in the port notes) |
+| Button prompts | Follow the active Xbox or Nintendo Switch Pro Controller on Windows OpenGL, including the board turn menu and balloon destination selector |
+| Known issues | first entry to some boards stalls for a few seconds; occasional small lag spikes; full parties and board events still to test (see the playtest log in the port notes) |
 
 Full notes, every bug with its cause and fix, and the plan: [`docs/JAMBOREE_PORT.md`](docs/JAMBOREE_PORT.md).
 
@@ -70,8 +72,16 @@ Already have `exefs/` and `romfs/` extracted? `python switchrecomp.py <that fold
 macOS is not supported yet: [`docs/PLATFORMS.md`](docs/PLATFORMS.md) explains why and what it would take.
 
 Saves go to `games/<Game>_data/save/`. Controls and options: [`README.txt`](README.txt) (F1 in game shows the keys).
-Keyboard: arrows = D-pad, WASD = left stick, X/Space = A, Z = B, C = X, V = Y, Q = L, E = R, Enter = +, Backspace = -.
+Keyboard: arrows = D-pad, WASD = left stick, IJKL = right stick, U/O = stick clicks, X/Space = A, Z = B, C = X, V = Y,
+Q = L, E = R, Enter = +, Backspace = -. F9 switches player 1 between a Pro Controller and one Joy-Con (motion games).
+A confirms the selected Dice Block or balloon destination, X opens Look Around, and Y opens Board.
+`pad_buttons=1` forces Switch positions on any controller.
+F3 saves a screenshot, F5 traces a frame, F6 records video, F7 captures a full-resolution PNG, and F8 changes play
+speed on OpenGL (the window title shows the speed target; starting a recording returns it to 1x).
 Esc opens the in-game menu; quitting is a button there.
+
+If F1 lists F8 as a screenshot shortcut, the game is launching an older runtime. Update the game executable
+with the rebuilt runtime as described in the [developer guide](DEVELOPER_GUIDE.md#2-building).
 
 ## Never commit or share
 

@@ -327,6 +327,8 @@ int  romfs_read(u64 off, void* dst, u64 size);
 typedef struct { u64 buttons; i32 lx, ly, rx, ry; int touch, tx, ty; } PadState;
 
 extern PadState g_pad;
+extern int g_pad_icons_xbox;
+static inline int hid_xbox_layout(void){ return __atomic_load_n(&g_pad_icons_xbox,__ATOMIC_RELAXED); }
 extern volatile int g_quit;
 void video_init(const char* title);
 void video_present_rgba(const u32* px, int w, int h, int stride);   /* final RGBA8 image */
@@ -343,6 +345,13 @@ extern int g_opt_docked, g_opt_lang, g_opt_res, g_opt_fps, g_opt_vsync;
 void hid_update(void);
 void vi_init(void);
 void vi_vsync_tick(void);
+int swr_speed(void);
+int swr_speed_available(void);
+int swr_speed_cycle(void);
+void swr_record_clock(int on);
+int swr_smooth_clock(void);
+u64 swr_wait_clock(void);
+void kernel_speed_changed(void);
 void nv_init(void);
 /* gpu */
 void gpu_init(void);
