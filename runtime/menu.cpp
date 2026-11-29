@@ -218,14 +218,9 @@ static void tab_controls(void) {
                      "F8 = acelerar o jogo (1x, 2x, 4x)   F9 = um Joy-Con só (minijogos de movimento)   F11 = tela cheia");
 }
 
-static bool online_file(const char* name) {   /* <exe>_online/<name> exists */
-  char p[1400]; snprintf(p, sizeof p, "%s%s_online/%s", g_exedir, g_exename, name);
-  return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
-}
-
 static void tab_network(void) {
-  ImGui::TextWrapped("Online entre PCs pela ZeroTier, Hamachi, Radmin VPN, Tailscale ou na mesma rede de casa, sem servidor: um PC hospeda (o jogo dele faz o papel dos servidores "
-                     "da Nintendo) e os amigos entram nele. No jogo: Mario Party > Todo o mundo.");
+  ImGui::TextWrapped("Jogue com amigos pela ZeroTier, Hamachi, Radmin VPN, Tailscale ou na mesma rede de casa: um PC hospeda "
+                     "e os outros entram nele. No jogo: Mario Party > Todo o mundo.");
   toggle("Online ligado", "online", 0, "Ligar ou desligar vale ao reabrir o jogo.");
   static char host[64], nick[32]; static int role = -1;
   if (role < 0) { snprintf(host, sizeof host, "%s", ini_value("online_host", "")); role = *host ? 1 : 0;
@@ -272,9 +267,8 @@ static void tab_network(void) {
     ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Esta rede não leva broadcast: ponha o IP de um amigo acima (basta um dos dois lados).");
   ImGui::SeparatorText("Conferência");
   const ImVec4 ok(0.4f, 0.9f, 0.4f, 1), bad(1, 0.45f, 0.4f, 1);
-  bool on = iv("online", 0) != 0, ca = online_file("ca.der");
+  bool on = iv("online", 0) != 0;
   ImGui::TextColored(on ? ok : bad, on ? "Online ligado" : "Online desligado");
-  if (on) ImGui::TextColored(ca ? ok : bad, ca ? "Certificados: ok (feitos sozinhos, iguais em todo build)" : "Certificados ainda não feitos: reabra o jogo com o online ligado");
   if (role == 0) {
     ImGui::Text("Você hospeda. Seu IP na rede: %u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
     ImGui::TextDisabled("O firewall precisa liberar este jogo nas redes públicas (a ZeroTier é Pública no Windows).");

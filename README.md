@@ -15,8 +15,8 @@
 > - **Texture cache on disk**: ASTC textures converted for the PC are kept, so loads are much shorter from the second time.
 >
 > - **Online between PCs over ZeroTier, Hamachi, Radmin VPN, Tailscale or the home network**, no server: one player's game hosts (Mario Party > Todo o mundo). The Esc
->   menu's Rede tab turns it on, lists the players on the network and joins a host with "Entrar"; certificates are
->   made by every build, nothing to copy ([`.agents/docs/online-network.md`](.agents/docs/online-network.md)).
+>   menu's Rede tab turns it on, lists the players on the network and joins a host with "Entrar"; nothing else to set up
+>   ([`.agents/docs/online-network.md`](.agents/docs/online-network.md)).
 >
 > Next: **mods** (romfs layers).
 > Development happens on `main`, built by CI on Windows and Linux ([`build.yml`](.github/workflows/build.yml)).

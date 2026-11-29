@@ -471,6 +471,9 @@ there is no dump on the dev Mac. Nothing here has run with the game yet.
   the PC's own DNS; now only numeric addresses and `localhost` resolve, and the refusal is logged. The nifm network
   profile named 8.8.8.8 as DNS; it names the host now. The TURN entry in the ICE set points at the host too (it only
   answers STUN Binding; no relay is needed on a flat virtual LAN).
+- The Esc menu's Rede tab no longer shows a certificate line or mentions Nintendo's servers (owner's request,
+  2026-11-29): the player only picks host or join. The built-in server and the automatic certificates stay; they
+  are what lets the game's online mode run between PCs, since this game version has no local wireless mode.
 - `launcher/prepare.py` `BUILD_VERSION` 3, so existing installs rebuild with the online server and these fixes.
 
 ## 3. Features added

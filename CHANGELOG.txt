@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - 0.3.0 (fork F
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: the Esc menu's Rede tab only shows host/join, players, network and nickname: no certificate line and no
+  talk of Nintendo's servers. The certificates are still made by the game itself, out of sight.
 - Fork: multiplayer over any virtual LAN, no server: ZeroTier, Hamachi, Radmin VPN, Tailscale, WireGuard or the home
   network. The adapter is found by itself (the one that reaches online_host/lan_peers, then ZeroTier/Radmin/Hamachi);
   on Tailscale/WireGuard, which carry no broadcast, one side lists the other in lan_peers (Esc menu > Rede) and both
