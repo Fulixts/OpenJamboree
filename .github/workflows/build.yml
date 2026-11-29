@@ -1,6 +1,8 @@
 # OpenJamboree CI: checks the scripts and the launcher manifest, builds the runtime and the NSP extractor on Windows
 # and Linux, and packages the Recomp Launcher releases. No game files exist here: the game itself is only ever
-# recompiled on a player's PC from their own dump. A pushed tag v* publishes the packages as a GitHub release.
+# recompiled on a player's PC from their own dump. A pushed tag v* publishes the packages as a GitHub release, and so
+# does every push to main: the next patch version after the last vX.Y.Z tag (skipped when the commit already has a
+# tag or its message says [skip release]).
 name: build
 
 on:
@@ -40,8 +42,26 @@ jobs:
           if git ls-files | grep -iE '\.(nsp|nsz|xci|nca|nso|nro|keys|bfres|bntx)$|(^|/)(exefs|romfs)/'; then
             echo "game files are tracked"; exit 1; fi
 
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      v: ${{ steps.v.outputs.v }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - id: v
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; r=1
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] \
+               && ! git tag --points-at HEAD | grep -q '^v' && ! git log -1 --format=%B | grep -qF '[skip release]'; then
+            last=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)   # no -rc tags
+            IFS=. read -r a b c <<< "${last:-v0.0.0}"; v="${a#v}.$b.$((c+1))"; r=1
+          else v="0.0.0-ci.$GITHUB_RUN_NUMBER"; r=0; fi
+          echo "version $v, release $r"; echo "v=$v" >> "$GITHUB_OUTPUT"; echo "release=$r" >> "$GITHUB_OUTPUT"
+
   windows:
-    needs: check
+    needs: [check, version]
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v5
@@ -60,8 +80,7 @@ jobs:
       - name: Package (Recomp Launcher zip)
         shell: pwsh
         run: |
-          $v = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "0.0.0-ci.$env:GITHUB_RUN_NUMBER" }
-          ./launcher/make_release.ps1 -Version $v
+          ./launcher/make_release.ps1 -Version "${{ needs.version.outputs.v }}"
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -70,7 +89,7 @@ jobs:
             bin/runtime_win64_win32.exe
 
   linux:
-    needs: check
+    needs: [check, version]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -88,8 +107,7 @@ jobs:
         run: python3 setup.py
       - name: Package (Recomp Launcher tar.xz)
         run: |
-          v=$([ "$GITHUB_REF_TYPE" = tag ] && echo "${GITHUB_REF_NAME#v}" || echo "0.0.0-ci.$GITHUB_RUN_NUMBER")
-          bash launcher/make_release.sh "$v"
+          bash launcher/make_release.sh "${{ needs.version.outputs.v }}"
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -98,7 +116,7 @@ jobs:
             bin/runtime_linux_x11
 
   macos:
-    needs: check
+    needs: [check, version]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -121,8 +139,7 @@ jobs:
           /tmp/test_mac_pages
       - name: Package (Recomp Launcher tar.xz)
         run: |
-          v=$([ "$GITHUB_REF_TYPE" = tag ] && echo "${GITHUB_REF_NAME#v}" || echo "0.0.0-ci.$GITHUB_RUN_NUMBER")
-          bash launcher/make_release_macos.sh "$v"
+          bash launcher/make_release_macos.sh "${{ needs.version.outputs.v }}"
       - uses: actions/upload-artifact@v4
         with:
           name: macos
@@ -131,8 +148,8 @@ jobs:
             bin/runtime_macos_sdl
 
   release:
-    if: github.ref_type == 'tag'
-    needs: [windows, linux, macos]
+    if: needs.version.outputs.release == '1'
+    needs: [version, windows, linux, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -143,6 +160,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "OpenJamboree $GITHUB_REF_NAME" \
+          tag="v${{ needs.version.outputs.v }}"   # a push to main creates the tag on this commit
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "OpenJamboree $tag" --generate-notes \
             --notes "Builds Super Mario Party Jamboree 2.3.0 from your own dump. Recomp Launcher: pick the base .nsp, the 2.3.0 update .nsp and your prod.keys. macOS (Apple Silicon, not played yet): brew install sdl3 cmake pkg-config python3 mesa, then see README-macOS.txt and docs/MACOS.md." \
             out/windows/dist/*.zip out/linux/dist/*.tar.xz out/macos/dist/*.tar.xz

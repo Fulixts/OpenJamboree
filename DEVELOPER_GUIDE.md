@@ -88,6 +88,11 @@ Packaging (what the release has):
 - Linux tar.gz: the Linux package folder (`SwitchRecomp` launcher script + `SwitchRecomp.bin`, `lib/`, `bin/`).
 - AppImage: the Linux package + `AppRun`, built with `mksquashfs -comp zstd` on top of an AppImage runtime.
 
+OpenJamboree releases (`.github/workflows/build.yml`): every push to `main` publishes a GitHub release with the
+Windows, Linux and macOS Recomp Launcher packages, as the next patch version after the last `vX.Y.Z` tag
+(v0.3.0 -> v0.3.1). It is skipped when the commit already has a `v` tag (a pushed tag publishes its own version, so
+a minor bump is still a manual tag) or when the commit message contains `[skip release]`.
+
 Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESSION.md.
 
 ---
