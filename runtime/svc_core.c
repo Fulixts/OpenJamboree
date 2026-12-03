@@ -558,9 +558,10 @@ static int acc_async(SvcObj* o, IpcCtx* c){ (void)o;
   }
   return 0; }
 
-/* the network service account this PC plays online as: one id per PC (online_user in the .ini, else the computer's
-   name), so the host's server tells the players apart. the id token is a well-formed JWT with an unsigned placeholder
-   signature: the SDK may decode it, only our own server reads it */
+/* the network service account this game plays online as, so the host's server tells the players apart: online_user in
+   the .ini, else a random id made once and kept in <exe>_online/user. (The computer's name made two Steam Decks, or two
+   PCs that kept a distro's default name, the same player.) the id token is a well-formed JWT with an unsigned
+   placeholder signature: the SDK may decode it, only our own server reads it */
 extern const char* ini_value(const char*, const char*);
 #ifndef _WIN32
 #include <unistd.h>
@@ -569,11 +570,20 @@ static u64 online_account_id(void){
   static u64 id; if(id) return id;
   char who[128]; snprintf(who,sizeof who,"%s",ini_value("online_user",""));
   if(!*who){
+    char d[1100], p[1200]; snprintf(d,sizeof d,"%s%s_online",g_exedir,g_exename); snprintf(p,sizeof p,"%s/user",d);
+    FILE* f=fopen(p,"rb"); if(f){ if(!fgets(who,sizeof who,f)) *who=0; fclose(f); who[strcspn(who,"\r\n")]=0; }
+    if(!*who){
+      char pc[128]="pc";
 #ifdef _WIN32
-    DWORD k=sizeof who; if(!GetComputerNameA(who,&k)) snprintf(who,sizeof who,"pc");
+      DWORD k=sizeof pc; GetComputerNameA(pc,&k); u64 pid=GetCurrentProcessId();
 #else
-    if(gethostname(who,sizeof who)) snprintf(who,sizeof who,"pc");
+      gethostname(pc,sizeof pc); u64 pid=(u64)getpid();
 #endif
+      u64 r=plat_ns()^(pid<<40)^(u64)(uintptr_t)&r; for(const char* q=pc;*q;q++){ r^=(u8)*q; r*=1099511628211ull; }
+      snprintf(who,sizeof who,"%016llx",(unsigned long long)r);
+      plat_mkdir(d); f=fopen(p,"wb"); if(f){ fputs(who,f); fclose(f); }
+      LOG("online: new online account for this game (%s)\n",p);
+    }
   }
   u64 h=1469598103934665603ull; for(const char* p=who;*p;p++){ h^=(u8)*p; h*=1099511628211ull; }
   id=h|1; return id; }

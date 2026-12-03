@@ -1,8 +1,19 @@
-OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - 0.3.0 (fork Fulixts/OpenJamboree, 2026-11-29; 0.2.2 = the Volume line and below, 0.2.1 = everything below the Volume line)
+OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/OpenJamboree (0.3.0 = from the "every change merged into main" line down, 2026-11-29; 0.2.2 = the Volume line and below, 0.2.1 = everything below the Volume line)
 
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: join without typing the host's IP: online_host=auto joins the game that hosts on the network (found through
+  the lobby). Esc menu > Rede: "Entro no host da rede"; Recomp Launcher: Online play > Join the host on my network.
+  Works on Linux and macOS too, which have no Esc menu.
+- Fork: a joining player's game checks that the host's server answers and says so in the log and in the Rede tab
+  ("Testar conexão com o host"), so a blocked host shows up before the match instead of as a silent failure.
+- Fork: Windows firewall: the game checks whether it may receive on public networks (ZeroTier, Radmin and Hamachi are
+  public on Windows) and says so in the log and the Rede tab; "Liberar o jogo no firewall" fixes it after Windows asks
+  for permission. Bug 28.
+- Fork: each install plays online as its own account (a random id kept in <exe>_online/user) instead of one per
+  computer name, so two PCs with the same name (two Steam Decks) are two players. Bug 29.
+- Fork: the Recomp Launcher shows an Online play setting on the game's page: Off, I host, Join the host on my network.
 - Fork: every change merged into main is published as a new release (the next patch version, e.g. 0.3.0 -> 0.3.1)
   with Windows, Linux and macOS packages; a commit message with [skip release] skips it.
 - Fork: the Esc menu's Rede tab only shows host/join, players, network and nickname: no certificate line and no

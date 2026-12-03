@@ -255,7 +255,10 @@ static void conn_thread(void* arg){
   mbedtls_ssl_init(&c->ssl);
   if(mbedtls_ssl_setup(&c->ssl,&g_conf)) goto out;
   mbedtls_ssl_set_bio(&c->ssl,&c->s,bio_send,bio_recv,NULL);
-  int r; while((r=mbedtls_ssl_handshake(&c->ssl))!=0){ if(r!=MBEDTLS_ERR_SSL_WANT_READ && r!=MBEDTLS_ERR_SSL_WANT_WRITE){ char e[160]; mbedtls_strerror(r,e,sizeof e); LOG("online: TLS handshake with %s failed: %s\n",who,e); goto out; } }
+  int r; while((r=mbedtls_ssl_handshake(&c->ssl))!=0){ if(r!=MBEDTLS_ERR_SSL_WANT_READ && r!=MBEDTLS_ERR_SSL_WANT_WRITE){
+      /* closed before any TLS: a joining game's connection test (lan.c reach_thread), or a port scan */
+      if(r==MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || r==MBEDTLS_ERR_SSL_CONN_EOF){ LOG("online: %s reached the server and closed (a connection test)\n",who); goto out; }
+      char e[160]; mbedtls_strerror(r,e,sizeof e); LOG("online: TLS handshake with %s failed: %s\n",who,e); goto out; } }
   const char* alpn=mbedtls_ssl_get_alpn_protocol(&c->ssl);
   LOG("online: %s connected (%s, ALPN %s)\n",who,mbedtls_ssl_get_version(&c->ssl),alpn? alpn : "none");
   nghttp2_session_callbacks* cb; nghttp2_session_callbacks_new(&cb);

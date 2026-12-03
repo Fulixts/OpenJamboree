@@ -26,6 +26,11 @@ int lan_if_nobc(void);
 int lan_lobby_list(char nick[][32], char ip[][20], int* host, unsigned short* port, int max);
 void online_server_start(void);
 unsigned lan_ip(void);
+void lan_firewall_check(void);
+void lan_firewall_fix(void);
+int lan_firewall_state(void);
+void lan_reach_check(void);
+int lan_reach_state(char* ip, unsigned short* port);
 extern char g_exename[], g_exedir[];
 }
 
@@ -218,12 +223,17 @@ static void tab_controls(void) {
                      "F8 = acelerar o jogo (1x, 2x, 4x)   F9 = um Joy-Con só (minijogos de movimento)   F11 = tela cheia");
 }
 
+static void colored_wrapped(const ImVec4& c, const char* fmt, ...) {
+  ImGui::PushStyleColor(ImGuiCol_Text, c); va_list a; va_start(a, fmt); ImGui::TextWrappedV(fmt, a); va_end(a); ImGui::PopStyleColor();
+}
+
 static void tab_network(void) {
   ImGui::TextWrapped("Jogue com amigos pela ZeroTier, Hamachi, Radmin VPN, Tailscale ou na mesma rede de casa: um PC hospeda "
                      "e os outros entram nele. No jogo: Mario Party > Todo o mundo.");
   toggle("Online ligado", "online", 0, "Ligar ou desligar vale ao reabrir o jogo.");
   static char host[64], nick[32]; static int role = -1;
-  if (role < 0) { snprintf(host, sizeof host, "%s", ini_value("online_host", "")); role = *host ? 1 : 0;
+  if (role < 0) { snprintf(host, sizeof host, "%s", ini_value("online_host", "")); role = !strcmp(host, "auto") ? 2 : *host ? 1 : 0;
+                  if (role == 2) *host = 0;
                   snprintf(nick, sizeof nick, "%s", ini_value("nickname", "Player")); }
   ImGui::SeparatorText("Jogadores na rede");
   { static char pn[16][32], pip[16][20]; static int ph[16]; static unsigned short pp[16];
@@ -241,6 +251,9 @@ static void tab_network(void) {
   if (ImGui::RadioButton("Eu hospedo", &role, 0)) { ini_set_apply("online_host", ""); if (iv("online", 0)) online_server_start(); }
   ImGui::SameLine();
   if (ImGui::RadioButton("Entro no PC de um amigo", &role, 1)) ini_set_apply("online_host", host);
+  ImGui::SameLine();
+  if (ImGui::RadioButton("Entro no host da rede", &role, 2)) { ini_set_apply("online_host", "auto"); lan_reach_check(); }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Entra sozinho no jogo que estiver hospedando nesta rede (o da lista acima), sem digitar IP.");
   if (role == 1 && ImGui::InputText("IP do host na rede virtual", host, sizeof host)) ini_set_apply("online_host", host);
   ImGui::SeparatorText("Apelido");
   if (ImGui::InputText("Nome no jogo", nick, sizeof nick)) ini_set_apply("nickname", *nick ? nick : "Player");
@@ -271,9 +284,25 @@ static void tab_network(void) {
   ImGui::TextColored(on ? ok : bad, on ? "Online ligado" : "Online desligado");
   if (role == 0) {
     ImGui::Text("Você hospeda. Seu IP na rede: %u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
-    ImGui::TextDisabled("O firewall precisa liberar este jogo nas redes públicas (a ZeroTier é Pública no Windows).");
+    int fw = lan_firewall_state();
+    if (fw == -2) lan_firewall_check();
+    if (fw == 1) ImGui::TextColored(ok, "Firewall do Windows: libera o jogo nas redes públicas (a ZeroTier é Pública)");
+    else if (fw < -1) ImGui::TextDisabled("Firewall do Windows: verificando...");
+    else {
+      colored_wrapped(bad, "%s", fw == 0 ? "Firewall do Windows: bloqueia o jogo nas redes públicas, e a ZeroTier é Pública. Os amigos não conectam."
+                                         : "Firewall do Windows: não consegui ler as regras.");
+      if (ImGui::Button("Liberar o jogo no firewall")) lan_firewall_fix();
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("O Windows pede permissão de administrador e troca as regras deste jogo por uma que libera todos os tipos de rede.");
+    }
   } else {
-    ImGui::TextColored(*host ? ok : bad, *host ? "Você entra no jogo de: %s" : "Escolha um host na lista ou digite o IP", host);
+    if (role == 2) ImGui::TextColored(ok, "Você entra no jogo de quem estiver hospedando nesta rede");
+    else ImGui::TextColored(*host ? ok : bad, *host ? "Você entra no jogo de: %s" : "Escolha um host na lista ou digite o IP", host);
+    char rip[20] = ""; unsigned short rp = 0; int rs = lan_reach_state(rip, &rp);
+    if (rs == 1) ImGui::TextColored(ok, "O servidor do host responde (%s:%u)", rip, rp);
+    else if (rs == 0 && strcmp(rip, "0.0.0.0")) colored_wrapped(bad, "O host (%s:%u) não responde: o jogo dele está aberto, com o online ligado e hospedando? O firewall dele libera redes públicas?", rip, rp);
+    else if (rs == 0) colored_wrapped(bad, "Nenhum host apareceu na rede: o jogo de quem hospeda está aberto, com o online ligado?");
+    else if (rs == -1) ImGui::TextDisabled("Testando a conexão com o host...");
+    if (rs != -1 && on && ImGui::Button("Testar conexão com o host")) lan_reach_check();
   }
 }
 

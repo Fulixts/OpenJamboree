@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-11-29. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-03. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -41,7 +41,7 @@ Last updated 2026-11-29. Keep this table current with every change (see `AGENTS.
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
-| Multiplayer between PCs | online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). **Not tested between two real PCs** nor with any VPN other than ZeroTier. Local wireless (ldn) is implemented but has never been seen in use by this game version |
+| Multiplayer between PCs | online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version |
 | Owner checks | M1-M10 and M12 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
@@ -476,7 +476,49 @@ there is no dump on the dev Mac. Nothing here has run with the game yet.
   are what lets the game's online mode run between PCs, since this game version has no local wireless mode.
 - `launcher/prepare.py` `BUILD_VERSION` 3, so existing installs rebuild with the online server and these fixes.
 
+### Bug 28: the Windows firewall can keep friends out (found by reading, not yet seen between two PCs)
+
+- **Evidence.** ZeroTier is a Public network on Windows (`Get-NetConnectionProfile` on the dev PC: "ZeroTier One
+  [<network id>]" Public). Windows' first-run prompt for a program that listens ticks private networks only unless
+  the player ticks public too, and then adds a block rule for public networks. On the dev PC the only rules for the
+  game are for the two dev copies (allowed on Private and Public, ticked by hand); a Recomp Launcher install at another
+  path had none. The one-PC test can't show this: traffic to the PC's own address never crosses the firewall.
+- **Cause.** The host's server (TCP 47443), STUN (UDP 3478), Pia's NAT check (UDP 10025/10125) and the lobby
+  (UDP 47450) all need traffic coming in on the virtual network.
+- **Fix.** When online starts, `lan.c` reads the firewall (`INetFwPolicy2`, read only) and logs whether this program may
+  receive on public networks (`online: the Windows firewall lets this game receive on public networks`, or `... blocks
+  this game ...`). The Rede tab shows it to the host and, when it is blocked, offers "Liberar o jogo no firewall":
+  Windows asks for permission (UAC), then PowerShell (script passed base64-encoded, so no path needs quoting) removes
+  this program's inbound rules and adds "OpenJamboree (online)", allowing every network type. Rules for every program
+  or for ports are not read.
+- **Checked** (2026-12-03, two copies on one PC): both dev copies, which have allow rules for both profiles, logged
+  that the firewall lets them in, within 20 ms of the start. The button itself has not been pressed (it raises the UAC
+  prompt). The command it runs was decoded from the exact string the runtime builds and run with `-WhatIf` against a
+  dev copy's path: it picks that program's two inbound rules (Windows' own "TCP/UDP Query User" pair) and would add
+  the new one.
+
+### Bug 29: two PCs with the same name were one online player
+
+- **Evidence.** `online_account_id` (`svc_core.c`) hashed the computer's name. Problem 5 in
+  `.agents/docs/online-network.md` shows what two players with one account id get: the server can't tell them apart
+  and matchmaking fails. Every Steam Deck is called `steamdeck` unless renamed, and many Linux installs keep the
+  distro's default name.
+- **Fix.** `online_user=` still wins; otherwise a random id is made once and kept in `<exe>_online/user`.
+- **Checked:** builds on Windows and passes a Linux compile check. Not yet run with the game: the two-copy run on
+  2026-12-03 never reached the online menu (both copies ran at 0.2-0.6 FPS while the PC's GPU was busy with another
+  game), and the id is only made when the game asks for its account there.
+
 ## 3. Features added
+
+- Joining without the host's IP: `online_host=auto` joins the game that announces it hosts in the lobby (with the port
+  it announces). Esc menu > Rede: "Entro no host da rede"; Recomp Launcher: the game's page, Online play (Off, I host,
+  Join the host on my network), through `config`/`settings` in `recomplauncher.json`. Linux and macOS have no Esc menu,
+  so this is their way in without editing the .ini. A joining game checks once, when online starts, that the host's
+  server answers (a TCP connect to its port, 3 s) and logs `online: the host's server at <ip>:<port> answers` or `no
+  answer ...`; the Rede tab shows the result and "Testar conexão com o host" checks again. Checked 2026-12-03 with two
+  copies on one PC: the joining copy found the host 2 s after it started and its check said the server answers; the
+  host logged the check as `reached the server and closed (a connection test)`. Matchmaking through `auto` was not
+  reached in that run (see bug 29).
 
 - `_work/playtest-build.ps1` builds the current Windows OpenGL checkout and updates `games/Recomp.exe` only
   after a successful compile. It stages the executable if the game is in use and keeps one rollback copy.
@@ -623,6 +665,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-03 | Online, two copies on one PC (background) | The joining copy, with `online_host=auto`, found the host 2 s after start and its connection test said the host's server answers; both copies logged that the Windows firewall lets them in. Both then ran at 0.2-0.6 FPS (the PC's GPU was busy with another game) and never reached the title in 180 s, so matchmaking and the new account id were not reached. Separately, certificates made by the same code on Linux (GCC 15.2) and Windows (GCC 16.2) were byte-identical (SHA-256 `af66c2d4...`), so a Linux friend trusts a Windows host. | auto join, connection test and firewall check work at start; matchmaking to rerun on a free PC (bugs 28, 29) |
 | 2026-11-28 | Rainbow Galleria, cold board entry | Baseline and updated background replays opened the board; the longest frame gap fell in this pair, with six gaps over 50 ms in both. | exact untile output and faster CPU routine verified; repeat board timing before attributing a change (bug 26) |
 | 2026-11-28 | Kamek's opening flyover | Matched background runs averaged 53.9 and 58.5 FPS over the sampled opening segment before and after the conversion change. | improvement measured (bug 24) |
 | 2026-11-28 | Hot-Air Balloon | The open destination prompt moved its confirm dot between bottom and right after a layout change. Mock pads exercised SDL3 layout selection, drift, the Switch override and detach/reattach. | background OpenGL and automated input checks passed. Physical controller handoff pending (bug 22) |
@@ -695,13 +738,22 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 13. macOS: the Esc menu on the SDL backend (the menu is Win32 + OpenGL), then F6 recording.
 14. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
     turn and in an active minigame. See `docs/handoff/fast-forward.md`.
-15. Multiplayer on two real PCs (bug 27): online over ZeroTier, then Hamachi/Radmin (broadcast) and Tailscale (no
+15. Multiplayer on two real PCs (bugs 27-29): the owner (Windows, hosting) and a friend on Linux over ZeroTier, both on
+    2.3.0 builds from this branch or later. Host log: `online: the Windows firewall lets this game receive ...`; friend
+    log: `online: online_host=auto joins the host at ...` and `online: the host's server at ... answers`. Then
+    Hamachi/Radmin (broadcast) and Tailscale (no
     broadcast, `lan_peers` on one side). Look for `lan: adapter ... (<kind>)` and, with `SWR_ONLINE_UDP=1`, Pia
     traffic between the two VPN addresses; grep both logs for `StationLeft`, `Disconnection Start` and
     `dns ... refused` (a name the game needs that the host doesn't answer). Also whether Pia ever sends a TURN
     Allocate (`STUN/TURN in` with a type other than Binding).
 16. Whether this game version uses local wireless (ldn:u) at all: browse every multiplayer menu and look for
     `lan: ldn state` in the log.
+17. The owner's friend could not build on Linux (2026-11-29) and the error was never seen: get the terminal output or
+    `SuperMarioPartyJamboree.log`, the distro, and whether he used the Recomp Launcher or `launcher/prepare.py`.
+18. Recomp Launcher listing of this fork (`docs/CATALOG_SUBMISSION.md`). Upstream (ZabianGaming/OpenJamboree, formerly
+    drewkellar) is listed since 2026-12-02: base game 1.1.0, Windows only, no online. The fork stays on update 2.3.0
+    (owner's decision, 2026-12-03); upstream's issue #24 says 2.4.0 is the only update a Switch can still download, so
+    only players who kept a 2.3.0 dump can build the fork.
 
 ## 9. Board coverage
 
