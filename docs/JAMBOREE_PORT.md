@@ -486,11 +486,13 @@ there is no dump on the dev Mac. Nothing here has run with the game yet.
 - **Cause.** The host's server (TCP 47443), STUN (UDP 3478), Pia's NAT check (UDP 10025/10125) and the lobby
   (UDP 47450) all need traffic coming in on the virtual network.
 - **Fix.** When online starts, `lan.c` reads the firewall (`INetFwPolicy2`, read only) and logs whether this program may
-  receive on public networks (`online: the Windows firewall lets this game receive on public networks`, or `... blocks
-  this game ...`). The Rede tab shows it to the host and, when it is blocked, offers "Liberar o jogo no firewall":
+  receive both TCP and UDP on public networks (`online: the Windows firewall lets this game receive on public
+  networks`, or `... blocks this game ...`). An allow rule for one protocol only, or limited to some ports, counts as
+  blocked, since the server is TCP and the lobby, STUN, NAT check and Pia are UDP. The Rede tab shows it to the host and, when it is blocked, offers "Liberar o jogo no firewall":
   Windows asks for permission (UAC), then PowerShell (script passed base64-encoded, so no path needs quoting) removes
   this program's inbound rules and adds "OpenJamboree (online)", allowing every network type. Rules for every program
-  or for ports are not read.
+  or for ports are not read. `launcher/prepare.py` `BUILD_VERSION` 4, so existing installs rebuild with this runtime
+  (an install kept on the old runtime would read `online_host=auto` as an invalid address).
 - **Checked** (2026-12-03, two copies on one PC): both dev copies, which have allow rules for both profiles, logged
   that the firewall lets them in, within 20 ms of the start. The button itself has not been pressed (it raises the UAC
   prompt). The command it runs was decoded from the exact string the runtime builds and run with `-WhatIf` against a

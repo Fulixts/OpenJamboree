@@ -933,9 +933,11 @@ void lan_reach_check(void){
 int lan_reach_state(char* ip, u16* port){ if(ip) ip_str(g_reach_ip,ip); if(port) *port=g_reach_port; return g_reach; }
 
 #ifdef _WIN32
-/* Windows firewall, read only: 1 = this program may receive on public networks (ZeroTier, Radmin and Hamachi are
-   public on Windows), 0 = not (Windows' own prompt allows private networks only unless public is ticked, and then
-   blocks public ones), -1 = unknown. Rules for every program or for ports are not looked at */
+/* Windows firewall, read only: 1 = this program may receive both TCP (the host's server) and UDP (lobby, STUN, NAT
+   check, Pia) on public networks (ZeroTier, Radmin and Hamachi are public on Windows), 0 = not, or only one of them
+   (Windows' own prompt allows private networks only unless public is ticked, and then blocks public ones), -1 =
+   unknown. Only this program's rules count; an allow rule limited to some ports doesn't. Rules for every program or
+   for ports alone are not looked at */
 #include <netfw.h>
 #include <oleauto.h>
 #include <shellapi.h>
@@ -950,7 +952,7 @@ static int firewall_public(void){
     VARIANT_BOOL on=VARIANT_TRUE, all=VARIANT_FALSE;
     pol->lpVtbl->get_FirewallEnabled(pol,NET_FW_PROFILE2_PUBLIC,&on); pol->lpVtbl->get_BlockAllInboundTraffic(pol,NET_FW_PROFILE2_PUBLIC,&all);
     if(!on) res=1; else if(all) res=0; else {
-      INetFwRules* rules=NULL; IUnknown* en=NULL; IEnumVARIANT* ev=NULL; int allow=0, block=0;
+      INetFwRules* rules=NULL; IUnknown* en=NULL; IEnumVARIANT* ev=NULL; int allow=0, block=0;   /* bit 1 TCP, bit 2 UDP */
       if(SUCCEEDED(pol->lpVtbl->get_Rules(pol,&rules)) && SUCCEEDED(rules->lpVtbl->get__NewEnum(rules,&en)) && SUCCEEDED(en->lpVtbl->QueryInterface(en,&k_iid_enumvar,(void**)&ev))){
         VARIANT v; ULONG got; VariantInit(&v);
         while(ev->lpVtbl->Next(ev,1,&v,&got)==S_OK){
@@ -958,12 +960,14 @@ static int firewall_public(void){
           if(v.vt==VT_DISPATCH && v.pdispVal && SUCCEEDED(v.pdispVal->lpVtbl->QueryInterface(v.pdispVal,&k_iid_fwrule,(void**)&r))){
             BSTR app=NULL; r->lpVtbl->get_ApplicationName(r,&app);
             if(app && !_wcsicmp(app,exe)){
-              VARIANT_BOOL ren=VARIANT_FALSE; NET_FW_RULE_DIRECTION dir=NET_FW_RULE_DIR_OUT; long prof=0; NET_FW_ACTION act=NET_FW_ACTION_ALLOW;
-              r->lpVtbl->get_Enabled(r,&ren); r->lpVtbl->get_Direction(r,&dir); r->lpVtbl->get_Profiles(r,&prof); r->lpVtbl->get_Action(r,&act);
-              if(ren && dir==NET_FW_RULE_DIR_IN && (prof&NET_FW_PROFILE2_PUBLIC)){ if(act==NET_FW_ACTION_BLOCK) block=1; else allow=1; } }
+              VARIANT_BOOL ren=VARIANT_FALSE; NET_FW_RULE_DIRECTION dir=NET_FW_RULE_DIR_OUT; long prof=0, proto=256; NET_FW_ACTION act=NET_FW_ACTION_ALLOW;
+              r->lpVtbl->get_Enabled(r,&ren); r->lpVtbl->get_Direction(r,&dir); r->lpVtbl->get_Profiles(r,&prof); r->lpVtbl->get_Action(r,&act); r->lpVtbl->get_Protocol(r,&proto);
+              int pb= proto==6? 1 : proto==17? 2 : proto==256? 3 : 0;   /* TCP, UDP, any (NET_FW_IP_PROTOCOL_*) */
+              BSTR lp=NULL; r->lpVtbl->get_LocalPorts(r,&lp); int anyport= !lp || !*lp || !wcscmp(lp,L"*"); if(lp) SysFreeString(lp);
+              if(ren && dir==NET_FW_RULE_DIR_IN && (prof&NET_FW_PROFILE2_PUBLIC)){ if(act==NET_FW_ACTION_BLOCK) block|=pb; else if(anyport) allow|=pb; } }
             if(app) SysFreeString(app); r->lpVtbl->Release(r); }
           VariantClear(&v); }
-        res= block? 0 : allow; }
+        res= block? 0 : allow==3; }
       if(ev) ev->lpVtbl->Release(ev); if(en) en->lpVtbl->Release(en); if(rules) rules->lpVtbl->Release(rules); }
     pol->lpVtbl->Release(pol); }
   if(SUCCEEDED(ci)) CoUninitialize();
