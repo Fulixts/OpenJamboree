@@ -42,7 +42,7 @@ Built on **SwitchRecomp by MZ Labs** (AGPL v3), with fixes for this game. See [`
 | Menus, Party Plaza hub, tutorial, balloon tour, mode list | works |
 | Boards | all seven load and play their first turn; Mega Wiggler's Tree Party plays further (minigame and back, autosave), 55-60 FPS. Full 10-turn parties not played through yet |
 | Minigames | 107 of 112 played to the results in Minigame Bay (the other 5 are locked on the test save) |
-| Online (ZeroTier, Hamachi, Radmin, Tailscale, LAN) | two copies on one PC play full online parties; not yet tried between two real PCs, on Linux or on macOS. The adapter is picked by itself; Tailscale/WireGuard need one friend's IP in `lan_peers=`. The Esc menu (Windows) lists players, joins a host, tests the connection and fixes the Windows firewall; on Linux/macOS use the Recomp Launcher's Online play setting, or online=1 and online_host=auto (or the host's IP) in the .ini |
+| Online (ZeroTier, Hamachi, Radmin, Tailscale, LAN) | two copies on one PC play full online parties; not yet tried between two real PCs, on Linux or on macOS. The adapter is picked by itself; Tailscale/WireGuard need one friend's IP in `lan_peers=`. The Esc menu (Windows and Linux) lists players, joins a host and tests the connection, and on Windows fixes the firewall; on macOS use the Recomp Launcher's Online play setting, or online=1 and online_host=auto (or the host's IP) in the .ini |
 | Fast-forward | F8 cycles 1x, 2x and 4x on OpenGL. Actual speed depends on the scene and hardware |
 | Motion minigames | play as one Joy-Con: press F9, then the right stick (IJKL) tilts and O shakes |
 | Dialogs, text, dice counters, character previews | render (they were clipped away before) |
@@ -80,7 +80,7 @@ python launcher/prepare.py --keys prod.keys --base <base game>.nsp --update <upd
 
 Already have `exefs/` and `romfs/` extracted? `python switchrecomp.py <that folder> --link` recompiles it directly.
 macOS (Apple Silicon): `brew install sdl3 cmake pkg-config mesa python3`, then the same two commands; the game is
-`games/SuperMarioPartyJamboree`. It builds but has not been played yet, and it has no Esc menu or F6 recording:
+`games/SuperMarioPartyJamboree`. It builds but has not been played yet, and it has no Esc menu or F6 recording yet:
 [`docs/MACOS.md`](docs/MACOS.md).
 
 Saves go to `games/<Game>_data/save/`. Controls and options: [`README.txt`](README.txt) (F1 in game shows the keys).

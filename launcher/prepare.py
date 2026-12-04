@@ -49,11 +49,20 @@ def stamp(*paths):
     return [[os.path.basename(p), os.path.getsize(p), int(os.path.getmtime(p))] for p in paths]
 
 
-def nsp_extract():
-    """the release ships tools/nsp_extract(.exe); a source checkout builds it once with the .NET SDK"""
+def nsp_extract_path():
+    """the release's extractor (tools/nsp_extract.exe on Windows, tools/nsp_extract/out/nsp_extract elsewhere, since
+    tools/nsp_extract is its source folder), or one built in a source checkout; None if there is none (CI checks this)"""
     exe = 'nsp_extract.exe' if os.name == 'nt' else 'nsp_extract'
     for p in (os.path.join(HERE, 'tools', exe), os.path.join(HERE, 'tools', 'nsp_extract', 'out', exe)):
         if os.path.isfile(p): return p
+    return None
+
+
+def nsp_extract():
+    """the release ships the extractor; a source checkout builds it once with the .NET SDK"""
+    p = nsp_extract_path()
+    if p: return p
+    exe = 'nsp_extract.exe' if os.name == 'nt' else 'nsp_extract'
     dotnet = shutil.which('dotnet')
     if not dotnet: fail('tools/%s is missing: use a release package, or install the .NET 10 SDK to build it' % exe)
     rid = 'win-x64' if os.name == 'nt' else 'osx-arm64' if sys.platform == 'darwin' else 'linux-x64'

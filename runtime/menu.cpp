@@ -1,16 +1,29 @@
 /* OpenJamboree in-game menu: Esc (or View+Menu on an Xbox pad) opens it over the game.
    Dear ImGui (MIT, runtime/imgui) drawn with its OpenGL 3 backend on the GL thread, right before SwapBuffers
-   (backend_win32.c: backend_gl_swap). The window thread and the game thread only push input events into a small
+   (backend_win32.c and backend_x11.c: backend_gl_swap). The window thread and the game thread only push input events into a small
    locked queue; everything ImGui runs on the GL thread. Settings go through ini_set_apply (main.c), the same path as
    editing the .ini, so the menu and the file always agree.
    While the menu is open the game gets no keyboard, mouse or pad input (backend_win32.c: UI_BLOCK). */
 #include "imgui/imgui.h"
 #include "imgui/imgui_impl_opengl3.h"
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <pthread.h>
+typedef long LONG;
+/* the window threads pass Windows key codes; backend_x11.c turns X11 keys into these */
+enum { VK_BACK = 0x08, VK_TAB = 0x09, VK_RETURN = 0x0D, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_ESCAPE = 0x1B,
+       VK_SPACE = 0x20, VK_PRIOR = 0x21, VK_NEXT = 0x22, VK_END = 0x23, VK_HOME = 0x24, VK_LEFT = 0x25, VK_UP = 0x26,
+       VK_RIGHT = 0x27, VK_DOWN = 0x28, VK_DELETE = 0x2E };
+#endif
 #include <GL/gl.h>
+#include <chrono>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef APIENTRY
+#define APIENTRY
+#endif
 
 extern "C" {
 const char* ini_value(const char* k, const char* def);
@@ -26,6 +39,8 @@ int lan_if_nobc(void);
 int lan_lobby_list(char nick[][32], char ip[][20], int* host, unsigned short* port, int max);
 void online_server_start(void);
 unsigned lan_ip(void);
+void* backend_gl_proc(const char* n);
+int plat_mkdir(const char* path);
 void lan_firewall_check(void);
 void lan_firewall_fix(void);
 int lan_firewall_state(void);
@@ -37,13 +52,24 @@ extern char g_exename[], g_exedir[];
 /* ---------------------------------------------------------------- input queue (any thread -> GL thread) */
 enum { EV_KEY, EV_CHAR, EV_MOUSE_POS, EV_MOUSE_BTN, EV_WHEEL, EV_PAD };
 struct Ev { int type, a, b; float f; };
-static Ev g_q[256]; static int g_qn; static SRWLOCK g_ql = SRWLOCK_INIT;
+static Ev g_q[256]; static int g_qn;
 static volatile LONG g_open, g_closing_esc;
+#ifdef _WIN32
+static SRWLOCK g_ql = SRWLOCK_INIT;
+static void q_lock(void) { AcquireSRWLockExclusive(&g_ql); }
+static void q_unlock(void) { ReleaseSRWLockExclusive(&g_ql); }
+static void set_open(LONG v) { InterlockedExchange(&g_open, v); }
+#else
+static pthread_mutex_t g_ql = PTHREAD_MUTEX_INITIALIZER;
+static void q_lock(void) { pthread_mutex_lock(&g_ql); }
+static void q_unlock(void) { pthread_mutex_unlock(&g_ql); }
+static void set_open(LONG v) { __atomic_store_n(&g_open, v, __ATOMIC_SEQ_CST); }
+#endif
 
 static void push(int type, int a, int b, float f) {
-  AcquireSRWLockExclusive(&g_ql);
+  q_lock();
   if (g_qn < 256) { g_q[g_qn].type = type; g_q[g_qn].a = a; g_q[g_qn].b = b; g_q[g_qn].f = f; g_qn++; }
-  ReleaseSRWLockExclusive(&g_ql);
+  q_unlock();
 }
 
 static ImGuiKey vk_to_key(int vk) {
@@ -59,7 +85,7 @@ static ImGuiKey vk_to_key(int vk) {
 }
 
 extern "C" int menu_is_open(void) { return g_open != 0; }
-extern "C" void menu_toggle(void) { InterlockedExchange(&g_open, !g_open); }
+extern "C" void menu_toggle(void) { set_open(!g_open); }
 /* window thread: keys while the menu is open (Esc closes it) */
 extern "C" void menu_key(int vk, int down) {
   if (vk == VK_ESCAPE) { if (down) menu_toggle(); return; }
@@ -114,9 +140,20 @@ static void setup(int h) {
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
   io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
   g_scale = h >= 2000 ? 2.0f : h >= 1400 ? 1.5f : h >= 1000 ? 1.25f : 1.0f;
-  /* Segoe UI from Windows (Latin-1: accents for Portuguese), the built-in font if it is missing */
-  char font[MAX_PATH]; GetWindowsDirectoryA(font, MAX_PATH); strcat(font, "\\Fonts\\segoeui.ttf");
-  if (GetFileAttributesA(font) != INVALID_FILE_ATTRIBUTES) io.Fonts->AddFontFromFileTTF(font, 19.0f * g_scale);
+  /* Segoe UI from Windows, else a common Linux sans font (Latin-1: accents for Portuguese), else the built-in font */
+  char font[512] = "";
+#ifdef _WIN32
+  GetWindowsDirectoryA(font, MAX_PATH); strcat(font, "\\Fonts\\segoeui.ttf");
+  if (GetFileAttributesA(font) == INVALID_FILE_ATTRIBUTES) *font = 0;
+#else
+  static const char* const fonts[] = {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/google-noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf", "/usr/share/fonts/TTF/LiberationSans-Regular.ttf"};
+  for (const char* f : fonts) { FILE* t = fopen(f, "rb"); if (t) { fclose(t); snprintf(font, sizeof font, "%s", f); break; } }
+#endif
+  if (*font) io.Fonts->AddFontFromFileTTF(font, 19.0f * g_scale);
   else { ImFontConfig c; c.SizePixels = 13.0f * g_scale; io.Fonts->AddFontDefault(&c); }
   ImGui::StyleColorsDark();
   ImGuiStyle& st = ImGui::GetStyle();
@@ -136,7 +173,7 @@ static void setup(int h) {
 
 static void drain(void) {
   ImGuiIO& io = ImGui::GetIO();
-  AcquireSRWLockExclusive(&g_ql);
+  q_lock();
   for (int i = 0; i < g_qn; i++) {
     Ev& e = g_q[i];
     switch (e.type) {
@@ -154,16 +191,16 @@ static void drain(void) {
         unsigned now = (unsigned)e.a, was = (unsigned)e.b;
         for (auto& m : map) if ((now ^ was) & m.bit) io.AddKeyEvent(m.key, (now & m.bit) != 0);
         /* B on the pad closes the menu like Esc, when nothing inside wants it */
-        if ((now & 0x2000) && !(was & 0x2000) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) InterlockedExchange(&g_open, 0);
+        if ((now & 0x2000) && !(was & 0x2000) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) set_open(0);
         break; }
     }
   }
   g_qn = 0;
-  ReleaseSRWLockExclusive(&g_ql);
+  q_unlock();
 }
 
 static void tab_game(void) {
-  if (ImGui::Button("Continuar jogando", ImVec2(-1, 0))) InterlockedExchange(&g_open, 0);
+  if (ImGui::Button("Continuar jogando", ImVec2(-1, 0))) set_open(0);
   ImGui::Spacing();
   bool fs = backend_is_fullscreen() != 0;
   if (ImGui::Checkbox("Tela cheia", &fs)) { backend_request_fullscreen(fs ? 1 : 0); seti("fullscreen", fs ? 1 : 0); }
@@ -284,6 +321,7 @@ static void tab_network(void) {
   ImGui::TextColored(on ? ok : bad, on ? "Online ligado" : "Online desligado");
   if (role == 0) {
     ImGui::Text("Você hospeda. Seu IP na rede: %u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+#ifdef _WIN32
     int fw = lan_firewall_state();
     if (fw == -2) lan_firewall_check();
     if (fw == 1) ImGui::TextColored(ok, "Firewall do Windows: libera o jogo nas redes públicas (a ZeroTier é Pública)");
@@ -294,6 +332,9 @@ static void tab_network(void) {
       if (ImGui::Button("Liberar o jogo no firewall")) lan_firewall_fix();
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("O Windows pede permissão de administrador e troca as regras deste jogo por uma que libera todos os tipos de rede.");
     }
+#else
+    ImGui::TextDisabled("Com firewall ligado (ufw, firewalld), libere o jogo ou as portas TCP 47443 e UDP 3478, 10025, 10125 e 47450.");
+#endif
   } else {
     if (role == 2) ImGui::TextColored(ok, "Você entra no jogo de quem estiver hospedando nesta rede");
     else ImGui::TextColored(*host ? ok : bad, *host ? "Você entra no jogo de: %s" : "Escolha um host na lista ou digite o IP", host);
@@ -306,6 +347,8 @@ static void tab_network(void) {
   }
 }
 
+static void tab_body(void (*fn)(void), float footer) { ImGui::BeginChild("body", ImVec2(0, -footer)); fn(); ImGui::EndChild(); }
+
 static void tab_about(void) {
   ImGui::TextWrapped("OpenJamboree: Super Mario Party Jamboree recompilado para PC a partir da sua própria cópia do jogo.");
   ImGui::Spacing();
@@ -313,7 +356,23 @@ static void tab_about(void) {
   ImGui::TextWrapped("Nenhum arquivo do jogo, chave ou firmware vem junto: tudo sai do seu dump.");
 }
 
+/* SWR_MENU_TEST=<tab> (jogo, graficos, audio, controles, rede, sobre): tests open the menu on that tab and, 60 frames
+   later, save what the window shows to captures/menu_<tab>.ppm (works with SWR_BACKGROUND=1, where nothing is on screen) */
+static char g_test_tab[32]; static int g_test_frames = -1;
+static int tab_flags(const char* name) { return g_test_frames >= 0 && g_test_frames < 3 && !strcmp(g_test_tab, name) ? ImGuiTabItemFlags_SetSelected : 0; }
+static void test_shot(int w, int h) {
+  if (g_test_frames < 0 || ++g_test_frames != 60) return;
+  unsigned char* px = (unsigned char*)malloc((size_t)w * h * 3); if (!px) return;
+  glPixelStorei(GL_PACK_ALIGNMENT, 1); glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, px);
+  char p[96]; plat_mkdir("captures"); snprintf(p, sizeof p, "captures/menu_%s.ppm", g_test_tab);
+  FILE* f = fopen(p, "wb");
+  if (f) { fprintf(f, "P6\n%d %d\n255\n", w, h); for (int y = h - 1; y >= 0; y--) fwrite(px + (size_t)y * w * 3, 1, (size_t)w * 3, f); fclose(f); }
+  free(px);
+}
+
 extern "C" void menu_draw_gl(void) {
+  if (g_test_frames < 0 && !g_test_tab[0]) { const char* e = getenv("SWR_MENU_TEST"); snprintf(g_test_tab, sizeof g_test_tab, "%s", e && *e ? e : "-");
+    if (e && *e) { g_test_frames = 0; set_open(1); } }
   if (!g_open && !g_ready) return;
   int w, h; backend_window_size(&w, &h);
   if (!g_ready) setup(h);
@@ -321,9 +380,9 @@ extern "C" void menu_draw_gl(void) {
   if (!g_open) return;
   ImGuiIO& io = ImGui::GetIO();
   io.DisplaySize = ImVec2((float)w, (float)h);
-  static LARGE_INTEGER fq, last; if (!fq.QuadPart) QueryPerformanceFrequency(&fq);
-  LARGE_INTEGER now; QueryPerformanceCounter(&now);
-  io.DeltaTime = last.QuadPart ? (float)(now.QuadPart - last.QuadPart) / fq.QuadPart : 1.0f / 60; if (io.DeltaTime <= 0) io.DeltaTime = 1.0f / 60; last = now;
+  static std::chrono::steady_clock::time_point last; static bool have_last; auto now = std::chrono::steady_clock::now();
+  io.DeltaTime = have_last ? std::chrono::duration<float>(now - last).count() : 1.0f / 60; if (io.DeltaTime <= 0) io.DeltaTime = 1.0f / 60;
+  last = now; have_last = true;
 
   ImGui_ImplOpenGL3_NewFrame();
   ImGui::NewFrame();
@@ -333,13 +392,15 @@ extern "C" void menu_draw_gl(void) {
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
   ImGui::SetNextWindowSize(size, ImGuiCond_Always);
   ImGui::Begin("OpenJamboree", NULL, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
+  /* the tab's content scrolls above the "Sair do jogo" row instead of running under it */
+  float footer = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 2;
   if (ImGui::BeginTabBar("tabs")) {
-    if (ImGui::BeginTabItem("Jogo")) { tab_game(); ImGui::EndTabItem(); }
-    if (ImGui::BeginTabItem("Gráficos")) { tab_graphics(); ImGui::EndTabItem(); }
-    if (ImGui::BeginTabItem("Áudio")) { tab_audio(); ImGui::EndTabItem(); }
-    if (ImGui::BeginTabItem("Controles")) { tab_controls(); ImGui::EndTabItem(); }
-    if (ImGui::BeginTabItem("Rede")) { tab_network(); ImGui::EndTabItem(); }
-    if (ImGui::BeginTabItem("Sobre")) { tab_about(); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Jogo", NULL, tab_flags("jogo"))) { tab_body(tab_game, footer); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Gráficos", NULL, tab_flags("graficos"))) { tab_body(tab_graphics, footer); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Áudio", NULL, tab_flags("audio"))) { tab_body(tab_audio, footer); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Controles", NULL, tab_flags("controles"))) { tab_body(tab_controls, footer); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Rede", NULL, tab_flags("rede"))) { tab_body(tab_network, footer); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Sobre", NULL, tab_flags("sobre"))) { tab_body(tab_about, footer); ImGui::EndTabItem(); }
     ImGui::EndTabBar();
   }
   ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetFrameHeight() - ImGui::GetStyle().WindowPadding.y);
@@ -356,8 +417,9 @@ extern "C" void menu_draw_gl(void) {
 
   /* draw on the window's own framebuffer, over the finished game frame */
   typedef void (APIENTRY *BindFB)(unsigned, unsigned);
-  static BindFB bind = (BindFB)wglGetProcAddress("glBindFramebuffer");
+  static BindFB bind = (BindFB)backend_gl_proc("glBindFramebuffer");
   if (bind) bind(0x8D40 /* GL_FRAMEBUFFER */, 0);
   glViewport(0, 0, w, h);
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+  test_shot(w, h);
 }

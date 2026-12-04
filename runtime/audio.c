@@ -79,7 +79,9 @@ typedef struct { int freq; u16 format; u8 channels,silence; u16 samples,padding;
 static void* sdl_lib; static u32 device;
 static struct { int(*init)(u32); u32(*open)(const char*,int,const AudioSpec*,AudioSpec*,int); void(*pause)(u32,int); int(*queue)(u32,const void*,u32); u32(*queued)(u32); void(*close)(u32); const char*(*error)(void); } sdl;
 static void device_close(void){ if(device) sdl.close(device); device=0; }
-static int host_open(void){ sdl_lib=dlopen("libSDL2-2.0.so.0",RTLD_NOW|RTLD_LOCAL); if(!sdl_lib) sdl_lib=dlopen("libSDL2.so",RTLD_NOW|RTLD_LOCAL); if(!sdl_lib){ WARN("audio: SDL2 not available\n"); return 0; }
+static int host_open(void){ sdl_lib=dlopen("libSDL2-2.0.so.0",RTLD_NOW|RTLD_LOCAL); if(!sdl_lib) sdl_lib=dlopen("libSDL2.so",RTLD_NOW|RTLD_LOCAL);
+  if(!sdl_lib){ char p[1200]; snprintf(p,sizeof p,"%s../lib/libSDL2-2.0.so.0",g_exedir); sdl_lib=dlopen(p,RTLD_NOW|RTLD_LOCAL); }   /* the package's lib/ */
+  if(!sdl_lib){ WARN("audio: SDL2 not available\n"); return 0; }
 #define SYM(field,name) do{*(void**)(&sdl.field)=dlsym(sdl_lib,name);if(!sdl.field)return 0;}while(0)
   SYM(init,"SDL_InitSubSystem"); SYM(open,"SDL_OpenAudioDevice"); SYM(pause,"SDL_PauseAudioDevice"); SYM(queue,"SDL_QueueAudio"); SYM(queued,"SDL_GetQueuedAudioSize"); SYM(close,"SDL_CloseAudioDevice"); SYM(error,"SDL_GetError");
 #undef SYM

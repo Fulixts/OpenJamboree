@@ -139,11 +139,11 @@ that allows every network type. Only rules for this program are read, not rules 
 
 1. Both PCs join the same ZeroTier network; note the host's ZeroTier IP.
 2. Host: `online=1`, `online_host=` (empty). Friend: `online=1`, `online_host=<host ZeroTier IP>`.
-   On Windows the Esc menu's **Rede** tab sets these (online on/off, "Eu hospedo" / "Entro no PC de um amigo" with
+   On Windows and Linux the Esc menu's **Rede** tab sets these (online on/off, "Eu hospedo" / "Entro no PC de um amigo" with
    the host's IP, the adapter, the nickname). Its **Jogadores na rede** list shows every game with online=1 on the
    network (the lobby: each game broadcasts its nickname and whether it hosts every 2 s on UDP 47450); "Entrar" next
-   to a host sets `online_host` to it. Choosing "Eu hospedo" with the game open starts the server at once. The menu
-   is Windows-only: on Linux edit the .ini (the Linux game still announces itself in the lobby).
+   to a host sets `online_host` to it. Choosing "Eu hospedo" with the game open starts the server at once. macOS has
+   no menu yet: edit the .ini there (the game still announces itself in the lobby).
 3. Both: `lan_interface=<own ZeroTier IP>` if the PC has more than one adapter; `nickname=<name>` (default
    `Player`) is the name the other players see.
 4. Certificates: none to copy. Every build makes the same ones (see Certificates).
@@ -154,8 +154,8 @@ that allows every network type. Only rules for this program are read, not rules 
 6. In the game: Mario Party > Todo o mundo on both PCs within the host's `online_search_wait` (120 s).
 
 Joining without typing the IP: `online_host=auto` (Esc menu "Entro no host da rede", Recomp Launcher "Online play >
-Join the host on my network") joins the game that announces it hosts in the lobby; on Linux and macOS, which have no
-Esc menu, this or the launcher setting is the way in. A joining game checks once, when online starts, that the host's
+Join the host on my network") joins the game that announces it hosts in the lobby; on macOS, which has no Esc menu,
+this or the launcher setting is the way in. A joining game checks once, when online starts, that the host's
 server answers (TCP connect to its port, 3 s): `online: the host's server at <ip>:<port> answers`, or `no answer ...`
 (the host's game isn't hosting, or its firewall drops the network). The Rede tab shows it, and "Testar conexão com o
 host" checks again. The host logs each check as one connection that closes before TLS.
