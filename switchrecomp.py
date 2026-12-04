@@ -344,7 +344,7 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
         # static on Linux too, so the runtime doesn't depend on the libstdc++ version of the distro
         cmd += ['-lstdc++'] if target_win else ['-lc++'] if MAC else ['-Wl,-Bstatic', '-lstdc++', '-Wl,-Bdynamic', '-static-libgcc']
     if target_win:
-        cmd += ['-static', '-lws2_32', '-liphlpapi', '-lgdi32', '-lwinmm', '-luser32', '-lopengl32', '-lcomdlg32', '-lshell32', '-mwindows' if backend == 'win32' else '-mconsole']
+        cmd += ['-static', '-lws2_32', '-liphlpapi', '-lgdi32', '-lwinmm', '-luser32', '-lopengl32', '-lcomdlg32', '-lshell32', '-lole32', '-loleaut32', '-mwindows' if backend == 'win32' else '-mconsole']
         if backend == 'win32': cmd += ['-lmfplat', '-lmfreadwrite', '-lmfuuid', '-lole32']
     elif MAC:
         # executables export their globals by default on macOS, so the game module finds the runtime without -rdynamic

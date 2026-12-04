@@ -81,7 +81,9 @@ A wildcard covers one label only (`*.nintendo.net` does not cover `gamesync.npln
 **Made automatically, the same on every build** (`online_certs_ensure` in `runtime/online.c`, run when the online
 mode starts): an RSA-2048 CA and a server certificate with the names above, generated with Mbed TLS from a fixed
 public seed, written to `<exe>_online/` (`ca.der`, `leaf.pem`, `leaf.key`, stamp `gen1`). Two builds make
-byte-identical files, so nothing goes from the host to the friends. Older hand-made files are replaced once (no
+byte-identical files, so nothing goes from the host to the friends; that holds across systems too (checked
+2026-12-03: the same code on Linux with GCC 15.2 and on Windows with GCC 16.2 made the same `ca.der`, SHA-256
+`af66c2d4...`). Older hand-made files are replaced once (no
 `gen1` stamp). Builds without the TLS library (`online_stub.c`) cannot make them.
 
 Risk, accepted by the owner (2026-11-29): the CA key is the same for everyone who builds OpenJamboree, so anyone on
@@ -104,10 +106,10 @@ Remove one only after a two-player test passes without it.
 | Key | Default | Meaning |
 |---|---|---|
 | `online` | `0` | `1` = the online mode is available (and this PC hosts if `online_host` is empty). |
-| `online_host` | empty | The host's address (its ZeroTier/LAN IP). Empty on the host itself. |
+| `online_host` | empty | The host's address (its ZeroTier/LAN IP). Empty on the host itself. `auto`: the game that announces it hosts in the lobby, with the port it announces (Esc menu "Entro no host da rede", Recomp Launcher "Join the host on my network"). |
 | `online_port` | `47443` | TCP port of the built-in server (the game's 443 is redirected to it). |
 | `online_stun_port` | `3478` | UDP port of the STUN responder. |
-| `online_user` | computer name | Picks this PC's account id (needed when two copies run on one PC). |
+| `online_user` | a random id kept in `<exe>_online/user` | Picks this game's account id. Each install makes its own the first time it goes online (bug 29: the computer's name made two Steam Decks one player). |
 | `nickname` | `Player` | The name other players see (the account profile's nickname, up to 31 bytes). |
 | `online_delay` | `60` | Seconds before nifm reports internet requests as accepted (`0` in tests). |
 | `online_match_size` | `4` | Players per room. |
@@ -128,6 +130,11 @@ Remove one only after a two-player test passes without it.
 - UDP 47450 (every player): the lobby announcements.
 - The UDP ports Pia uses between players (to be confirmed once players connect).
 
+The game checks the firewall itself when online starts (bug 28): the log says `online: the Windows firewall lets this
+game receive on public networks` or `... blocks this game ...`, and the Rede tab shows it to the host with a button,
+"Liberar o jogo no firewall", that asks Windows for permission and replaces this program's inbound rules with one
+that allows every network type. Only rules for this program are read, not rules for every program or for ports.
+
 ## Two PCs over ZeroTier
 
 1. Both PCs join the same ZeroTier network; note the host's ZeroTier IP.
@@ -145,6 +152,13 @@ Remove one only after a two-player test passes without it.
    network Private). On Linux nothing is needed unless a firewall (ufw/firewalld) is on; then allow the ZeroTier
    interface.
 6. In the game: Mario Party > Todo o mundo on both PCs within the host's `online_search_wait` (120 s).
+
+Joining without typing the IP: `online_host=auto` (Esc menu "Entro no host da rede", Recomp Launcher "Online play >
+Join the host on my network") joins the game that announces it hosts in the lobby; on Linux and macOS, which have no
+Esc menu, this or the launcher setting is the way in. A joining game checks once, when online starts, that the host's
+server answers (TCP connect to its port, 3 s): `online: the host's server at <ip>:<port> answers`, or `no answer ...`
+(the host's game isn't hosting, or its firewall drops the network). The Rede tab shows it, and "Testar conexão com o
+host" checks again. The host logs each check as one connection that closes before TLS.
 
 Verified on one PC with two copies on the ZeroTier IP (2026-11-28): two 25-minute runs with `_work/mash.ps1`
 playing both copies went through several rounds and minigames without a disconnect. Once the game showed

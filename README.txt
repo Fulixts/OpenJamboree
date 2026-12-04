@@ -105,8 +105,10 @@ notice) that the recompiler and every recompiled game show when they start.
     volume=100             game volume, 0 .. 100 (also a slider in the Esc menu)
     online=0               1 = online play over ZeroTier, Hamachi, Radmin VPN, Tailscale or the home network
                            (Mario Party > Todo o mundo); takes effect on restart. No server: one PC hosts
-    online_host=           empty = this PC hosts; else the host's IP on that network. The Esc menu's Rede tab lists
-                           the players on the network and fills this with "Entrar" next to a host
+    online_host=           empty = this PC hosts; auto = join the game that hosts on this network; else the host's
+                           IP on that network. The Esc menu's Rede tab lists the players on the network and fills
+                           this with "Entrar" next to a host. If friends can't connect, the Rede tab says whether the
+                           host answers and has a button that lets the game through the Windows firewall
     nickname=Player        the name the other players see
     lan_interface=         the adapter's IP; empty = found by itself (the network that reaches the host)
     lan_peers=             friends' IPs, comma separated: only on Tailscale/WireGuard (no broadcast), one side is enough

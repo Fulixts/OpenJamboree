@@ -32,6 +32,19 @@
   "start": {
     "program": ["games/SuperMarioPartyJamboree.exe", "games/SuperMarioPartyJamboree"]
   },
+  "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{install}/games/SuperMarioPartyJamboree.ini" }] }],
+  "settings": [
+    {
+      "id": "online", "label": "Online play", "group": "Online",
+      "help": "One PC hosts and the others join it over ZeroTier, Hamachi, Radmin VPN or the same home network. In the game: Mario Party, online.",
+      "choices": [
+        { "label": "Off", "set": { "LAN/online": "0" } },
+        { "label": "I host", "set": { "LAN/online": "1", "LAN/online_host": "" } },
+        { "label": "Join the host on my network", "set": { "LAN/online": "1", "LAN/online_host": "auto" } }
+      ],
+      "defaults": { "LAN/online": "0", "LAN/online_host": "" }
+    }
+  ],
   "folders": {
     "game": [{ "path": "{install}/games" }],
     "logs": [{ "path": "{install}/games" }],

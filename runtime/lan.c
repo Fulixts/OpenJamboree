@@ -837,14 +837,19 @@ int lan_menu_ifaces(char labels[][128], char ips[][20], int max){
    Nintendo's servers for everyone on the ZeroTier network. Nothing else is looked up: the game never reaches a server
    outside the players' own PCs (a numeric address is used as is, any other name is "not found"). answers use the
    packed addrinfo of the real service: big-endian header 0xBEEFCAFE, then the address as Ryujinx writes it */
+static u32 lobby_host(u16* port);
+void lan_firewall_check(void); void lan_reach_check(void);
+static int host_auto(void){ return !strcmp(ini_value("online_host",""),"auto"); }
 u32 online_host_ip(void){
   const char* host=ini_value("online_host","");
   if(!*host){ u32 local=lan_ip(); return local? local : 0x7F000001u; }
+  if(host_auto()) return lobby_host(NULL);   /* online_host=auto: the game that hosts on this network (lobby) */
   struct in_addr addr;
   return inet_pton(AF_INET,host,&addr)==1? ntohl(addr.s_addr) : 0;
 }
 int online_is_host(void){
   if(!*ini_value("online_host","")) return 1;
+  if(host_auto()) return 0;
   u32 host=online_host_ip();
   if(!host){ LOG("online: invalid online_host IPv4 address\n"); return 0; }
   return host==lan_ip();
@@ -884,7 +889,8 @@ static void lobby_thread(void* arg){ (void)arg;
 void lan_lobby_start(void){
   static int started; if(started) return; started=1;
   net_startup(); need_if(); pm_init(&g_loblk); g_lobid=(u32)(plat_ns()^(u64)rand()<<16)|1u;
-  plat_thread(lobby_thread,NULL,1<<16); }
+  plat_thread(lobby_thread,NULL,1<<16);
+  lan_firewall_check(); lan_reach_check(); }
 /* players seen in the last 6 s; ip as text */
 int lan_lobby_list(char nick[][32], char ip[][20], int* host, u16* port, int max){
   if(!g_lobid) return 0;   /* lobby not started (online=0) */
@@ -892,8 +898,119 @@ int lan_lobby_list(char nick[][32], char ip[][20], int* host, u16* port, int max
   for(int i=0;i<16 && n<max;i++) if(g_lob[i].seen && now-g_lob[i].seen<6000000000ull){
     snprintf(nick[n],32,"%s",g_lob[i].nick); ip_str(g_lob[i].ip,ip[n]); host[n]=g_lob[i].host; port[n]=g_lob[i].port; n++; }
   pm_unlock(&g_loblk); return n; }
+/* online_host=auto: the first game on this network that says it hosts, and its server port */
+static u32 lobby_host(u16* port){
+  if(!g_lobid) return 0;
+  u32 ip=0; u64 now=plat_ns(); pm_lock(&g_loblk);
+  for(int i=0;i<16 && !ip;i++) if(g_lob[i].seen && g_lob[i].host && now-g_lob[i].seen<6000000000ull){ ip=g_lob[i].ip; if(port) *port=g_lob[i].port; }
+  pm_unlock(&g_loblk);
+  static u32 said; if(ip && ip!=said){ said=ip; char t[20]; ip_str(ip,t); LOG("online: online_host=auto joins the host at %s\n",t); }
+  return ip; }
+
+/* the friend's check that the host's server answers: a TCP connect to its port, 3 s. No answer means the host's game
+   isn't open with online on and hosting, or the host's firewall drops this network. -1 checking, 0 no answer, 1 ok */
+static volatile int g_reach=-2; static volatile u32 g_reach_ip; static volatile u16 g_reach_port;
+static void reach_thread(void* arg){ (void)arg;
+  u32 ip=0; for(int i=0;i<20 && !(ip=online_host_ip());i++) plat_sleep_ms(500);   /* auto: wait for the lobby */
+  u16 port=online_port(); int ok=0;
+  if(ip){ SOCKET s=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
+    if(s!=INVALID_SOCKET){ sock_nonblock(s,1);
+      struct sockaddr_in a={0}; a.sin_family=AF_INET; a.sin_port=htons(port); a.sin_addr.s_addr=htonl(ip);
+      connect(s,(struct sockaddr*)&a,sizeof a);
+      fd_set ws,es; FD_ZERO(&ws); FD_ZERO(&es); FD_SET(s,&ws); FD_SET(s,&es); struct timeval tv={3,0};
+      if(select((int)s+1,NULL,&ws,&es,&tv)>0 && FD_ISSET(s,&ws)){ int e=0; socklen_t el=sizeof e; getsockopt(s,SOL_SOCKET,SO_ERROR,(char*)&e,&el); ok=!e; }
+      CLOSESOCK(s); } }
+  char t[20]; ip_str(ip,t);
+  if(!ip) LOG("online: no host found on the network (online_host=%s): is the host's game open with online on?\n",ini_value("online_host",""));
+  else if(ok) LOG("online: the host's server at %s:%u answers\n",t,port);
+  else LOG("online: no answer from the host's server at %s:%u in 3 s: the host's game must be open with online on and hosting, "
+           "and the host's firewall must allow the game on public networks (ZeroTier, Radmin and Hamachi are public on Windows)\n",t,port);
+  g_reach_ip=ip; g_reach_port=port; __atomic_store_n(&g_reach,ok,__ATOMIC_RELEASE); }
+/* a joining player's game checks once when online starts; the Esc menu checks again on request */
+void lan_reach_check(void){
+  if(online_is_host() || __atomic_load_n(&g_reach,__ATOMIC_ACQUIRE)==-1) return;
+  g_reach=-1; plat_thread(reach_thread,NULL,1<<16); }
+int lan_reach_state(char* ip, u16* port){ if(ip) ip_str(g_reach_ip,ip); if(port) *port=g_reach_port; return g_reach; }
+
+#ifdef _WIN32
+/* Windows firewall, read only: 1 = this program may receive both TCP (the host's server) and UDP (lobby, STUN, NAT
+   check, Pia) on public networks (ZeroTier, Radmin and Hamachi are public on Windows), 0 = not, or only one of them
+   (Windows' own prompt allows private networks only unless public is ticked, and then blocks public ones), -1 =
+   unknown. Only this program's rules count; an allow rule limited to some ports doesn't. Rules for every program or
+   for ports alone are not looked at */
+#include <netfw.h>
+#include <oleauto.h>
+#include <shellapi.h>
+static const GUID k_clsid_fwpol={0xe2b3c97f,0x6ae1,0x41ac,{0x81,0x7a,0xf6,0xf9,0x21,0x66,0xd7,0xdd}};
+static const GUID k_iid_fwpol={0x98325047,0xc671,0x4174,{0x8d,0x81,0xde,0xfc,0xd3,0xf0,0x31,0x86}};
+static const GUID k_iid_fwrule={0xaf230d27,0xbaba,0x4e42,{0xac,0xed,0xf5,0x24,0xf2,0x2c,0xfc,0xe2}};
+static const GUID k_iid_enumvar={0x00020404,0x0000,0x0000,{0xc0,0x00,0x00,0x00,0x00,0x00,0x00,0x46}};
+static int firewall_public(void){
+  wchar_t exe[1024]; if(!GetModuleFileNameW(NULL,exe,1024)) return -1;
+  int res=-1; HRESULT ci=CoInitializeEx(NULL,COINIT_MULTITHREADED); INetFwPolicy2* pol=NULL;
+  if(SUCCEEDED(CoCreateInstance(&k_clsid_fwpol,NULL,CLSCTX_INPROC_SERVER,&k_iid_fwpol,(void**)&pol))){
+    VARIANT_BOOL on=VARIANT_TRUE, all=VARIANT_FALSE;
+    pol->lpVtbl->get_FirewallEnabled(pol,NET_FW_PROFILE2_PUBLIC,&on); pol->lpVtbl->get_BlockAllInboundTraffic(pol,NET_FW_PROFILE2_PUBLIC,&all);
+    if(!on) res=1; else if(all) res=0; else {
+      INetFwRules* rules=NULL; IUnknown* en=NULL; IEnumVARIANT* ev=NULL; int allow=0, block=0;   /* bit 1 TCP, bit 2 UDP */
+      if(SUCCEEDED(pol->lpVtbl->get_Rules(pol,&rules)) && SUCCEEDED(rules->lpVtbl->get__NewEnum(rules,&en)) && SUCCEEDED(en->lpVtbl->QueryInterface(en,&k_iid_enumvar,(void**)&ev))){
+        VARIANT v; ULONG got; VariantInit(&v);
+        while(ev->lpVtbl->Next(ev,1,&v,&got)==S_OK){
+          INetFwRule* r=NULL;
+          if(v.vt==VT_DISPATCH && v.pdispVal && SUCCEEDED(v.pdispVal->lpVtbl->QueryInterface(v.pdispVal,&k_iid_fwrule,(void**)&r))){
+            BSTR app=NULL; r->lpVtbl->get_ApplicationName(r,&app);
+            if(app && !_wcsicmp(app,exe)){
+              VARIANT_BOOL ren=VARIANT_FALSE; NET_FW_RULE_DIRECTION dir=NET_FW_RULE_DIR_OUT; long prof=0, proto=256; NET_FW_ACTION act=NET_FW_ACTION_ALLOW;
+              r->lpVtbl->get_Enabled(r,&ren); r->lpVtbl->get_Direction(r,&dir); r->lpVtbl->get_Profiles(r,&prof); r->lpVtbl->get_Action(r,&act); r->lpVtbl->get_Protocol(r,&proto);
+              int pb= proto==6? 1 : proto==17? 2 : proto==256? 3 : 0;   /* TCP, UDP, any (NET_FW_IP_PROTOCOL_*) */
+              BSTR lp=NULL; r->lpVtbl->get_LocalPorts(r,&lp); int anyport= !lp || !*lp || !wcscmp(lp,L"*"); if(lp) SysFreeString(lp);
+              if(ren && dir==NET_FW_RULE_DIR_IN && (prof&NET_FW_PROFILE2_PUBLIC)){ if(act==NET_FW_ACTION_BLOCK) block|=pb; else if(anyport) allow|=pb; } }
+            if(app) SysFreeString(app); r->lpVtbl->Release(r); }
+          VariantClear(&v); }
+        res= block? 0 : allow==3; }
+      if(ev) ev->lpVtbl->Release(ev); if(en) en->lpVtbl->Release(en); if(rules) rules->lpVtbl->Release(rules); }
+    pol->lpVtbl->Release(pol); }
+  if(SUCCEEDED(ci)) CoUninitialize();
+  return res; }
+static volatile int g_fw=-2;   /* -2 not checked, -3 checking, else firewall_public() */
+static void fw_log(int r){
+  if(r==1) LOG("online: the Windows firewall lets this game receive on public networks\n");
+  else if(!r) LOG("online: the Windows firewall blocks this game on public networks (ZeroTier, Radmin and Hamachi are public): friends "
+                  "can't reach this PC. The Esc menu's Rede tab has a button that allows it\n");
+  else LOG("online: could not read the Windows firewall rules\n"); }
+static void fw_thread(void* arg){ int r=firewall_public(); fw_log(r); __atomic_store_n(&g_fw,r,__ATOMIC_RELEASE); (void)arg; }
+/* the Rede tab's button: Windows asks for permission (UAC), then this program's inbound rules are replaced by one
+   that allows every network type. PowerShell gets the script base64-encoded, so no path needs quoting for cmd */
+int lan_firewall_command(wchar_t* args, size_t cap){
+  wchar_t exe[1024], esc[2048], ps[4096]; if(!GetModuleFileNameW(NULL,exe,1024)) return 0;
+  size_t k=0; for(size_t i=0;exe[i] && k<2040;i++){ if(exe[i]==L'\'') esc[k++]=L'\''; esc[k++]=exe[i]; } esc[k]=0;
+  _snwprintf(ps,4096,L"$p='%ls'; Get-NetFirewallApplicationFilter | Where-Object { $_.Program -ieq $p } | Get-NetFirewallRule | "
+    L"Where-Object { $_.Direction -eq 'Inbound' } | Remove-NetFirewallRule; New-NetFirewallRule -DisplayName 'OpenJamboree (online)' "
+    L"-Direction Inbound -Program $p -Action Allow -Profile Any | Out-Null",esc); ps[4095]=0;
+  static const char b64[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const unsigned char* d=(const unsigned char*)ps; size_t n=wcslen(ps)*2;
+  _snwprintf(args,cap,L"-NoProfile -WindowStyle Hidden -EncodedCommand "); args[cap-1]=0; size_t o=wcslen(args);
+  for(size_t i=0;i<n && o+5<cap;i+=3){ u32 v=(u32)d[i]<<16 | (i+1<n? (u32)d[i+1]<<8 : 0) | (i+2<n? d[i+2] : 0);
+    args[o++]=b64[v>>18&63]; args[o++]=b64[v>>12&63]; args[o++]= i+1<n? b64[v>>6&63] : L'='; args[o++]= i+2<n? b64[v&63] : L'='; }
+  args[o]=0; return 1; }
+static void fw_fix_thread(void* arg){ (void)arg;
+  static wchar_t args[12288]; HRESULT ci=CoInitializeEx(NULL,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE);   /* ShellExecuteEx wants COM */
+  SHELLEXECUTEINFOW se={0}; se.cbSize=sizeof se; se.fMask=SEE_MASK_NOCLOSEPROCESS; se.lpVerb=L"runas"; se.lpFile=L"powershell.exe"; se.lpParameters=args; se.nShow=SW_HIDE;
+  if(lan_firewall_command(args,12288) && ShellExecuteExW(&se) && se.hProcess){ WaitForSingleObject(se.hProcess,120000); CloseHandle(se.hProcess); LOG("online: firewall rule written (OpenJamboree (online), every network type)\n"); }
+  else LOG("online: the firewall change was cancelled or failed (error %lu)\n",GetLastError());
+  if(SUCCEEDED(ci)) CoUninitialize();
+  int r=firewall_public(); fw_log(r); __atomic_store_n(&g_fw,r,__ATOMIC_RELEASE); }
+void lan_firewall_check(void){ if(__atomic_load_n(&g_fw,__ATOMIC_ACQUIRE)==-3) return; g_fw=-3; plat_thread(fw_thread,NULL,1<<16); }
+void lan_firewall_fix(void){ if(__atomic_load_n(&g_fw,__ATOMIC_ACQUIRE)==-3) return; g_fw=-3; plat_thread(fw_fix_thread,NULL,1<<16); }
+int lan_firewall_state(void){ return g_fw; }
+#else
+void lan_firewall_check(void){}
+void lan_firewall_fix(void){}
+int lan_firewall_state(void){ return 1; }
+#endif
 
 u16 online_port(void){
+  if(host_auto()){ u16 p=0; if(lobby_host(&p) && p) return p; }   /* the port the host announces */
   int port=atoi(ini_value("online_port","47443"));
   return port>0 && port<=65535? (u16)port : 47443;
 }
@@ -912,7 +1029,9 @@ static u32 addrinfo_pack(u8* out, u64 cap, const char* name, u32* ips, int n, u1
   return (u32)o; }
 
 static int resolve_name(const char* name, u32* ips, int max){
-  if(strstr(name,"nintendo.net") || strstr(name,"nintendo.com")){ ips[0]=online_host_ip(); return ips[0]!=0; }
+  if(strstr(name,"nintendo.net") || strstr(name,"nintendo.com")){ ips[0]=online_host_ip();
+    if(!ips[0]) LOG("online: no host for %s yet (online_host=%s): the host's game must be open with online on\n",name,ini_value("online_host",""));
+    return ips[0]!=0; }
   /* no name (getaddrinfo(NULL, port): the game asking for its own address before it opens a socket, e.g. Pia):
      the adapter the game plays on, not whatever the OS picks (another adapter breaks the peer-to-peer setup) */
   if(!*name){ ips[0]= lan_ip()? lan_ip() : 0x7F000001u; return 1; }
