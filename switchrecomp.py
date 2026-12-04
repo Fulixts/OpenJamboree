@@ -299,7 +299,7 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
     # F6 recorder (Media Foundation). Upstream's pad_win32.c is not built: this fork reads pads through its own SDL3 path
     if target_win and backend == 'win32': srcs += [os.path.join(RT, 'rec_win32.c')]
     # OpenJamboree: in-game Esc menu (runtime/menu.cpp) with Dear ImGui (MIT, runtime/imgui)
-    menu = target_win and backend == 'win32'
+    menu = (target_win and backend == 'win32') or (not target_win and not MAC and backend == 'x11')
     # OpenJamboree online play: the host's built-in server (runtime/online.c) on Mbed TLS + nghttp2, built once by
     # tools/build_net_libs.py into runtime/{mbedtls,nghttp2}/<os>/; without them the runtime builds without hosting
     netlibs = [os.path.join(RT, 'mbedtls', osd, 'libmbedtls.a'), os.path.join(RT, 'nghttp2', osd, 'libnghttp2.a')]

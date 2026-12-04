@@ -3,8 +3,9 @@
    Forks and derived works have to keep the credit to SwitchRecomp by MZ Labs and the startup screen. */
 /* X11 + GLX 4.3 backend, the linux version of backend_win32.c (wayland desktops run it through XWayland).
    controllers come from SDL2, loaded at run time like XInput on windows. F1 help F3 screenshot F4 fps limit F5
-   trace F7 full res screenshot F8 fast-forward F11/Alt+Enter fullscreen Esc quit. the Xvfb tests run on this too (screenshots,
-   scripted input) */
+   trace F7 full res screenshot F8 fast-forward F11/Alt+Enter fullscreen, Esc (or Back+Start on a pad) the in-game menu
+   (menu.cpp). the Xvfb tests run on this too (screenshots, scripted input); SWR_BACKGROUND=1 shows no window at all:
+   the game draws into an offscreen GLX pbuffer and the real keyboard and pads are left alone */
 #include "rt.h"
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -21,6 +22,10 @@ static int g_seconds=0, g_maxframes=-1; static char g_shot[1024]; static u64 g_s
 static char g_script[8192]; static char g_title[256]; static volatile int g_shot_req;
 static u64 keys_held;
 extern int g_opt_fps;
+static int g_bg; static GLXPbuffer g_pb; static volatile int g_fs_req=-1; static unsigned g_pad_xi; static int g_pad_conn;
+extern int menu_is_open(void); extern void menu_toggle(void); extern void menu_key(int,int); extern void menu_char(unsigned);
+extern void menu_mouse_pos(int,int); extern void menu_mouse_button(int,int); extern void menu_wheel(float); extern void menu_pad(unsigned,int);
+extern void menu_draw_gl(void);
 
 void backend_ini(const char* k, const char* v){
   if(!strcmp(k,"fullscreen")) g_want_fs=atoi(v);
@@ -61,6 +66,7 @@ static SDLGC* g_pad_gc; static u64 g_pad_scan;
 
 static void sdl_load(void){
   void* h=dlopen("libSDL2-2.0.so.0",RTLD_NOW|RTLD_LOCAL); if(!h) h=dlopen("libSDL2.so",RTLD_NOW|RTLD_LOCAL);
+  if(!h){ char p[1200]; snprintf(p,sizeof p,"%s../lib/libSDL2-2.0.so.0",g_exedir); h=dlopen(p,RTLD_NOW|RTLD_LOCAL); }   /* the release's lib/ */
   if(!h){ LOG("controllers: SDL2 not found (install libsdl2), keyboard only\n"); return; }
   void** f[]={(void**)&sdl.Init,(void**)&sdl.SetHint,(void**)&sdl.NumJoysticks,(void**)&sdl.IsGameController,(void**)&sdl.Open,(void**)&sdl.Attached,
               (void**)&sdl.Close,(void**)&sdl.Update,(void**)&sdl.Button,(void**)&sdl.Axis,(void**)&sdl.Name};
@@ -79,11 +85,13 @@ static void pad_poll(u64* b, i32* lx, i32* ly, i32* rx, i32* ry){
   if(!sdl.Init) return;
   sdl.Update();
   if(g_pad_gc && !sdl.Attached(g_pad_gc)){ sdl.Close(g_pad_gc); g_pad_gc=NULL; LOG("controllers: disconnected\n"); }
-  if(!g_pad_gc){ u64 now=plat_ns(); if(now-g_pad_scan<1000000000ull) return; g_pad_scan=now;
+  if(!g_pad_gc){ g_pad_conn=0; u64 now=plat_ns(); if(now-g_pad_scan<1000000000ull) return; g_pad_scan=now;
     for(int i=0;i<sdl.NumJoysticks() && !g_pad_gc;i++) if(sdl.IsGameController(i)) g_pad_gc=sdl.Open(i);
     if(!g_pad_gc) return;
     LOG("controllers: %s\n",sdl.Name(g_pad_gc)? sdl.Name(g_pad_gc) : "connected"); }
   SDLGC* g=g_pad_gc;
+  { static const struct { int sdl; unsigned xi; } xm[]={{11,0x1},{12,0x2},{13,0x4},{14,0x8},{6,0x10},{4,0x20},{9,0x100},{10,0x200},{0,0x1000},{1,0x2000},{2,0x4000},{3,0x8000}};
+    unsigned xi=0; for(unsigned i=0;i<sizeof xm/sizeof xm[0];i++) if(sdl.Button(g,xm[i].sdl)) xi|=xm[i].xi; g_pad_xi=xi; g_pad_conn=1; }
   /* SDL names buttons by Xbox position: A bottom, B right, X left, Y top */
   static const struct { int sdl, bit; } m[]={{1,0},{0,1},{3,2},{2,3},{7,4},{8,5},{9,6},{10,7},{6,10},{4,11},{13,12},{11,13},{14,14},{12,15}};
   for(unsigned i=0;i<sizeof m/sizeof m[0];i++) if(sdl.Button(g,m[i].sdl)) *b|=1ull<<m[i].bit;
@@ -120,21 +128,25 @@ static const char* HELP=
   "  Q = L   E = R   1 = ZL   3 = ZR   Enter = +   Backspace = -\n\n"
   "F1 = this help   F3 = screenshot   F4 = FPS limit 60 / unlimited   F5 = diagnostic dump (trace)\n"
   "F7 = instant full-resolution screenshot (PNG in the captures folder)\n"
-  "F8 = fast-forward (OpenGL)   F11 / Alt+Enter = fullscreen   Esc = quit";
+  "F8 = fast-forward (OpenGL)   F11 / Alt+Enter = fullscreen   Esc = in-game menu (settings, network, quit)";
 
 void video_init(const char* title){
   snprintf(g_title,sizeof g_title,"%s - SwitchRecomp  (F1 help)",title);
   XInitThreads();
   /* let mesa run its own glthread so the driver work isn't on our GPU thread (deck, AMD/intel on linux) */
   if(!getenv("SWR_NO_GLTHREAD")) setenv("mesa_glthread","true",0);
+  { const char* e=getenv("SWR_BACKGROUND"); g_bg= e && *e=='1'; }
+  if(g_bg){ g_ww=1920; g_wh=1080; g_want_fs=0; }
   dpy=XOpenDisplay(NULL); if(!dpy) fatal("No X11 display (DISPLAY is not set). Start the game from a desktop session.");
   int scr=DefaultScreen(dpy);
-  static int att[]={GLX_X_RENDERABLE,True,GLX_DRAWABLE_TYPE,GLX_WINDOW_BIT,GLX_RENDER_TYPE,GLX_RGBA_BIT,GLX_RED_SIZE,8,GLX_GREEN_SIZE,8,GLX_BLUE_SIZE,8,GLX_ALPHA_SIZE,8,GLX_DEPTH_SIZE,24,GLX_DOUBLEBUFFER,True,None};
-  int n=0; GLXFBConfig* fc=glXChooseFBConfig(dpy,scr,att,&n); if(!fc||!n) fatal("Your graphics driver has no OpenGL support for this display (GLX).");
+  static int att[]={GLX_X_RENDERABLE,True,GLX_DRAWABLE_TYPE,GLX_WINDOW_BIT|GLX_PBUFFER_BIT,GLX_RENDER_TYPE,GLX_RGBA_BIT,GLX_RED_SIZE,8,GLX_GREEN_SIZE,8,GLX_BLUE_SIZE,8,GLX_ALPHA_SIZE,8,GLX_DEPTH_SIZE,24,GLX_DOUBLEBUFFER,True,None};
+  int n=0; GLXFBConfig* fc=glXChooseFBConfig(dpy,scr,att,&n);
+  if(!fc||!n){ att[3]=GLX_WINDOW_BIT; fc=glXChooseFBConfig(dpy,scr,att,&n); }
+  if(!fc||!n) fatal("Your graphics driver has no OpenGL support for this display (GLX).");
   XVisualInfo* vi=glXGetVisualFromFBConfig(dpy,fc[0]);
   XSetWindowAttributes swa; memset(&swa,0,sizeof swa); swa.colormap=XCreateColormap(dpy,RootWindow(dpy,vi->screen),vi->visual,AllocNone);
   swa.background_pixel=BlackPixel(dpy,scr);
-  swa.event_mask=KeyPressMask|KeyReleaseMask|StructureNotifyMask|FocusChangeMask;
+  swa.event_mask=KeyPressMask|KeyReleaseMask|StructureNotifyMask|FocusChangeMask|ButtonPressMask|ButtonReleaseMask|PointerMotionMask;
   win=XCreateWindow(dpy,RootWindow(dpy,vi->screen),0,0,g_ww,g_wh,0,vi->depth,InputOutput,vi->visual,CWColormap|CWEventMask|CWBackPixel,&swa);
   set_title(NULL);
   { XClassHint ch={(char*)"switchrecomp",(char*)"SwitchRecomp"}; XSetClassHint(dpy,win,&ch); }
@@ -146,8 +158,10 @@ void video_init(const char* title){
   XkbSetDetectableAutoRepeat(dpy,True,NULL);
   /* start fullscreen: the window manager reads the state when the window is mapped */
   if(g_want_fs){ XChangeProperty(dpy,win,a_state,XA_ATOM,32,PropModeReplace,(unsigned char*)&a_fs,1); XDefineCursor(dpy,win,g_blank); g_fullscreen=1; }
-  XMapWindow(dpy,win); XFlush(dpy);
-  sdl_load();
+  if(g_bg) LOG("window: background mode, nothing on screen (the game draws offscreen; real keyboard and pads ignored)\n");
+  else XMapWindow(dpy,win);
+  XFlush(dpy);
+  if(!g_bg) sdl_load();
   g_start=plat_ns();
   { extern int g_gpu_nvn; if(g_gpu_nvn) return; }   /* renderer=vulkan: the NVN layer draws on this window, no OpenGL */
   extern void gpu_gl_start(void); gpu_gl_start();
@@ -157,11 +171,14 @@ void video_init(const char* title){
 static GLXContext ctx, wctxs[3]; static GLXFBConfig wfc; static volatile int g_wnext;
 
 static int xerr_ignore(Display* d, XErrorEvent* e){ (void)d;(void)e; return 0; }
+static volatile int g_xerr;
+static int xerr_note(Display* d, XErrorEvent* e){ (void)d; g_xerr= e->error_code? e->error_code : 1; return 0; }
 
 int backend_gl_create(void){
   int scr=DefaultScreen(dpy);
-  static int att[]={GLX_X_RENDERABLE,True,GLX_DRAWABLE_TYPE,GLX_WINDOW_BIT,GLX_RENDER_TYPE,GLX_RGBA_BIT,GLX_RED_SIZE,8,GLX_GREEN_SIZE,8,GLX_BLUE_SIZE,8,GLX_ALPHA_SIZE,8,GLX_DOUBLEBUFFER,True,None};
-  int n=0; GLXFBConfig* fc=glXChooseFBConfig(dpy,scr,att,&n); if(!fc||!n) return 0;
+  static int att[]={GLX_X_RENDERABLE,True,GLX_DRAWABLE_TYPE,GLX_WINDOW_BIT|GLX_PBUFFER_BIT,GLX_RENDER_TYPE,GLX_RGBA_BIT,GLX_RED_SIZE,8,GLX_GREEN_SIZE,8,GLX_BLUE_SIZE,8,GLX_ALPHA_SIZE,8,GLX_DOUBLEBUFFER,True,None};
+  int n=0; GLXFBConfig* fc=glXChooseFBConfig(dpy,scr,att,&n);
+  if(!fc||!n){ att[3]=GLX_WINDOW_BIT; fc=glXChooseFBConfig(dpy,scr,att,&n); } if(!fc||!n) return 0;
   typedef GLXContext (*CCA)(Display*,GLXFBConfig,GLXContext,Bool,const int*);
   CCA cca=(CCA)glXGetProcAddressARB((const GLubyte*)"glXCreateContextAttribsARB");
   static const int vers[4][2]={{4,6},{4,5},{4,4},{4,3}};
@@ -171,16 +188,37 @@ int backend_gl_create(void){
   wfc=fc[0];
   XSetErrorHandler(old);
   if(!ctx){ fatal("Your graphics driver does not support OpenGL 4.3.\nPlease update Mesa or your GPU driver."); return 0; }
-  glXMakeCurrent(dpy,win,ctx);
+  /* background mode: an offscreen pbuffer the size of the window, so nothing is ever shown */
+  if(g_bg && !getenv("SWR_X11_NO_PBUFFER")){ int pa[]={GLX_PBUFFER_WIDTH,g_ww,GLX_PBUFFER_HEIGHT,g_wh,GLX_PRESERVED_CONTENTS,True,None};
+    int (*o)(Display*,XErrorEvent*)=XSetErrorHandler(xerr_note); g_xerr=0;
+    g_pb=glXCreatePbuffer(dpy,fc[0],pa); XSync(dpy,False);
+    if(g_pb && !g_xerr && !glXMakeContextCurrent(dpy,g_pb,g_pb,ctx)) g_xerr=1;
+    XSync(dpy,False); XSetErrorHandler(o);
+    if(g_xerr){ g_pb=0; LOG("window: no offscreen pbuffer (X error %d), drawing to the unmapped window\n",g_xerr); } }
+  if(!g_pb) glXMakeCurrent(dpy,win,ctx);
   extern int g_opt_vsync;
   typedef void (*SIE)(Display*,GLXDrawable,int); typedef int (*SIM)(unsigned);
   SIE sie=(SIE)glXGetProcAddressARB((const GLubyte*)"glXSwapIntervalEXT"); SIM sim=(SIM)glXGetProcAddressARB((const GLubyte*)"glXSwapIntervalMESA");
-  if(sie) sie(dpy,win,g_opt_vsync? 1 : 0); else if(sim) sim(g_opt_vsync? 1 : 0);
+  /* not on the pbuffer: GLX only knows the drawable a context is current on (EXT on the window failed with BadWindow) */
+  if(g_pb){} else if(sie) sie(dpy,win,g_opt_vsync? 1 : 0); else if(sim) sim(g_opt_vsync? 1 : 0);
   return 1; }
 
 void* backend_gl_proc(const char* n){ return (void*)glXGetProcAddressARB((const GLubyte*)n); }
 
-void backend_gl_swap(void){ glXSwapBuffers(dpy,win); }
+void backend_gl_swap(void){ menu_draw_gl(); glXSwapBuffers(dpy,g_pb? g_pb : win); }
+
+/* the in-game menu (menu.cpp), from the GL thread: fullscreen goes through the window thread (video_poll) */
+void backend_request_fullscreen(int on){ g_fs_req= on!=0; }
+int backend_is_fullscreen(void){ return g_fullscreen; }
+void backend_request_quit(void){ LOG("window: quit from the menu\n"); g_quit=1; }
+
+/* X11 keys -> the Windows key codes menu.cpp reads */
+static int x11_vk(KeySym k){
+  switch(k){ case XK_Tab: case XK_ISO_Left_Tab: return 0x09; case XK_Left: return 0x25; case XK_Right: return 0x27; case XK_Up: return 0x26;
+    case XK_Down: return 0x28; case XK_Prior: return 0x21; case XK_Next: return 0x22; case XK_Home: return 0x24; case XK_End: return 0x23;
+    case XK_Delete: return 0x2E; case XK_BackSpace: return 0x08; case XK_space: return 0x20; case XK_Return: case XK_KP_Enter: return 0x0D;
+    case XK_Shift_L: case XK_Shift_R: return 0x10; case XK_Control_L: case XK_Control_R: return 0x11; case XK_Alt_L: case XK_Alt_R: return 0x12; }
+  return 0; }
 
 /* each compile thread takes the next shared context */
 int backend_gl_worker_current(void){
@@ -217,9 +255,14 @@ static int key_once(KeySym k, int down){
 static void key_down(XKeyEvent* e){
   KeySym k=XLookupKeysym(e,0);
   int once=key_once(k,1);
+  if(k==XK_Escape){ if(once){ menu_toggle(); keys_held=0; } return; }
+  /* while the menu is open the game gets no keys: they go to the menu, typed text too */
+  if(menu_is_open()){ int vk=x11_vk(k); if(vk) menu_key(vk,1);
+    char s[16]; KeySym ks; int n=XLookupString(e,s,sizeof s,&ks,NULL);
+    for(int i=0;i<n;i++){ unsigned char c=(unsigned char)s[i]; if(c>=32 && c!=127) menu_char(c); }   /* Latin-1 = the code point */
+    return; }
   if(k==XK_Return && (e->state&Mod1Mask)){ if(once) set_fullscreen(!g_fullscreen); return; }
   switch(k){
-    case XK_Escape: g_quit=1; return;
     case XK_F11: if(once) set_fullscreen(!g_fullscreen); return;
     case XK_F1: if(once){ LOG("%s\n",HELP); plat_message(HELP,0,0); } return;
     case XK_F3: if(once) g_shot_req=1; return;
@@ -248,13 +291,23 @@ void video_poll(void){
         if(next.type==KeyPress && next.xkey.keycode==e.xkey.keycode && next.xkey.time==e.xkey.time) continue;
       }
       key_once(k,0); keys_held&=~keymap(k);
+      if(menu_is_open()){ int vk=x11_vk(k); if(vk) menu_key(vk,0); }
     }
+    else if(e.type==MotionNotify){ if(menu_is_open()) menu_mouse_pos(e.xmotion.x,e.xmotion.y); }
+    else if(e.type==ButtonPress || e.type==ButtonRelease){
+      if(menu_is_open()){ int bt=e.xbutton.button, dn=e.type==ButtonPress; menu_mouse_pos(e.xbutton.x,e.xbutton.y);
+        if(bt==1) menu_mouse_button(0,dn); else if(bt==3) menu_mouse_button(1,dn); else if(bt==2) menu_mouse_button(2,dn);
+        else if(dn && bt==4) menu_wheel(1); else if(dn && bt==5) menu_wheel(-1); } }
     else if(e.type==FocusOut) keys_held=0;
     else if(e.type==ConfigureNotify){ g_ww=e.xconfigure.width>0? e.xconfigure.width : 1; g_wh=e.xconfigure.height>0? e.xconfigure.height : 1; { extern void nvn_window_resized(int,int); nvn_window_resized(g_ww,g_wh); } }
     else if(e.type==ClientMessage && (Atom)e.xclient.data.l[0]==wm_delete){ LOG("window: closed by the user\n"); g_quit=1; } }
+  if(g_fs_req>=0){ int r=g_fs_req; g_fs_req=-1; if(!g_bg) set_fullscreen(r); }
+  { static int was; int open=menu_is_open(); if(open!=was && g_fullscreen){ if(open) XUndefineCursor(dpy,win); else XDefineCursor(dpy,win,g_blank); XFlush(dpy); } was=open; }
   u64 k=keys_held, b=k&0xFFFFull;
   i32 lx=axis(k,40,42), ly=axis(k,43,41), rx=axis(k,44,46), ry=axis(k,47,45);
   pad_poll(&b,&lx,&ly,&rx,&ry);
+  menu_pad(g_pad_xi,g_pad_conn);
+  if(menu_is_open()){ b=0; lx=ly=rx=ry=0; }   /* the menu has the keyboard and the pad */
   /* stick-as-button bits 16..23 */
   if(lx<-16000) b|=1ull<<16; if(ly>16000) b|=1ull<<17; if(lx>16000) b|=1ull<<18; if(ly<-16000) b|=1ull<<19;
   if(rx<-16000) b|=1ull<<20; if(ry>16000) b|=1ull<<21; if(rx>16000) b|=1ull<<22; if(ry<-16000) b|=1ull<<23;

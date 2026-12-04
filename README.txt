@@ -94,7 +94,7 @@ notice) that the recompiler and every recompiled game show when they start.
     F6 record .mp4 video (Windows)   F7 full-resolution PNG   F8 fast-forward (OpenGL)
     F9 player 1: Pro Controller / one Joy-Con (motion minigames: right stick
        tilts, O shakes; saved as single_joycon= in the .ini)
-    F11 or Alt+Enter fullscreen   Hold Esc (1.5 s) to quit
+    F11 or Alt+Enter fullscreen   Esc opens the in-game menu (Windows and Linux); quitting is a button there
 
   F8 cycles 1x, 2x and 4x. The title shows the target speed. Actual speed
   depends on the scene and hardware. Higher speeds raise the live audio pitch.

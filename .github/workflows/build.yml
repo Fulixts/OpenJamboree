@@ -108,6 +108,11 @@ jobs:
       - name: Package (Recomp Launcher tar.xz)
         run: |
           bash launcher/make_release.sh "${{ needs.version.outputs.v }}"
+      - name: The package's setup step finds its NSP extractor, and it runs
+        run: |
+          mkdir -p /tmp/pkg && tar -C /tmp/pkg -xJf dist/*.tar.xz && cd /tmp/pkg
+          python3 -c "import sys; sys.path.insert(0, 'launcher'); import prepare; p = prepare.nsp_extract_path(); assert p, 'the package has no NSP extractor where launcher/prepare.py looks'; print(p)"
+          set +e; ./tools/nsp_extract/out/nsp_extract >/dev/null 2>&1; rc=$?; set -e; test $rc -eq 2
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -140,6 +145,10 @@ jobs:
       - name: Package (Recomp Launcher tar.xz)
         run: |
           bash launcher/make_release_macos.sh "${{ needs.version.outputs.v }}"
+      - name: The package's setup step finds its NSP extractor
+        run: |
+          mkdir -p /tmp/pkg && tar -C /tmp/pkg -xJf dist/*.tar.xz && cd /tmp/pkg
+          python3 -c "import sys; sys.path.insert(0, 'launcher'); import prepare; p = prepare.nsp_extract_path(); assert p, 'the package has no NSP extractor where launcher/prepare.py looks'; print(p)"
       - uses: actions/upload-artifact@v4
         with:
           name: macos

@@ -3,7 +3,7 @@
 | System | Recompile | Run | Notes |
 | --- | --- | --- | --- |
 | Windows 10/11 x64 | yes | yes | OpenGL 4.3+, in-game Esc menu, SDL3 pads (PlayStation, Xbox, Switch Pro) |
-| Linux x86_64 | yes | built, not yet played through | X11 backend (works under Wayland through XWayland), OpenGL 4.3+, SDL2 pads |
+| Linux x86_64 | yes | built, not yet played through (in WSL2 it stops before the first image, bug 34) | X11 backend (works under Wayland through XWayland), OpenGL 4.3+, in-game Esc menu, SDL2 pads |
 | macOS (Apple Silicon) | builds | not played | SDL3 backend, OpenGL 4.6 from Mesa (zink on KosmicKrisp, needs macOS 26) or llvmpipe, SDL3 pads; no Esc menu, no `renderer=vulkan`; see below |
 
 ## Windows
@@ -28,8 +28,9 @@ python3 launcher/prepare.py --keys prod.keys --base base.nsp --update update-2.3
 (`tools/build_linux_libs.sh`) and gets SDL2 from PyPI's `pysdl2-dll` into `lib/`. To build the NSP extractor from
 source it needs the .NET 10 SDK; the release package already has `tools/nsp_extract`.
 
-Not on Linux yet: the in-game Esc menu (it is Win32 + OpenGL; the X11 backend needs its own input hooks) and SDL3 pads
-(the X11 backend reads pads through SDL2, which also covers DualSense).
+The in-game Esc menu works on Linux too (keyboard, mouse, Back+Start on a pad). SDL2 (pads and audio) comes from the
+system, or from the package's `lib/`. Not on Linux yet: SDL3 pads (SDL2 also covers DualSense) and F6 recording.
+Tests: `SWR_BACKGROUND=1` shows no window (the game draws into an offscreen pbuffer).
 
 ## macOS (Apple Silicon)
 

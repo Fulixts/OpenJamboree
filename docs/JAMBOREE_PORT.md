@@ -42,6 +42,7 @@ Last updated 2026-12-03. Keep this table current with every change (see `AGENTS.
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
+| Linux (X11) | the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
 | Multiplayer between PCs | online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version |
 | Owner checks | M1-M10 and M12 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
@@ -530,6 +531,34 @@ takes 0.3-0.9 s. Upstream measured Boo's first preview at 1.36 s; with bug 32's 
 parallel helpers and it fell to 0.97 s. What remains is the driver's own compile time; later launches load the
 programs from the runtime cache.
 
+### Bug 33: no Linux release package could set the game up (fixed)
+
+- **Evidence** (2026-12-03, WSL2 with Ubuntu 26.04, building from the v0.3.2 Linux package the way a Linux player
+  does): `launcher/prepare.py` stopped at its first step with `tools/nsp_extract is missing: use a release package, or
+  install the .NET 10 SDK to build it`. The package did carry the extractor, at `tools/nsp_extract/nsp_extract`.
+- **Cause.** `launcher/make_release.sh` copied the binary onto `tools/nsp_extract`, which is the extractor's source
+  folder, so it landed inside it; `prepare.py` looks for `tools/nsp_extract` as a file, then
+  `tools/nsp_extract/out/nsp_extract`. The macOS script already used `out/`; Windows names it `nsp_extract.exe`. Every
+  Linux package (v0.1.0 to v0.3.3) failed this way, which most likely is the owner's friend's failed build.
+- **Fix.** The Linux package puts it in `tools/nsp_extract/out/` like macOS; `prepare.nsp_extract_path()` is the lookup
+  alone, and CI unpacks the Linux and macOS packages and checks that it finds the extractor and that it runs.
+- **Checked:** with the binary moved there, the same package set the game up from the base and 2.3.0 `.nsp` files in
+  896 s on 16 threads (pinned sources built, game unpacked, runtime and 554 game units compiled).
+- Also found there: the runtime looked for SDL2 (audio and pads) only on the system; the package ships one in `lib/`
+  (from `setup.py`), and both `audio.c` and `backend_x11.c` now fall back to `<game>/../lib/libSDL2-2.0.so.0`.
+
+### Bug 34: in WSL2 (software OpenGL) the game stops before its first image (open)
+
+- **Evidence** (2026-12-03): the build from bug 33 boots in background mode (`OpenGL: Mesa / llvmpipe ... 4.5 Core`,
+  the driver checks pass, services start, `_ResidentAudio.nx.bea` loads), makes one GPU submit, releases one report
+  semaphore at about 3.5 s and then waits: `warning: 6 s without a new image (frames=0, GPU submits=1)`, GPU, GL and
+  compile threads idle, every game thread asleep (0% CPU), and no new image in 120 s. The same with the pbuffer off
+  (`SWR_X11_NO_PBUFFER=1`), with `SWR_NO_GLQ=1` and `SWR_NO_GLTHREAD=1`, and with SDL2 loaded (no audio device in that
+  WSL either way). WSLg's GLX here is llvmpipe, not the GPU.
+- **Not known yet:** whether a Linux PC with a GPU driver gets past this (the Linux build has never been played
+  through, see section 1). Next: the owner's friend's run on a real Linux PC, and in WSL a trace of what the game
+  thread in `svc` waits for.
+
 ### Bug 32: assets black for a moment and multi-second freezes on first board entry (NVIDIA, fixed upstream, taken)
 
 Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1`, and `612fff7` for the upload trace).
@@ -600,6 +629,8 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 | `SWR_DRAW_SYNC=1` (with `SWR_NO_GLQ=1`) | `glFinish` after every draw, logs each draw and the slow ones |
 | `SWR_CMP_LOG=1` | logs shader worker jobs. `try binary` is a cache attempt. Completion labels distinguish binary loads from source compiles |
 | `SWR_IPC_LOG=1` | logs every IPC call and result except hid/audio/nvdrv |
+| `SWR_MENU_TEST=<tab>` | opens the Esc menu on that tab (`jogo`, `graficos`, `audio`, `controles`, `rede`, `sobre`) and, 60 frames later, saves what the window shows to `captures/menu_<tab>.ppm`; works in background mode, where nothing is on screen |
+| `SWR_BACKGROUND=1` on Linux | the X11 backend shows no window: the game draws into an offscreen GLX pbuffer and the real keyboard and pads are ignored (`SWR_X11_NO_PBUFFER=1` draws into the unmapped window instead) |
 | `SWR_GL_UPLOAD_MS=N` | logs queued `glCompressedTexSubImage2D` calls that take at least N ms (from upstream, bug 32). Use with `SWR_SLOW_FRAME_MS` for board-entry stalls |
 | `SWR_TRACE_DYN=lo-hi,clo-chi` (hex) | logs each function in `[lo,hi)` the first time it's called through the dispatch table from a return address in `[clo,chi)` (calls between modules, e.g. `boot.nro` → main, main → sdk) |
 | `SWR_OPEN_CONTEXT_USER=1` | acc:u0 131 answers with the user again (pre-bug-4 behaviour) |
@@ -706,6 +737,8 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-03 | Linux in WSL2 (Ubuntu 26.04, background, no window) | The v0.3.2 Linux package failed setup at once (bug 33); with its extractor moved, setup built the game in 896 s. The branch's runtime ran with no window and no X errors, but stopped before the first image with llvmpipe (bug 34). | packaging fixed; Linux play still unverified |
+| 2026-12-03 | Esc menu after the Linux port (Windows, background) | `SWR_MENU_TEST=rede` saved the menu as drawn: same look as before, Segoe UI, the three host/join choices. The tab's content ran under the \"Sair do jogo\" row; it scrolls above it now. | works on Windows; Linux only compiled |
 | 2026-12-03 | Boot to the title (background, upstream's shader changes) | The dev copy with the five cherry-picked upstream commits booted to the title at 60 FPS; the shader helpers and the required-draw rescue were active and the pack precompiled in the background. | boot smoke check passed; the plaza and a cold board entry still to look at (bugs 30, 32) |
 | 2026-12-03 | Online, two copies on one PC (background) | The joining copy, with `online_host=auto`, found the host 2 s after start and its connection test said the host's server answers; both copies logged that the Windows firewall lets them in. Both then ran at 0.2-0.6 FPS (the PC's GPU was busy with another game) and never reached the title in 180 s, so matchmaking and the new account id were not reached. Separately, certificates made by the same code on Linux (GCC 15.2) and Windows (GCC 16.2) were byte-identical (SHA-256 `af66c2d4...`), so a Linux friend trusts a Windows host. | auto join, connection test and firewall check work at start; matchmaking to rerun on a free PC (bugs 28, 29) |
 | 2026-11-28 | Rainbow Galleria, cold board entry | Baseline and updated background replays opened the board; the longest frame gap fell in this pair, with six gaps over 50 ms in both. | exact untile output and faster CPU routine verified; repeat board timing before attributing a change (bug 26) |
@@ -790,14 +823,16 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
     Allocate (`STUN/TURN in` with a type other than Binding).
 16. Whether this game version uses local wireless (ldn:u) at all: browse every multiplayer menu and look for
     `lan: ldn state` in the log.
-17. The owner's friend could not build on Linux (2026-11-29) and the error was never seen: get the terminal output or
-    `SuperMarioPartyJamboree.log`, the distro, and whether he used the Recomp Launcher or `launcher/prepare.py`.
+17. The owner's friend could not build on Linux (2026-11-29): most likely bug 33 (every Linux package missed its NSP
+    extractor). Have him try the next release; if it still fails, get the terminal output or `SuperMarioPartyJamboree.log`
+    and his distro.
 18. Recomp Launcher listing of this fork (`docs/CATALOG_SUBMISSION.md`). Upstream (ZabianGaming/OpenJamboree, formerly
     drewkellar) is listed since 2026-12-02: base game 1.1.0, Windows only, no online. The fork stays on update 2.3.0
     (owner's decision, 2026-12-03); upstream's issue #24 says 2.4.0 is the only update a Switch can still download, so
     only players who kept a 2.3.0 dump can build the fork.
-19. The Esc menu on Linux (owner's choice, 2026-12-03, over upstream's F1 panel): the menu is Dear ImGui on Win32 +
-    OpenGL; the X11 backend needs its input hooks and a GL draw call, so the Linux friend gets the Rede tab.
+19. Bug 34: the game stops before its first image in WSL2 (llvmpipe). See whether it happens on a Linux PC with a GPU
+    (the friend), then trace the waiting game thread. The Esc menu on Linux (done 2026-12-03) has only been compiled
+    there, since no Linux run reached an image yet.
 20. Also from upstream, not taken yet (see section 11): the launcher's settings rows, texture filtering, the FPS
     counter, the video memory guard, 90/120 FPS limits and remappable hotkeys (into the Esc menu), `.xci` input, a
     smaller release zip.

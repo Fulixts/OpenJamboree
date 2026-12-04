@@ -20,6 +20,12 @@ Rules of the project:
 
 ### Linux (Debian/Ubuntu names; use your distro's equivalents)
 
+Testing a Linux build without a screen: `SWR_BACKGROUND=1` makes the X11 backend draw into an offscreen pbuffer
+(nothing shows, not even under WSLg), and `SWR_MENU_TEST=<tab>` saves a picture of the Esc menu to `captures/`. A
+release package can be set up in WSL2 like a player would (`launcher/prepare.py` with the dump's `.nsp` files); WSL's
+OpenGL is llvmpipe, where the game currently stops before its first image (bug 34).
+
+
 ```sh
 sudo apt install build-essential gcc python3 \
     libsdl2-dev libx11-dev libgl-dev libegl-dev \

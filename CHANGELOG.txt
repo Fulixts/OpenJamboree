@@ -3,6 +3,14 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: Linux release packages set the game up again: the NSP extractor sat inside its source folder, where setup never
+  looked, so every Linux package stopped at "tools/nsp_extract is missing". CI now checks the packages. Bug 33.
+- Fork: the in-game Esc menu on Linux too (keyboard, mouse, Back+Start on a pad), Rede tab included. Esc no longer
+  quits the Linux game at once.
+- Fork: Linux uses the SDL2 the package ships in lib/ (pads and audio) when the system has none.
+- Fork: the Esc menu's tab content scrolls above the "Sair do jogo" row instead of running under it.
+- Fork: tests: SWR_BACKGROUND=1 on Linux shows no window; SWR_MENU_TEST=<tab> opens the menu on a tab and saves a
+  picture of it.
 - From upstream (drewkellar, now ZabianGaming): Party Plaza paving is continuous again and the fountain's reflections
   are softer (the lighting atlas's mip copies are aligned, and the water's explicit texture levels are decoded). Bug 30.
 - From upstream: NVIDIA OpenGL: first loads with empty shader caches no longer freeze for seconds (Roll 'em Raceway's
