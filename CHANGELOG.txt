@@ -3,6 +3,14 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- From upstream (drewkellar, now ZabianGaming): Party Plaza paving is continuous again and the fountain's reflections
+  are softer (the lighting atlas's mip copies are aligned, and the water's explicit texture levels are decoded). Bug 30.
+- From upstream: NVIDIA OpenGL: first loads with empty shader caches no longer freeze for seconds (Roll 'em Raceway's
+  longest pause fell from 4.2 s to under 0.6 s upstream), and first-hover character previews compile in parallel.
+  Bugs 31, 32.
+- From upstream: shaders already seen are translated and precompiled again at start after a runtime update, so boards
+  no longer load with black or missing assets the first time after an update. Bug 32.
+- From upstream: SWR_GL_UPLOAD_MS=N logs slow compressed texture uploads during board loads.
 - Fork: join without typing the host's IP: online_host=auto joins the game that hosts on the network (found through
   the lobby). Esc menu > Rede: "Entro no host da rede"; Recomp Launcher: Online play > Join the host on my network.
   Works on Linux and macOS too, which have no Esc menu.
