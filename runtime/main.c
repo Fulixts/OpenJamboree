@@ -297,6 +297,19 @@ static const IniOpt INI_INPUT[]={
   {"pad_buttons","0","Face button layout: 0 = follow the active controller (Xbox A or Nintendo A confirms),\n;   1 = use Switch positions on any controller (the right button confirms)"},
   {NULL,NULL,NULL}};
 
+/* keyboard -> Switch buttons, read on every key press (keybind_bits) so a change applies at once. KEY_BITS has the
+   HidNpadButton bit of each line, in the same order; 40-47 are the stick keys, turned into axes by the backends */
+static const IniOpt INI_KEYS[]={
+  {"key_a","X,Space","Keys for each Switch button, separated by commas: A-Z, 0-9, Space, Enter, Backspace, Tab, Up, Down, Left, Right,\n;   Shift, Ctrl, Alt. The Esc menu's Controles tab changes them (Trocar). A"},
+  {"key_b","Z","B"}, {"key_x","C","X"}, {"key_y","V","Y"}, {"key_l","Q","L"}, {"key_r","E","R"}, {"key_zl","1","ZL"}, {"key_zr","3","ZR"},
+  {"key_plus","Enter","+"}, {"key_minus","Backspace","-"},
+  {"key_dpad_up","Up","D-pad up"}, {"key_dpad_down","Down","D-pad down"}, {"key_dpad_left","Left","D-pad left"}, {"key_dpad_right","Right","D-pad right"},
+  {"key_lstick_up","W","Left stick up"}, {"key_lstick_down","S","Left stick down"}, {"key_lstick_left","A","Left stick left"}, {"key_lstick_right","D","Left stick right"},
+  {"key_rstick_up","I","Right stick up"}, {"key_rstick_down","K","Right stick down"}, {"key_rstick_left","J","Right stick left"}, {"key_rstick_right","L","Right stick right"},
+  {"key_lstick_click","U","Left stick click"}, {"key_rstick_click","O","Right stick click (also shakes a single Joy-Con)"},
+  {NULL,NULL,NULL}};
+static const u8 KEY_BITS[]={0,1,2,3,6,7,8,9,10,11,13,15,12,14,41,43,40,42,45,47,44,46,4,5};
+
 static const IniOpt INI_GRAPHICS[]={
   {"resolution","1","Internal 3D resolution: 1 = native, 2 = double, 0.75 / 0.5 = faster (applies live)"},
   {"dynamic_resolution","0","1 = lower the resolution automatically when the GPU can't keep up (down to dynamic_resolution_min)"},
@@ -356,7 +369,7 @@ static const IniOpt INI_GAME[]={
   {"game_dump","","Folder with YOUR OWN dump of the game: the one with exefs and romfs inside (nothing is copied).\n;   Empty = the <name>_data folder next to this program. If neither has the game, you are asked for the folder"},
   {NULL,NULL,NULL}};
 
-static const IniSec INI_SECS[]={{"Game",INI_GAME},{"Display",INI_DISPLAY},{"Controls",INI_INPUT},{"Graphics",INI_GRAPHICS},{"Performance",INI_PERF},{"Frame generation",INI_FG},{"LAN",INI_LAN},{"Audio",INI_AUDIO},{"Recording",INI_REC},{"Debug",INI_DBG},{NULL,NULL}};
+static const IniSec INI_SECS[]={{"Game",INI_GAME},{"Display",INI_DISPLAY},{"Controls",INI_INPUT},{"Keyboard",INI_KEYS},{"Graphics",INI_GRAPHICS},{"Performance",INI_PERF},{"Frame generation",INI_FG},{"LAN",INI_LAN},{"Audio",INI_AUDIO},{"Recording",INI_REC},{"Debug",INI_DBG},{NULL,NULL}};
 
 static char g_ini_path[1400]; static u64 g_ini_mtime;
 
@@ -391,6 +404,43 @@ void ini_set(const char* k, const char* v){ ini_store(k,v); g_ini_dirty=1; }
 /* for the in-game menu (menu.cpp) and the romfs layers: read a setting, or change it and apply it now */
 const char* ini_value(const char* k, const char* def){ return ini_get(k,def); }
 void ini_set_apply(const char* k, const char* v){ ini_store(k,v); ini_apply(k,v); g_ini_dirty=1; }
+
+/* key names <-> Windows key codes (backend_x11.c turns X11 keys into the same codes).
+   shortcut: letters, digits and the named keys only (no punctuation or numpad), add names here when someone asks */
+static const struct { int vk; const char* name; } KEY_NAMES[]={{0x20,"Space"},{0x0D,"Enter"},{0x08,"Backspace"},{0x09,"Tab"},
+  {0x26,"Up"},{0x28,"Down"},{0x25,"Left"},{0x27,"Right"},{0x10,"Shift"},{0x11,"Ctrl"},{0x12,"Alt"}};
+const char* keybind_name(int vk){
+  static char one[64][2];
+  if((vk>='A' && vk<='Z') || (vk>='0' && vk<='9')){ one[vk-'0'][0]=(char)vk; return one[vk-'0']; }
+  for(size_t i=0;i<sizeof KEY_NAMES/sizeof KEY_NAMES[0];i++) if(KEY_NAMES[i].vk==vk) return KEY_NAMES[i].name;
+  return NULL; }
+static int ieq(const char* a, const char* b, size_t n){ for(size_t i=0;i<n;i++){ int x=a[i], y=b[i]; if(x>='a' && x<='z') x-=32; if(y>='a' && y<='z') y-=32; if(x!=y) return 0; } return 1; }
+/* does the comma list hold this key's name */
+static int key_in(const char* list, const char* name){
+  size_t n=strlen(name);
+  for(const char* p=list;*p;){ const char* e=strchr(p,','); size_t l=e? (size_t)(e-p) : strlen(p);
+    while(l && *p==' '){ p++; l--; } while(l && p[l-1]==' ') l--;
+    if(l==n && ieq(p,name,n)) return 1;
+    if(!e) break; p=e+1; }
+  return 0; }
+int keybind_count(void){ return (int)(sizeof KEY_BITS/sizeof KEY_BITS[0]); }
+const char* keybind_get(int i){ return ini_get(INI_KEYS[i].key,INI_KEYS[i].def); }
+unsigned long long keybind_bits(int vk){
+  const char* name=keybind_name(vk); if(!name) return 0;
+  u64 b=0; for(int i=0;i<keybind_count();i++) if(key_in(keybind_get(i),name)) b|=1ull<<KEY_BITS[i];
+  return b; }
+/* the Esc menu's Trocar: button i gets this key alone, and loses it from any other button. 0 = not a key we bind */
+int keybind_set(int i, int vk){
+  const char* name=keybind_name(vk); if(!name || i<0 || i>=keybind_count()) return 0;
+  for(int j=0;j<keybind_count();j++){ const char* cur=keybind_get(j); if(j==i || !key_in(cur,name)) continue;
+    char out[128]="", part[64]; size_t on=0;
+    for(const char* p=cur;*p;){ const char* e=strchr(p,','); size_t l=e? (size_t)(e-p) : strlen(p); if(l>=sizeof part) l=sizeof part-1;
+      memcpy(part,p,l); part[l]=0; char* t=part; while(*t==' ') t++;
+      if(*t && !key_in(t,name) && on+strlen(t)+2<sizeof out) on+=(size_t)snprintf(out+on,sizeof out-on,"%s%s",on? "," : "",t);
+      if(!e) break; p=e+1; }
+    ini_set_apply(INI_KEYS[j].key,out); }
+  ini_set_apply(INI_KEYS[i].key,name); return 1; }
+void keybind_reset(void){ for(int i=0;i<keybind_count();i++) ini_set_apply(INI_KEYS[i].key,INI_KEYS[i].def); }
 
 void ini_open(const char* path){ strncpy(g_ini_path,path,sizeof g_ini_path-1); ini_load(path); ini_write(); }
 

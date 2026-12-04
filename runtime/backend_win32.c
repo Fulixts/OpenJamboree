@@ -157,11 +157,11 @@ static void set_fullscreen(int on){
     if(GetWindowPlacement(g_hwnd,&g_wp) && GetMonitorInfo(MonitorFromWindow(g_hwnd,MONITOR_DEFAULTTOPRIMARY),&mi)){
       SetWindowLong(g_hwnd,GWL_STYLE,st&~WS_OVERLAPPEDWINDOW);
       SetWindowPos(g_hwnd,HWND_TOP,mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right-mi.rcMonitor.left,mi.rcMonitor.bottom-mi.rcMonitor.top,SWP_NOOWNERZORDER|SWP_FRAMECHANGED); }
-    ShowCursor(FALSE); g_fullscreen=1;
+    g_fullscreen=1;
   } else if(!on && g_fullscreen){
     SetWindowLong(g_hwnd,GWL_STYLE,st|WS_OVERLAPPEDWINDOW); SetWindowPlacement(g_hwnd,&g_wp);
     SetWindowPos(g_hwnd,NULL,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_FRAMECHANGED);
-    ShowCursor(TRUE); g_fullscreen=0; }
+    g_fullscreen=0; }
 }
 
 /* optional: launch the lossless scaling app next to the game (lossless_scaling=1). this path doesn't touch its
@@ -315,16 +315,8 @@ static void show_controls(void){
   MSG msg; while(IsWindow(h) && GetMessageA(&msg,NULL,0,0)>0){ TranslateMessage(&msg); DispatchMessageA(&msg); }
   EnableWindow(g_hwnd,TRUE); SetForegroundWindow(g_hwnd); if(fs) set_fullscreen(1); g_controls_open=0; keys_held=0; mouse_capture();
 }
-static u64 keymap(WPARAM k){
-  switch(k){ case 'X': case VK_SPACE: return 1ull<<0; case 'Z': return 1ull<<1; case 'C': return 1ull<<2; case 'V': return 1ull<<3;
-    case 'Q': return 1ull<<6; case 'E': return 1ull<<7; case '1': return 1ull<<8; case '3': return 1ull<<9;
-    case VK_RETURN: return 1ull<<10; case VK_BACK: return 1ull<<11;
-    case VK_LEFT: return 1ull<<12; case VK_UP: return 1ull<<13; case VK_RIGHT: return 1ull<<14; case VK_DOWN: return 1ull<<15;
-    /* stick keys, turned into axes later */
-    case 'A': return 1ull<<40; case 'W': return 1ull<<41; case 'D': return 1ull<<42; case 'S': return 1ull<<43;
-    case 'J': return 1ull<<44; case 'I': return 1ull<<45; case 'L': return 1ull<<46; case 'K': return 1ull<<47;
-    case 'U': return 1ull<<4; case 'O': return 1ull<<5; }   /* stick buttons (L3 / R3; R3 also shakes a single Joy-Con) */
-  return 0; }
+/* keys -> HidNpadButton bits, from the [Keyboard] keys of the .ini (main.c) */
+static u64 keymap(WPARAM k){ extern unsigned long long keybind_bits(int vk); return keybind_bits((int)k); }
 
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
   switch(m){
@@ -341,7 +333,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
        would start and stop the recording every frame */
     /* Esc opens and closes the in-game menu (menu.cpp); quitting is a button there. while the menu is open it gets
        the keys and the game gets none */
-    if(w==VK_ESCAPE){ if(!(l&(1<<30))){ menu_key(VK_ESCAPE,1); keys_held=0; mouse_capture(); } return 0; }
+    /* SetCursorPos on the spot sends WM_SETCURSOR now, so the arrow shows (or hides) without waiting for the mouse to move */
+    if(w==VK_ESCAPE){ if(!(l&(1<<30))){ menu_key(VK_ESCAPE,1); keys_held=0; mouse_capture(); POINT p; if(GetCursorPos(&p)) SetCursorPos(p.x,p.y); } return 0; }
     if(menu_is_open()){ menu_key((int)w,1); return 0; }
     if((l&(1<<30)) && (w==VK_F1||w==VK_F3||w==VK_F4||w==VK_F5||w==VK_F6||w==VK_F7||w==VK_F8||w==VK_F9||w==VK_F11)) return 0;
     if(w==VK_F11){ set_fullscreen(!g_fullscreen); return 0; }

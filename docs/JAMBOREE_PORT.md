@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-03. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-04. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -37,14 +37,15 @@ Last updated 2026-12-03. Keep this table current with every change (see `AGENTS.
 | Input | Windows picks the active Xbox or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. F9 switches to one Joy-Con mode |
 | Button prompts | Windows OpenGL follows the active controller for the shared face-button glyphs and balloon destination icons (bugs 11 and 22) |
 | Minigame select background | worked around (bug 12): the board shows behind the list instead of black; the real cause is open |
-| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so) |
+| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu shows the mouse arrow in fullscreen too (bug 36) |
+| Keyboard keys | every Switch button's key can be changed in the Esc menu (Controles: a table with a drawn icon per button, the key, and Trocar), saved as `key_*=` in the new `[Keyboard]` section; Windows and Linux (Linux only compiled) |
 | Audio | audren mixer runs (DSP-ADPCM voices, BFSTM streams); a stalled output device no longer freezes the game (bug 20). Not checked by ear |
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
 | Linux (X11) | the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
 | Multiplayer between PCs | online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version |
-| Owner checks | M1-M10 and M12 pending. The owner confirmed M11 on the updated runtime (section 7) |
+| Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
 balloon pick Mario Party; ~2.5 min from launch. With `_work/run.ps1`: `-Keys` = `12:0x0D@500,22:0x51+0x45@500,
@@ -53,8 +54,9 @@ With a party in progress the menus are shorter: A every 3 s from 34 s resumes it
 turns and minigames. Don't send + (Enter) on the board: it opens the pause menu. The path depends on the save, so
 check screenshots rather than trusting a fixed schedule.
 
-Keyboard (runtime defaults): arrows = D-pad, WASD = left stick, X/Space = A, Z = B, C = X, V = Y, Q = L, E = R,
-1 = ZL, 3 = ZR, Enter = +, Backspace = -. The title needs L+R = **Q+E together**.
+Keyboard (runtime defaults, changeable in the Esc menu's Controles tab or `[Keyboard]` in the .ini): arrows = D-pad,
+WASD = left stick, X/Space = A, Z = B, C = X, V = Y, Q = L, E = R, 1 = ZL, 3 = ZR, Enter = +, Backspace = -. The title
+needs L+R = **Q+E together**. Test scripts assume these defaults.
 
 ## 2. Bugs
 
@@ -559,6 +561,37 @@ programs from the runtime cache.
   through, see section 1). Next: the owner's friend's run on a real Linux PC, and in WSL a trace of what the game
   thread in `svc` waits for.
 
+### Bug 35: online turned on in the Esc menu never connected ("Connect" looped back) (fixed)
+
+- **Evidence** (2026-12-04, owner, a fresh build from the Recomp Launcher): Mario Party > Todo o mundo > Conectar
+  went back to the "who do you play with" question every time. The log had `lan: adapter ZeroTier One ...` and the
+  firewall fix (the Rede tab was used at 1244 s), but never `online: nifm reports a connection` nor `online: hosting on
+  port`: `online=1` had been switched on in the Esc menu while the game ran, and the tab said it only applied on restart.
+- **Cause.** `online_on()` (`svc_core.c`) read `online=` once, at the game's first nifm call at boot, and kept "off"
+  for the whole session. A second, smaller one: `IsAnyInternetRequestAccepted` says no for `online_delay` (60) seconds
+  counted from its own first call, which for a game that started offline is the first Conectar, so online turned on
+  late still looped for a minute.
+- **Fix.** `online_on()` reads the setting again until it is on (turning it off still needs a restart); the Rede tab
+  calls it when the box is ticked, so the lobby and the host's server start at once; the 60 s now count from when the
+  game opened nifm at boot. The tab says "Ligar vale na hora".
+- **Checked** (2026-12-04, background copy of the owner's build, `_work/online_probe.ps1` with `online=0` at start and
+  `online=1` written into the .ini when the plaza map loaded): with only the first fix, `nifm reports a connection` and
+  `hosting on port 47443` came 18 s after the switch and the game went on to `auth CreateUser`, `IssueToken` and
+  `ugcstore`, but Conectar still looped six times (65 s) before `internet request accepted`. With the 60 s counted from
+  boot, the first Conectar after the switch was accepted (`internet request accepted` 0.2 s after `nifm reports a
+  connection`). A boot with `online=1` from the start still reached the title at 60 FPS.
+
+### Bug 36: the mouse arrow was hidden in the Esc menu in fullscreen (fixed)
+
+- **Evidence** (2026-12-04, owner): in fullscreen, Esc opened the menu with no mouse arrow, so there was no way to see
+  where to click.
+- **Cause.** `set_fullscreen` (`backend_win32.c`) called `ShowCursor(FALSE)`, which hides the cursor whatever
+  `WM_SETCURSOR` sets, menu open or not.
+- **Fix.** No `ShowCursor`: `WM_SETCURSOR` already hides the cursor over the game in fullscreen and mouse mode and shows
+  the arrow while the menu is open. Esc also moves the cursor onto its own spot, so the arrow appears (or hides) at
+  once instead of after the next mouse move. Linux already showed it (`backend_x11.c`). Not checked on a visible
+  window (tests run off-screen): owner check M13.
+
 ### Bug 32: assets black for a moment and multi-second freezes on first board entry (NVIDIA, fixed upstream, taken)
 
 Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1`, and `612fff7` for the upload trace).
@@ -578,6 +611,15 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   pack shaders precompiling in the background) and no crash. Boards not played yet in the fork's build.
 
 ## 3. Features added
+
+- Keyboard rebinding: `[Keyboard]` in the game's `.ini` has `key_a` ... `key_rstick_click` (24 keys), each a comma list
+  of key names (A-Z, 0-9, Space, Enter, Backspace, Tab, Up, Down, Left, Right, Shift, Ctrl, Alt); the defaults are the
+  old fixed keys (A = `X,Space`). `main.c` (`keybind_bits`) maps a key to buttons on every press, so a change applies at
+  once; Windows and Linux use the same table (`backend_x11.c` turns X11 letters and digits into the same codes). The Esc
+  menu's Controles tab replaces the key text with a table: a Switch button icon drawn by the menu, its key, and Trocar
+  (waits for the next key; that key leaves any other button), plus "Voltar às teclas padrão". U/O (stick clicks) now
+  work on Linux too. Not on macOS (SDL backend, no Esc menu). A self-check of the parsing (`keybind_set` moving a key,
+  spaces and case in the .ini, F-keys refused, reset) passed on 2026-12-04.
 
 - Joining without the host's IP: `online_host=auto` joins the game that announces it hosts in the lobby (with the port
   it announces). Esc menu > Rede: "Entro no host da rede"; Recomp Launcher: the game's page, Online play (Off, I host,
@@ -737,6 +779,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-04 | Owner, Recomp Launcher build, online | Online switched on in the Esc menu while playing: Conectar looped back to the "who do you play with" question (bug 35). In fullscreen the Esc menu had no mouse arrow (bug 36). The Controles tab only had text, with no button icons and no way to change keys. | fixed; online and Controles picture checked in background, mouse arrow is owner check M13 |
 | 2026-12-03 | Linux in WSL2 (Ubuntu 26.04, background, no window) | The v0.3.2 Linux package failed setup at once (bug 33); with its extractor moved, setup built the game in 896 s. The branch's runtime ran with no window and no X errors, but stopped before the first image with llvmpipe (bug 34). | packaging fixed; Linux play still unverified |
 | 2026-12-03 | Esc menu after the Linux port (Windows, background) | `SWR_MENU_TEST=rede` saved the menu as drawn: same look as before, Segoe UI, the three host/join choices. The tab's content ran under the \"Sair do jogo\" row; it scrolls above it now. | works on Windows; Linux only compiled |
 | 2026-12-03 | Boot to the title (background, upstream's shader changes) | The dev copy with the five cherry-picked upstream commits booted to the title at 60 FPS; the shader helpers and the required-draw rescue were active and the pack precompiled in the background. | boot smoke check passed; the plaza and a cold board entry still to look at (bugs 30, 32) |
@@ -786,6 +829,7 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 | M9 | Rewards screen | the area below the header is plain black | pending |
 | M10 | Motion minigames | with F9 (one Joy-Con) the right stick tilts and O shakes; do the 25 motion games feel playable? | pending |
 | M11 | Fast-forward audio | Check pitch and continuity at 1x, 2x and 4x during play and when switching back to 1x. | Owner confirmed fast-forward worked after launching the updated executable (bug 21) |
+| M13 | Esc menu in fullscreen, and Controles | The mouse arrow shows as soon as Esc opens the menu and hides when it closes. In Controles, Trocar a button, press a key, and check it in game; "Voltar às teclas padrão" | pending |
 | M12 | Xbox and Switch board and balloon buttons | Switch between physical Xbox and Switch Pro pads while each menu is open. Check A for Dice Block or the balloon destination, X for Look Around, and Y for Board. | pending |
 
 ## 8. Next steps
