@@ -184,7 +184,8 @@ static void drain(void) {
   for (int i = 0; i < g_qn; i++) {
     Ev& e = g_q[i];
     switch (e.type) {
-      case EV_KEY: { if (g_capture >= 0) { if (e.b && keybind_set(g_capture, e.a)) g_capture = -1; break; }   /* the key is the answer, not navigation */
+      case EV_KEY: { if (g_capture >= 0 && e.b) { if (keybind_set(g_capture, e.a)) g_capture = -1; break; }   /* the press is the answer, not
+                                                                       navigation; releases still reach ImGui so no key stays held there */
         ImGuiKey k = vk_to_key(e.a); if (k != ImGuiKey_None) io.AddKeyEvent(k, e.b != 0);
         if (e.a == VK_CONTROL) io.AddKeyEvent(ImGuiMod_Ctrl, e.b != 0); if (e.a == VK_SHIFT) io.AddKeyEvent(ImGuiMod_Shift, e.b != 0); break; }
       case EV_CHAR: io.AddInputCharacter((unsigned)e.a); break;
@@ -455,15 +456,17 @@ extern "C" void menu_draw_gl(void) {
   ImGui::Begin("OpenJamboree", NULL, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
   /* the tab's content scrolls above the "Sair do jogo" row instead of running under it */
   float footer = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 2;
+  bool controls_shown = false;
   if (ImGui::BeginTabBar("tabs")) {
     if (ImGui::BeginTabItem("Jogo", NULL, tab_flags("jogo"))) { tab_body(tab_game, footer); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Gráficos", NULL, tab_flags("graficos"))) { tab_body(tab_graphics, footer); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Áudio", NULL, tab_flags("audio"))) { tab_body(tab_audio, footer); ImGui::EndTabItem(); }
-    if (ImGui::BeginTabItem("Controles", NULL, tab_flags("controles"))) { tab_body(tab_controls, footer); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Controles", NULL, tab_flags("controles"))) { controls_shown = true; tab_body(tab_controls, footer); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Rede", NULL, tab_flags("rede"))) { tab_body(tab_network, footer); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Sobre", NULL, tab_flags("sobre"))) { tab_body(tab_about, footer); ImGui::EndTabItem(); }
     ImGui::EndTabBar();
   }
+  if (!controls_shown) g_capture = -1;   /* typing in another tab must not rebind a key */
   ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetFrameHeight() - ImGui::GetStyle().WindowPadding.y);
   if (ImGui::Button("Sair do jogo")) ImGui::OpenPopup("sair");
   ImGui::SameLine(); ImGui::TextDisabled("  Esc ou B fecha o menu");
