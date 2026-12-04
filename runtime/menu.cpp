@@ -38,6 +38,7 @@ const char* lan_if_kind_name(void);
 int lan_if_nobc(void);
 int lan_lobby_list(char nick[][32], char ip[][20], int* host, unsigned short* port, int max);
 void online_server_start(void);
+int online_on(void);
 unsigned lan_ip(void);
 void* backend_gl_proc(const char* n);
 int plat_mkdir(const char* path);
@@ -46,6 +47,10 @@ void lan_firewall_fix(void);
 int lan_firewall_state(void);
 void lan_reach_check(void);
 int lan_reach_state(char* ip, unsigned short* port);
+int keybind_count(void);
+const char* keybind_get(int i);
+int keybind_set(int i, int vk);
+void keybind_reset(void);
 extern char g_exename[], g_exedir[];
 }
 
@@ -65,6 +70,8 @@ static void q_lock(void) { pthread_mutex_lock(&g_ql); }
 static void q_unlock(void) { pthread_mutex_unlock(&g_ql); }
 static void set_open(LONG v) { __atomic_store_n(&g_open, v, __ATOMIC_SEQ_CST); }
 #endif
+
+static int g_capture = -1;   /* Controles tab: the button whose "Trocar" waits for the next key */
 
 static void push(int type, int a, int b, float f) {
   q_lock();
@@ -177,7 +184,9 @@ static void drain(void) {
   for (int i = 0; i < g_qn; i++) {
     Ev& e = g_q[i];
     switch (e.type) {
-      case EV_KEY: { ImGuiKey k = vk_to_key(e.a); if (k != ImGuiKey_None) io.AddKeyEvent(k, e.b != 0);
+      case EV_KEY: { if (g_capture >= 0 && e.b) { if (keybind_set(g_capture, e.a)) g_capture = -1; break; }   /* the press is the answer, not
+                                                                       navigation; releases still reach ImGui so no key stays held there */
+        ImGuiKey k = vk_to_key(e.a); if (k != ImGuiKey_None) io.AddKeyEvent(k, e.b != 0);
         if (e.a == VK_CONTROL) io.AddKeyEvent(ImGuiMod_Ctrl, e.b != 0); if (e.a == VK_SHIFT) io.AddKeyEvent(ImGuiMod_Shift, e.b != 0); break; }
       case EV_CHAR: io.AddInputCharacter((unsigned)e.a); break;
       case EV_MOUSE_POS: io.AddMousePosEvent((float)e.a, (float)e.b); break;
@@ -248,13 +257,66 @@ static void tab_graphics(void) {
   toggle("Compilar shaders em segundo plano", "shader_thread", 1, "Evita travadinhas quando aparece um efeito novo.");
 }
 
+/* a Switch button drawn as a small icon, no image files: kind 0 round face button, 1 shoulder, 2 small round (+ -),
+   3 d-pad with one arm lit, 4 stick (L or R) with an arrow (dir 0 up, 1 down, 2 left, 3 right; -1 = click) */
+static void glyph(int kind, const char* label, int dir) {
+  float h = ImGui::GetFrameHeight(), w = kind == 1 ? h * 1.6f : h;
+  ImVec2 p = ImGui::GetCursorScreenPos(), c(p.x + w * 0.5f, p.y + h * 0.5f);
+  ImDrawList* d = ImGui::GetWindowDrawList();
+  const ImU32 fill = IM_COL32(40, 44, 58, 255), edge = IM_COL32(200, 205, 220, 255), lit = IM_COL32(255, 209, 51, 255), txt = IM_COL32(255, 255, 255, 255);
+  float r = h * 0.45f;
+  if (kind == 0 || kind == 2 || kind == 4) { d->AddCircleFilled(c, kind == 2 ? r * 0.8f : r, fill); d->AddCircle(c, kind == 2 ? r * 0.8f : r, edge, 0, 1.5f); }
+  if (kind == 1) { d->AddRectFilled(ImVec2(p.x, p.y + h * 0.1f), ImVec2(p.x + w, p.y + h * 0.9f), fill, h * 0.3f); d->AddRect(ImVec2(p.x, p.y + h * 0.1f), ImVec2(p.x + w, p.y + h * 0.9f), edge, h * 0.3f, 0, 1.5f); }
+  if (kind == 3) {
+    float a = h * 0.16f, b = r;
+    const ImVec2 arm[4][2] = {{ImVec2(c.x - a, c.y - b), ImVec2(c.x + a, c.y - a)}, {ImVec2(c.x - a, c.y + a), ImVec2(c.x + a, c.y + b)},
+                              {ImVec2(c.x - b, c.y - a), ImVec2(c.x - a, c.y + a)}, {ImVec2(c.x + a, c.y - a), ImVec2(c.x + b, c.y + a)}};
+    d->AddRectFilled(ImVec2(c.x - a, c.y - a), ImVec2(c.x + a, c.y + a), fill);
+    for (int i = 0; i < 4; i++) d->AddRectFilled(arm[i][0], arm[i][1], i == dir ? lit : fill, 2);
+    d->AddRect(ImVec2(c.x - a, c.y - b), ImVec2(c.x + a, c.y + b), edge, 2); d->AddRect(ImVec2(c.x - b, c.y - a), ImVec2(c.x + b, c.y + a), edge, 2);
+  } else if (kind == 4 && dir >= 0) {
+    static const float dx[4] = {0, 0, -1, 1}, dy[4] = {-1, 1, 0, 0};
+    float t = r * 0.95f, s2 = r * 0.35f, x = c.x + dx[dir] * t, y = c.y + dy[dir] * t;   /* arrow tip on the rim */
+    d->AddTriangleFilled(ImVec2(x, y), ImVec2(x - dx[dir] * s2 - dy[dir] * s2, y - dy[dir] * s2 - dx[dir] * s2),
+                         ImVec2(x - dx[dir] * s2 + dy[dir] * s2, y - dy[dir] * s2 + dx[dir] * s2), lit);
+  } else if (kind == 4) d->AddCircle(c, r * 0.6f, lit, 0, 2);   /* click: a pressed ring */
+  if (label && kind != 3) { ImVec2 ts = ImGui::CalcTextSize(label); d->AddText(ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), txt, label); }
+  ImGui::Dummy(ImVec2(w, h));
+}
+
 static void tab_controls(void) {
   static const char* const pn[] = {"Pelo nome (A do Xbox = A)", "Pela posição (como no Switch)"};
   static const char* const pv[] = {"0", "1"};
   combo("Botões do controle", "pad_buttons", pn, pv, 2, "0");
   ImGui::SeparatorText("Teclado");
-  ImGui::TextWrapped("Setas = direcional   WASD = analógico   IJKL = analógico direito   U/O = clique dos analógicos\n"
-                     "X/Espaço = A   Z = B   C = X   V = Y   Q = L   E = R   1 = ZL   3 = ZR   Enter = +   Backspace = -");
+  /* same order as INI_KEYS in main.c */
+  static const struct { int kind; const char* label; int dir; const char* name; } b[] = {
+    {0, "A", -1, "A"}, {0, "B", -1, "B"}, {0, "X", -1, "X"}, {0, "Y", -1, "Y"}, {1, "L", -1, "L"}, {1, "R", -1, "R"},
+    {1, "ZL", -1, "ZL"}, {1, "ZR", -1, "ZR"}, {2, "+", -1, "+ (Start)"}, {2, "-", -1, "- (Select)"},
+    {3, NULL, 0, "Direcional: cima"}, {3, NULL, 1, "Direcional: baixo"}, {3, NULL, 2, "Direcional: esquerda"}, {3, NULL, 3, "Direcional: direita"},
+    {4, "L", 0, "Analógico esquerdo: cima"}, {4, "L", 1, "Analógico esquerdo: baixo"}, {4, "L", 2, "Analógico esquerdo: esquerda"}, {4, "L", 3, "Analógico esquerdo: direita"},
+    {4, "R", 0, "Analógico direito: cima"}, {4, "R", 1, "Analógico direito: baixo"}, {4, "R", 2, "Analógico direito: esquerda"}, {4, "R", 3, "Analógico direito: direita"},
+    {4, "L", -1, "Clique do analógico esquerdo"}, {4, "R", -1, "Clique do analógico direito"}};
+  int n = keybind_count(); if (n > (int)(sizeof b / sizeof b[0])) n = (int)(sizeof b / sizeof b[0]);
+  if (ImGui::BeginTable("keys", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+    ImGui::TableSetupColumn("Botão", ImGuiTableColumnFlags_WidthStretch, 3);
+    ImGui::TableSetupColumn("Tecla", ImGuiTableColumnFlags_WidthStretch, 2);
+    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+    ImGui::TableHeadersRow();
+    for (int i = 0; i < n; i++) {
+      ImGui::PushID(i); ImGui::TableNextRow();
+      ImGui::TableNextColumn(); glyph(b[i].kind, b[i].label, b[i].dir); ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(b[i].name);
+      ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
+      if (g_capture == i) ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.2f, 1), "aperte uma tecla...");
+      else { const char* k = keybind_get(i); ImGui::TextUnformatted(*k ? k : "(nenhuma)"); }
+      ImGui::TableNextColumn();
+      if (ImGui::Button(g_capture == i ? "Cancelar" : "Trocar")) g_capture = g_capture == i ? -1 : i;
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
+  }
+  if (ImGui::Button("Voltar às teclas padrão")) { keybind_reset(); g_capture = -1; }
+  ImGui::TextDisabled("Vale na hora. Letras, números, setas, Espaço, Enter, Backspace, Tab, Shift, Ctrl e Alt.");
   ImGui::SeparatorText("Atalhos");
   ImGui::TextWrapped("Esc = este menu (no controle: View + Menu)   F3 = captura de tela   F6 = gravar vídeo   F7 = print em resolução cheia\n"
                      "F8 = acelerar o jogo (1x, 2x, 4x)   F9 = um Joy-Con só (minijogos de movimento)   F11 = tela cheia");
@@ -267,7 +329,7 @@ static void colored_wrapped(const ImVec4& c, const char* fmt, ...) {
 static void tab_network(void) {
   ImGui::TextWrapped("Jogue com amigos pela ZeroTier, Hamachi, Radmin VPN, Tailscale ou na mesma rede de casa: um PC hospeda "
                      "e os outros entram nele. No jogo: Mario Party > Todo o mundo.");
-  toggle("Online ligado", "online", 0, "Ligar ou desligar vale ao reabrir o jogo.");
+  if (toggle("Online ligado", "online", 0, "Ligar vale na hora. Desligar vale ao reabrir o jogo.")) online_on();
   static char host[64], nick[32]; static int role = -1;
   if (role < 0) { snprintf(host, sizeof host, "%s", ini_value("online_host", "")); role = !strcmp(host, "auto") ? 2 : *host ? 1 : 0;
                   if (role == 2) *host = 0;
@@ -275,7 +337,7 @@ static void tab_network(void) {
   ImGui::SeparatorText("Jogadores na rede");
   { static char pn[16][32], pip[16][20]; static int ph[16]; static unsigned short pp[16];
     int np = lan_lobby_list(pn, pip, ph, pp, 16);
-    if (!iv("online", 0)) ImGui::TextDisabled("Ligue o online e reabra o jogo para ver quem está na rede.");
+    if (!iv("online", 0)) ImGui::TextDisabled("Ligue o online para ver quem está na rede.");
     else if (!np) ImGui::TextDisabled("Ninguém mais com o jogo aberto na rede ainda.");
     for (int i = 0; i < np; i++) {
       ImGui::PushID(i);
@@ -377,7 +439,7 @@ extern "C" void menu_draw_gl(void) {
   int w, h; backend_window_size(&w, &h);
   if (!g_ready) setup(h);
   drain();
-  if (!g_open) return;
+  if (!g_open) { g_capture = -1; return; }
   ImGuiIO& io = ImGui::GetIO();
   io.DisplaySize = ImVec2((float)w, (float)h);
   static std::chrono::steady_clock::time_point last; static bool have_last; auto now = std::chrono::steady_clock::now();
@@ -394,15 +456,17 @@ extern "C" void menu_draw_gl(void) {
   ImGui::Begin("OpenJamboree", NULL, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
   /* the tab's content scrolls above the "Sair do jogo" row instead of running under it */
   float footer = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 2;
+  bool controls_shown = false;
   if (ImGui::BeginTabBar("tabs")) {
     if (ImGui::BeginTabItem("Jogo", NULL, tab_flags("jogo"))) { tab_body(tab_game, footer); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Gráficos", NULL, tab_flags("graficos"))) { tab_body(tab_graphics, footer); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Áudio", NULL, tab_flags("audio"))) { tab_body(tab_audio, footer); ImGui::EndTabItem(); }
-    if (ImGui::BeginTabItem("Controles", NULL, tab_flags("controles"))) { tab_body(tab_controls, footer); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Controles", NULL, tab_flags("controles"))) { controls_shown = true; tab_body(tab_controls, footer); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Rede", NULL, tab_flags("rede"))) { tab_body(tab_network, footer); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Sobre", NULL, tab_flags("sobre"))) { tab_body(tab_about, footer); ImGui::EndTabItem(); }
     ImGui::EndTabBar();
   }
+  if (!controls_shown) g_capture = -1;   /* typing in another tab must not rebind a key */
   ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetFrameHeight() - ImGui::GetStyle().WindowPadding.y);
   if (ImGui::Button("Sair do jogo")) ImGui::OpenPopup("sair");
   ImGui::SameLine(); ImGui::TextDisabled("  Esc ou B fecha o menu");

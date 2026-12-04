@@ -218,6 +218,8 @@ static int x11_vk(KeySym k){
     case XK_Down: return 0x28; case XK_Prior: return 0x21; case XK_Next: return 0x22; case XK_Home: return 0x24; case XK_End: return 0x23;
     case XK_Delete: return 0x2E; case XK_BackSpace: return 0x08; case XK_space: return 0x20; case XK_Return: case XK_KP_Enter: return 0x0D;
     case XK_Shift_L: case XK_Shift_R: return 0x10; case XK_Control_L: case XK_Control_R: return 0x11; case XK_Alt_L: case XK_Alt_R: return 0x12; }
+  if(k>=XK_a && k<=XK_z) return (int)('A'+(k-XK_a));          /* letters and digits: the rebindable game keys */
+  if(k>=XK_0 && k<=XK_9) return (int)('0'+(k-XK_0));
   return 0; }
 
 /* each compile thread takes the next shared context */
@@ -232,16 +234,8 @@ void backend_window_size(int* w, int* h){ *w=g_ww; *h=g_wh; }
 
 void video_present_rgba(const u32* px, int w, int h, int stride){ extern void gpu_gl_present_cpu(const u32*,int,int,int); gpu_gl_present_cpu(px,w,h,stride); }
 
-/* keys -> HidNpadButton bits, the same layout as on Windows */
-static u64 keymap(KeySym k){
-  switch(k){ case XK_x: case XK_space: return 1ull<<0; /* A */ case XK_z: return 1ull<<1; /* B */ case XK_c: return 1ull<<2; /* X */ case XK_v: return 1ull<<3; /* Y */
-    case XK_q: return 1ull<<6; /* L */ case XK_e: return 1ull<<7; /* R */ case XK_1: return 1ull<<8; /* ZL */ case XK_3: return 1ull<<9; /* ZR */
-    case XK_Return: case XK_KP_Enter: return 1ull<<10; /* + */ case XK_BackSpace: return 1ull<<11; /* - */
-    case XK_Left: return 1ull<<12; case XK_Up: return 1ull<<13; case XK_Right: return 1ull<<14; case XK_Down: return 1ull<<15;
-    /* stick keys, turned into axes later */
-    case XK_a: return 1ull<<40; case XK_w: return 1ull<<41; case XK_d: return 1ull<<42; case XK_s: return 1ull<<43;
-    case XK_j: return 1ull<<44; case XK_i: return 1ull<<45; case XK_l: return 1ull<<46; case XK_k: return 1ull<<47; }
-  return 0; }
+/* keys -> HidNpadButton bits, from the [Keyboard] keys of the .ini (main.c), the same as on Windows */
+static u64 keymap(KeySym k){ extern unsigned long long keybind_bits(int vk); return keybind_bits(x11_vk(k)); }
 
 /* one-shot keys act on the first press only, not on auto-repeat */
 static int key_once(KeySym k, int down){

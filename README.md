@@ -85,7 +85,8 @@ macOS (Apple Silicon): `brew install sdl3 cmake pkg-config mesa python3`, then t
 
 Saves go to `games/<Game>_data/save/`. Controls and options: [`README.txt`](README.txt) (F1 in game shows the keys).
 Keyboard: arrows = D-pad, WASD = left stick, IJKL = right stick, U/O = stick clicks, X/Space = A, Z = B, C = X, V = Y,
-Q = L, E = R, Enter = +, Backspace = -. F9 switches player 1 between a Pro Controller and one Joy-Con (motion games).
+Q = L, E = R, Enter = +, Backspace = -. Change any of them in the Esc menu's Controles tab (or `[Keyboard]` in the
+.ini). F9 switches player 1 between a Pro Controller and one Joy-Con (motion games).
 A confirms the selected Dice Block or balloon destination, X opens Look Around, and Y opens Board.
 `pad_buttons=1` forces Switch positions on any controller.
 F3 saves a screenshot, F5 traces a frame, F6 records video, F7 captures a full-resolution PNG, and F8 changes play

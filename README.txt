@@ -90,6 +90,8 @@ notice) that the recompiler and every recompiled game show when they start.
               X/Space = A, Z = B, C = X, V = Y, Q = L, E = R, 1 = ZL, 3 = ZR,
               Enter = +, Backspace = -, U / O = left / right stick click
               C opens Look Around and V opens Board.
+              Change any key in the Esc menu's Controles tab (Trocar), or in
+              [Keyboard] key_a= ... key_rstick_click= of the .ini.
     F1 help   F3 screenshot   F4 FPS limit 60 / unlimited   F5 diagnostic trace
     F6 record .mp4 video (Windows)   F7 full-resolution PNG   F8 fast-forward (OpenGL)
     F9 player 1: Pro Controller / one Joy-Con (motion minigames: right stick

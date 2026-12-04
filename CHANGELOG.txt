@@ -3,6 +3,12 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: online turned on in the Esc menu works without restarting the game: "Conectar" no longer loops back to the
+  "who do you play with" question. Bug 35.
+- Fork: the Esc menu shows the mouse arrow in fullscreen. Bug 36.
+- Fork: keyboard keys can be changed: the Esc menu's Controles tab lists every Switch button with its icon, its key
+  and a Trocar button (Windows and Linux); also [Keyboard] key_*= in the .ini.
+
 - Fork: Linux release packages set the game up again: the NSP extractor sat inside its source folder, where setup never
   looked, so every Linux package stopped at "tools/nsp_extract is missing". CI now checks the packages. Bug 33.
 - Fork: the in-game Esc menu on Linux too (keyboard, mouse, Back+Start on a pad), Rede tab included. Esc no longer

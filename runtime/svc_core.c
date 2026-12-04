@@ -547,7 +547,7 @@ static int profile_disp(SvcObj* o, IpcCtx* c){
 
 /* IManagerForApplication, the network service side of a user. there's no NSA on pc so CheckAvailability says "not
    available" (same as yuzu) and the account id is just a fixed non-zero value */
-static int online_on(void);
+int online_on(void);
 /* IAsyncContext of an account request that is already finished: its event is signalled, HasDone says yes, GetResult 0 */
 static int acc_async(SvcObj* o, IpcCtx* c){ (void)o;
   switch(c->cmd){
@@ -727,7 +727,12 @@ static SvcObj* new_pctl(void){ return svcobj_new("pctl",pctl_disp,0); }
 static void net_trace(const char* who, IpcCtx* c);
 /* online=1 in the .ini (docs/ONLINE_SPEC.md, work in progress): nifm answers "connected" so the game goes on into its
    online mode, and every call it makes there shows up in the log. off by default: the game stays offline */
-static int online_on(void){ static int v=-1; if(v<0){ extern const char* ini_value(const char*, const char*); v=strcmp(ini_value("online","0"),"0")!=0; if(v){ LOG("online: nifm reports a connection (online=1)\n"); extern void online_certs_ensure(void); online_certs_ensure(); extern void lan_lobby_start(void); lan_lobby_start(); extern void online_server_start(void); online_server_start(); } } return v; }
+/* re-read until it is on, so turning it on in the Esc menu works at once (the game asks nifm again on Connect).
+   turning it off still needs a restart. the Esc menu also calls this, to start the lobby and the server right away */
+/* when the game opened nifm (at boot): IsAnyInternetRequestAccepted's delay counts from here, not from the first
+   Connect, or online turned on in the Esc menu would still send Connect back for 60 s */
+static u64 g_nifm_t0;
+int online_on(void){ static int v; if(!v){ extern const char* ini_value(const char*, const char*); v=strcmp(ini_value("online","0"),"0")!=0; if(v){ LOG("online: nifm reports a connection (online=1)\n"); extern void online_certs_ensure(void); online_certs_ensure(); extern void lan_lobby_start(void); lan_lobby_start(); extern void online_server_start(void); online_server_start(); } } return v; }
 static int nifm_req(SvcObj* o, IpcCtx* c){ (void)o;
   if(online_on()) net_trace("nifm IRequest",c);
   switch(c->cmd){ case 0: out32(c,online_on()? 3 : 1); return 0; case 1: return online_on()? 0 : RC(110,300);
@@ -755,12 +760,12 @@ static int nifm_gen(SvcObj* o, IpcCtx* c){ (void)o;
     case 18: if(online_on()){ out8(c,1); out8(c,3); out8(c,4); return 0; } out32(c,0); return 0;   /* GetInternetConnectionStatus: wifi, strength 3, connected */
     case 21: { /* IsAnyInternetRequestAccepted. "yes" during the boot check sends the SDK down a path the runtime lacks (jump to 0), "no" later
                   makes the online menu loop back. tracing experiment: no for the first 60 s, then yes (docs/ONLINE_SPEC.md) */
-      static u64 t0; u64 now=plat_ns(); if(!t0) t0=now; static i64 delay=-1; if(delay<0){ extern const char* ini_value(const char*, const char*); delay=atoll(ini_value("online_delay","60")); }
+      u64 now=plat_ns(); if(!g_nifm_t0) g_nifm_t0=now; u64 t0=g_nifm_t0; static i64 delay=-1; if(delay<0){ extern const char* ini_value(const char*, const char*); delay=atoll(ini_value("online_delay","60")); }
       int yes= online_on() && now-t0>(u64)delay*1000000000ull; if(yes) LOG("online: internet request accepted\n"); out8(c,(u8)yes); return 0; }
     case 22: out8(c,0); return 0; case 1: outbytes(c,"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10",16); return 0; }
   return 0; }
 
-static int nifm_disp(SvcObj* o, IpcCtx* c){ if(c->cmd==4||c->cmd==5){ out_obj(c,svcobj_new("IGeneralService",nifm_gen,0)); return 0; } return quiet_ok(o,c); }
+static int nifm_disp(SvcObj* o, IpcCtx* c){ if(c->cmd==4||c->cmd==5){ if(!g_nifm_t0) g_nifm_t0=plat_ns(); out_obj(c,svcobj_new("IGeneralService",nifm_gen,0)); return 0; } return quiet_ok(o,c); }
 
 static SvcObj* new_nifm(void){ return svcobj_new("nifm",nifm_disp,0); }
 
