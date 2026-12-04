@@ -23,7 +23,8 @@ Last updated 2026-12-03. Keep this table current with every change (see `AGENTS.
 | Motion minigames (25) | **fixed** (bug 19): play as one Joy-Con with F9; right stick tilts, O shakes. Feel still to be checked by the owner (M10) |
 | New party | works: party rules tutorial (scroll with the D-pad), board and settings, turn order, first turn, autosave |
 | Pause menu on the board | works (Resume, exit to the balloon or plaza with its confirmation) |
-| Load hitches | OpenGL texture preparation is faster (bug 26). The tested Mega Wiggler resume route stayed below 1.5 s per frame gap. Other boards showed 2.7-7.2 s gaps on first entry (section 9). Long stalls remain open |
+| Load hitches | OpenGL texture preparation is faster (bug 26). The tested Mega Wiggler resume route stayed below 1.5 s per frame gap. Other boards showed 2.7-7.2 s gaps on first entry (section 9). On NVIDIA, cold shader compiles no longer hold up the GL thread, and shaders already seen are preloaded after each runtime update (bug 32, from upstream). Long stalls remain open |
+| Party Plaza paving and fountain | **fixed** upstream and taken into the fork (bug 30): continuous paving, softer fountain highlights |
 | Save dates | **fixed** (bug 6): parties were dated 12/31/1969 |
 | Mode list backdrop | not reproduced: the gray panel seen there is the game's own Offline Data dialog |
 | Reading the user's dump in place | works (`game_dump=`), nothing copied |
@@ -510,6 +511,43 @@ there is no dump on the dev Mac. Nothing here has run with the game yet.
   2026-12-03 never reached the online menu (both copies ran at 0.2-0.6 FPS while the PC's GPU was busy with another
   game), and the id is only made when the game asks for its account there.
 
+### Bug 30: blocky paving and bright fountain reflections in the Party Plaza flyover (fixed upstream, taken)
+
+Upstream's bug 27 (its PR #15), cherry-picked on 2026-12-03 (`a843b0f`, `e68d562`); the full investigation is in
+upstream's `docs/JAMBOREE_PORT.md`. It is the noisy paving this fork had listed as an open next step.
+- **Cause.** The game builds the plaza lighting atlas's lower mip levels with corner-origin bilinear 2D blits and
+  passes `(1,1)` as the first sample of each 2:1 copy; OpenGL takes rectangle edges, so each level was shifted one
+  texel and the shift added up down the chain. Separately, the shader translator read `TEX.B`'s LOD and offset fields
+  at `TEX`'s bit positions, so the water's bindless samples lost their explicit levels.
+- **Fix.** `gpu_engines.c` turns the corner-origin position into integer rectangle edges; `shader.c` decodes `TEX.B`'s
+  own fields. Upstream's check (Windows OpenGL, RTX 4060 Ti): regular brick courses around the fountain, ripples kept,
+  less glare. Not yet looked at in the fork's own build (owner check).
+
+### Bug 31: character preview blank on the first hover (improved upstream, driver-limited, taken)
+
+Upstream's bug 28. With empty shader caches, each character's preview needs two programs and an NVIDIA cold compile
+takes 0.3-0.9 s. Upstream measured Boo's first preview at 1.36 s; with bug 32's change the programs compile in
+parallel helpers and it fell to 0.97 s. What remains is the driver's own compile time; later launches load the
+programs from the runtime cache.
+
+### Bug 32: assets black for a moment and multi-second freezes on first board entry (NVIDIA, fixed upstream, taken)
+
+Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1`, and `612fff7` for the upload trace).
+- **Cause.** On NVIDIA, a shader compile in a worker context holds up driver calls on the GL thread (as in bug 16), so
+  texture uploads queued behind cold compiles: upstream's Roll 'em Raceway entry with empty caches had a 4.2 s freeze
+  and the track, tires and crowd black for about 0.5 s.
+- **Fix.** NVIDIA auto mode sends every source compile for a draw that can be skipped to helper processes (2 to 6 by
+  hardware threads), full-screen passes get a priority queue, and a required draw waiting on a queued program gets a
+  second compile at the front of the in-game queue. Upstream's result on that route: longest gap 0.56-0.57 s, 0-2 slow
+  uploads. Each helper uses about 130 MB.
+- **Shaders after a runtime update.** The runtime also saves each shader's translation inputs in
+  `shader_cache/shader_inputs_v1.bin` and, at start, translates and precompiles them again with the current runtime.
+  This matters here: every merge into this fork's main publishes a new runtime, which used to start with a cold cache.
+- **Checked in the fork** (2026-12-03): the five commits apply on the fork's runtime without code conflicts and the
+  Windows runtime builds; CI builds Linux and macOS. A 90 s background boot of the dev copy reached the title at 60 FPS
+  with the helpers on (`programs for skippable draws compile in helper processes`, four required-draw rescues, 2,132
+  pack shaders precompiling in the background) and no crash. Boards not played yet in the fork's build.
+
 ## 3. Features added
 
 - Joining without the host's IP: `online_host=auto` joins the game that announces it hosts in the lobby (with the port
@@ -562,6 +600,7 @@ there is no dump on the dev Mac. Nothing here has run with the game yet.
 | `SWR_DRAW_SYNC=1` (with `SWR_NO_GLQ=1`) | `glFinish` after every draw, logs each draw and the slow ones |
 | `SWR_CMP_LOG=1` | logs shader worker jobs. `try binary` is a cache attempt. Completion labels distinguish binary loads from source compiles |
 | `SWR_IPC_LOG=1` | logs every IPC call and result except hid/audio/nvdrv |
+| `SWR_GL_UPLOAD_MS=N` | logs queued `glCompressedTexSubImage2D` calls that take at least N ms (from upstream, bug 32). Use with `SWR_SLOW_FRAME_MS` for board-entry stalls |
 | `SWR_TRACE_DYN=lo-hi,clo-chi` (hex) | logs each function in `[lo,hi)` the first time it's called through the dispatch table from a return address in `[clo,chi)` (calls between modules, e.g. `boot.nro` → main, main → sdk) |
 | `SWR_OPEN_CONTEXT_USER=1` | acc:u0 131 answers with the user again (pre-bug-4 behaviour) |
 | `SWR_BRX_DUMP=1` | with `no LDC found`, lists the 64 instructions before the BRX |
@@ -667,6 +706,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-03 | Boot to the title (background, upstream's shader changes) | The dev copy with the five cherry-picked upstream commits booted to the title at 60 FPS; the shader helpers and the required-draw rescue were active and the pack precompiled in the background. | boot smoke check passed; the plaza and a cold board entry still to look at (bugs 30, 32) |
 | 2026-12-03 | Online, two copies on one PC (background) | The joining copy, with `online_host=auto`, found the host 2 s after start and its connection test said the host's server answers; both copies logged that the Windows firewall lets them in. Both then ran at 0.2-0.6 FPS (the PC's GPU was busy with another game) and never reached the title in 180 s, so matchmaking and the new account id were not reached. Separately, certificates made by the same code on Linux (GCC 15.2) and Windows (GCC 16.2) were byte-identical (SHA-256 `af66c2d4...`), so a Linux friend trusts a Windows host. | auto join, connection test and firewall check work at start; matchmaking to rerun on a free PC (bugs 28, 29) |
 | 2026-11-28 | Rainbow Galleria, cold board entry | Baseline and updated background replays opened the board; the longest frame gap fell in this pair, with six gaps over 50 ms in both. | exact untile output and faster CPU routine verified; repeat board timing before attributing a change (bug 26) |
 | 2026-11-28 | Kamek's opening flyover | Matched background runs averaged 53.9 and 58.5 FPS over the sampled opening segment before and after the conversion change. | improvement measured (bug 24) |
@@ -725,8 +765,8 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 4. Bug 12's real cause (why the console keeps the snapshot copy), then drop the workaround.
 5. Board: a waiting player (Mario, on a space further down the path) looked see-through. Check whether that's the
    game's own fade or a rendering bug.
-6. Plaza overview: the paving around the fountain looks noisy from far away (reported; likely the texture's lower
-   mips, ASTC decoded to BC3 on GPUs without ASTC). Not reproduced yet: needs the first-visit plaza tour.
+6. Party Plaza (bug 30, taken from upstream): look at the paving around the fountain in the first-visit overview and
+   at the balloon departure in the fork's build.
 7. Hold-to-start ("-/+ Start!" in minigame practice) and other hold inputs with a real pad.
 8. Why the hints rebuild is slower (see above) before using it; audio by ear, performance on long sessions.
 9. Packaging: fold `get_gxx.py` into `tool/get_deps.py`, make `--link` the tool's default, and a release check that
@@ -756,6 +796,11 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
     drewkellar) is listed since 2026-12-02: base game 1.1.0, Windows only, no online. The fork stays on update 2.3.0
     (owner's decision, 2026-12-03); upstream's issue #24 says 2.4.0 is the only update a Switch can still download, so
     only players who kept a 2.3.0 dump can build the fork.
+19. The Esc menu on Linux (owner's choice, 2026-12-03, over upstream's F1 panel): the menu is Dear ImGui on Win32 +
+    OpenGL; the X11 backend needs its input hooks and a GL draw call, so the Linux friend gets the Rede tab.
+20. Also from upstream, not taken yet (see section 11): the launcher's settings rows, texture filtering, the FPS
+    counter, the video memory guard, 90/120 FPS limits and remappable hotkeys (into the Esc menu), `.xci` input, a
+    smaller release zip.
 
 ## 9. Board coverage
 
@@ -830,3 +875,16 @@ fork's version stays. Merge of 2026-11-28 (upstream up to PR #16):
   SDL3 path (upstream's `pad_win32.c` stays in the tree but is not built), the on-disk texture cache combined with
   upstream's texture upload change.
 - Fork test scripts (`online_probe.ps1`, `run_any.ps1`) now capture with F7, since F8 changes the speed.
+
+Comparison of 2026-12-03 (upstream, now ZabianGaming/OpenJamboree, 43 commits past its PR #16, up to its 1.0.2):
+- Cherry-picked (`-x`, the code as is, the docs rewritten here): the Party Plaza fix (bug 30), NVIDIA cold compiles in
+  helpers and shader preloading after runtime updates (bugs 31, 32), and the slow upload trace (`SWR_GL_UPLOAD_MS`).
+  The five commits applied without code conflicts.
+- Worth porting later (next step 20): its Recomp Launcher settings rows; from its F1 panel, texture filtering, the FPS
+  counter, the video memory guard, 90/120 FPS and remappable hotkeys with F10 back to 1x (the panel itself conflicts
+  with the fork's Esc menu and SDL3 pads in `backend_win32.c`); `.xci` and folder input for the base game; the smaller
+  release zip.
+- Not taken: the OpenJamboree.exe start screen with its Update button and setup window (Windows only, what the Recomp
+  Launcher already does), the folder reorganisation (`recompiler/`, `launcher/app/`, `tools/dev/`, `deps/`), README.txt
+  merged into README.md and the changelog moved, and its base game 1.1.0 target. `runtime/` keeps the same path in
+  both, so runtime commits still cherry-pick.
