@@ -106,7 +106,7 @@ Remove one only after a two-player test passes without it.
 | Key | Default | Meaning |
 |---|---|---|
 | `online` | `0` | `1` = the online mode is available (and this PC hosts if `online_host` is empty). |
-| `online_host` | empty | The host's address (its ZeroTier/LAN IP). Empty on the host itself. `auto`: the game that announces it hosts in the lobby, with the port it announces; if none does, the auto games vote and the lowest lobby id hosts (Esc menu "Automático", Recomp Launcher "Automatic (join whoever hosts, or host)"). |
+| `online_host` | empty | The host's address (its ZeroTier/LAN IP). Empty on the host itself. `auto`: the game that announces it hosts in the lobby, with the port it announces; if none does, the auto games vote and the lowest lobby id hosts (Esc menu "Automatic", Recomp Launcher "Automatic (join whoever hosts, or host)"). |
 | `online_port` | `47443` | TCP port of the built-in server (the game's 443 is redirected to it). |
 | `online_stun_port` | `3478` | UDP port of the STUN responder. |
 | `online_user` | a random id kept in `<exe>_online/user` | Picks this game's account id. Each install makes its own the first time it goes online (bug 29: the computer's name made two Steam Decks one player). |
@@ -153,7 +153,7 @@ that allows every network type. Only rules for this program are read, not rules 
    interface.
 6. In the game: Mario Party > Todo o mundo on both PCs within the host's `online_search_wait` (120 s).
 
-Joining without typing the IP: `online_host=auto` (Esc menu "Automático", Recomp Launcher "Online play >
+Joining without typing the IP: `online_host=auto` (Esc menu "Automatic", Recomp Launcher "Online play >
 Automatic") joins the game that announces it hosts in the lobby, and if nobody hosts the `auto` games choose one: the
 lobby hello's byte 12 is 1 (hosts) or 0, and the byte after the nickname's 0 is 1 for an undecided auto game (older
 builds stop reading at the nickname, so they never take an undecided game for a host); 3 s after its lobby starts an undecided game
