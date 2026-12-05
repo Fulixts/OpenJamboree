@@ -271,7 +271,9 @@ static void mm_token(char* o, size_t cap, const Session* s, const char* us, cons
 
 static void user_session_name(char* o, size_t cap, const Session* s, int i){ snprintf(o,cap,"%s/userSessions/%02x",s->name,i); }
 static void user_session_msg(PB* u, const Session* s, int i){ char nm[140]; user_session_name(nm,sizeof nm,s,i);
-  pb_str(u,1,nm); pb_str(u,2,s->user[i]); pb_seconds(u,4,s->born); pb_int(u,5,2); }
+  pb_str(u,1,nm); pb_str(u,2,s->user[i]); pb_seconds(u,4,s->born); pb_int(u,5,2);
+  /* the player's own attributes (_Bex_PlayerNames, _Bex_PlayerNsaIds...): the group list needs them to show the group */
+  const u8* at; size_t an; if(s->defs[i] && pb_get(s->defs[i],s->defn[i],2,&at,&an,NULL)) pb_bytes(u,7,at,an); }
 /* nn.npln.matchmaking.v1.GameSession */
 static void session_msg(PB* out, const Session* s){
   pb_str(out,1,s->name); pb_int(out,2,(u64)mm_size()); pb_int(out,3,(u64)s->nu); pb_int(out,4,s->nu<mm_size());
@@ -322,25 +324,44 @@ static int ticket_new(int kind, const u8* q, size_t n, PB* out){
   LOG("online: %s ticket %s for %s, config %s\n",kind? "matchmaking" : "room",t->name,t->nu? t->user[0] : "?",t->config);
   return 0; }
 
-/* the room has every KeyValue of MapValue q (same key, same encoded value) */
+/* the room fits the search properties (MapValue q): an empty string asks nothing (searchWord ""), an integer is a
+   mask the room's value must lie in (gameMode: the search sends 0x104ff, a 4-player group has 0x4ff), anything else
+   must be equal */
 static int props_match(const Session* s, const u8* q, size_t qn){
   size_t o=0; const u8* kv; size_t kn; char key[64];
   while(q && pb_next(q,qn,1,&o,&kv,&kn)){ if(!kv_key(kv,kn,key,sizeof key)) continue;
-    int hit=0; size_t o2=0; const u8* kv2; size_t kn2; char k2[64];
-    while(!hit && s->propn && pb_next(s->props,s->propn,1,&o2,&kv2,&kn2)) hit= kv_key(kv2,kn2,k2,sizeof k2) && !strcmp(k2,key) && kn2==kn && !memcmp(kv2,kv,kn);
+    const u8* v; size_t vn; u64 qi=0; const u8* sv; size_t svn;
+    if(!pb_get(kv,kn,2,&v,&vn,NULL)) continue;
+    if(pb_get(v,vn,7,&sv,&svn,NULL) && !svn) continue;
+    int hit=0, isint=pb_get(v,vn,3,NULL,NULL,&qi); size_t o2=0; const u8* kv2; size_t kn2; char k2[64];
+    while(!hit && s->propn && pb_next(s->props,s->propn,1,&o2,&kv2,&kn2)){
+      if(!kv_key(kv2,kn2,k2,sizeof k2) || strcmp(k2,key)) continue;
+      const u8* v2; size_t vn2; u64 ri=0;
+      if(isint) hit= pb_get(kv2,kn2,2,&v2,&vn2,NULL) && pb_get(v2,vn2,3,NULL,NULL,&ri) && (ri&qi)==ri;
+      else hit= kn2==kn && !memcmp(kv2,kv,kn); }
     if(!hit) return 0; }
   return 1; }
+/* the alias is the room's own id: the joiner asks GetGameSessionShortAlias for ".../GameSessionShortAliases/<room id>".
+   the game parses the capital G collection name; "gameSessionShortAliases" made the host abort */
+static void alias_name(const char* gs, char* nm, size_t cap){ const char* id=strrchr(gs,'/'); snprintf(nm,cap,"tenants/current/GameSessionShortAliases/%s",id? id+1 : gs); }
 static void hexlog(const char* what, const u8* q, size_t n);
 static int gamesession(const char* m, const u8* q, size_t n, PB* out){
   if(!strcmp(m,"ListLatencyMeasurementServers")) return 0;                 /* none: latencies stay empty */
-  /* online_short_alias=0 (default, the only path verified to reach a party): answer UNIMPLEMENTED, the game goes on without a room code */
-  if(!strcmp(m,"CreateGameSessionShortAlias") && !atoi(ini_value("online_short_alias","0"))) return -1;
+  /* short aliases (the group ID): plaza groups (config BqP4) need one, as the group list asks for each group's and
+     shows nothing without it. random-match rooms (BqP1) get none unless online_short_alias=1: answering there stopped
+     both players before Pia (problem 14), and without one the game goes on without a room code */
   if(!strcmp(m,"CreateGameSessionShortAlias")){ const u8* a; size_t an; char gs[96]="", nm[128];
     /* {parent 1, game_session_short_alias 2 {game_session 2}} -> GameSessionShortAlias {name 1, game_session 2, expire_time 3} */
     if(pb_get(q,n,2,&a,&an,NULL)) pb_getstr(a,an,2,gs,sizeof gs);
-    u32 h=(u32)fnv(gs,strlen(gs)); snprintf(nm,sizeof nm,"tenants/current/gameSessionShortAliases/%08u",h%100000000u);
+    mmlk(); Session* s=ss_find(gs); int group= s && strstr(s->config,"BqP4"); pm_unlock(&g_mmlk);
+    if(!group && !atoi(ini_value("online_short_alias","0"))) return -1;
+    alias_name(gs,nm,sizeof nm);
     pb_str(out,1,nm); pb_str(out,2,gs); pb_seconds(out,3,(i64)time(NULL)+3600); LOG("online: short alias %s for %s\n",nm,gs); return 0; }
-  if(!strcmp(m,"GetGameSessionShortAlias")){ return 5; }
+  if(!strcmp(m,"GetGameSessionShortAlias")){ char want[128], nm[128], gs[96]=""; pb_getstr(q,n,1,want,sizeof want);   /* {name 1} */
+    mmlk(); for(Session* s=g_ss;s && !*gs;s=s->next){ alias_name(s->name,nm,sizeof nm); if(!strcmp(nm,want)) snprintf(gs,sizeof gs,"%s",s->name); } pm_unlock(&g_mmlk);
+    LOG("online: short alias %s -> %s\n",want,*gs? gs : "no such group");
+    if(!*gs) return 5;
+    pb_str(out,1,want); pb_str(out,2,gs); pb_seconds(out,3,(i64)time(NULL)+3600); return 0; }
   if(!strcmp(m,"AllocateIceServerSet")){
     /* IceServerSet {name 1, stun_server 2 {host 1, port 2, protocol 3 (1 udp)}, turn_servers 3, ttl 4, update_time 5,
        client_cache_duration 6}: STUN on the host itself (online.c answers Binding requests on online_stun_port) */
