@@ -623,12 +623,15 @@ programs from the runtime cache.
 - **Diagnostic exit:** the game was reported to close just after `SWR_BEX_BT` printed the stack. The diagnostic
   treated an in-range `x28` as a readable guest pointer and could also read across frame boundaries or into code
   mapping gaps. The stack walk and optional result-field read now check guest mappings and read permissions.
-  The original plaza replay still needs to confirm that the diagnostic no longer closes the game.
+  A replay using the adapter IP printed the backtrace twice and stayed up through the normal end of the run.
 - **Same-PC loopback:** `online_host=127.0.0.1` failed on a same-PC pair. A standalone Winsock test reproduced
   error 10049 when a TCP socket bound to a non-loopback adapter connected to `127.0.0.1`; the same listener accepted
   connections from loopback sources. `lan.c` now lets the OS select the source for loopback destinations when the
   chosen adapter is outside loopback, while keeping explicit loopback adapter binds for two-copy tests.
-  A full game replay is still needed.
+  A two-copy Windows replay confirmed that the guest connects to `127.0.0.1`, lists the group, and the server
+  accepts `JoinGameSession`. The game still logs `Join Fail` roughly nine seconds after `Join Start`, without
+  reaching `Join End`. The server exchanged Gamesync station messages; admission and establishing the game
+  session are separate milestones.
 - **First draw:** some letters were missing on the first draw of the join list. The rendering cause is unconfirmed.
 - **Found on the way: the host's online server broke after two connections at once.** Evidence: in three scripted
   runs the host's "Partida online" did nothing; its log had `TLS handshake with ... failed: RSA - The private key
@@ -927,6 +930,8 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 | Date | Where | What | State |
 | --- | --- | --- | --- |
 | 2026-12-05 | Two copies on one PC (visible, scripted), plaza PC groups | B's "Entrar em um grupo" now lists A's group with name and character (the first draw had letters missing from the name, "A  i riao"; the next one was right). "Sim" joins (host log `joins group ... -> joined`, 2/4 on both), then B leaves on its own 0.5 s later and shows the list again; the owner saw "não foi possível". Later runs: B's stack shows `menu00::JoinSessionFiber` leaving because `IsHost()` is true on B; three runs where A's "Partida online" did nothing were the TLS race (two handshakes at once broke the host's RSA key). | list fixed; TLS race fixed; join still drops (bug 40) |
+| 2026-12-05 | Two background copies on Windows, guest on `127.0.0.1`, plaza PC groups | The guest reached the server and the list showed the full host name. The server accepted the join; the guest logged `Join Fail` about nine seconds later without `Join End`. | loopback reaches the server; game session still fails (bug 40) |
+| 2026-12-05 | Same Windows pair, guest on the host adapter IP, plaza PC groups | The guest logged `Join End`, then `LeaveSession Start` 0.22 s later. `SWR_BEX_BT` printed on two listener calls; the game remained running until the replay stopped it. | reproduced the post-join exit; backtrace survived (bug 40) |
 | 2026-12-05 | Owner, Recomp Launcher build, Esc menu | No mouse arrow and no button icons in Controles (the launcher's runtime predated #14), a poor look, a small window, Portuguese text, and a controller that walked a Tab-like focus box through the menu. Asked for English, a bigger window, console-style controller use (up/down rows, left/right values, LB/RB tabs) and a Controls table of Switch buttons with their keyboard key and controller button (Xbox, PS4, PS5) that a click rebinds. | redesigned (bug 39); background captures checked, real pad and arrow are owner checks M13, M14 |
 | 2026-12-04 | Owner (Windows) and a friend (Linux in Docker), ZeroTier | With the owner's IP typed in, the friend joined: both searched in Mario Party > Todo o mundo, were matched with two CPUs, the intro played, and the friend dropped at the turn-order dice roll (bug 38). A room the owner made at the plaza PC never showed for the friend: the host serves only the random search (no room list, join or friends yet). | drop not reproduced after bug 37's fix (bug 38); plaza PC rooms open (next steps) |
 | 2026-12-04 | Owner, Recomp Launcher build, online | Online switched on in the Esc menu while playing: Conectar looped back to the "who do you play with" question (bug 35). In fullscreen the Esc menu had no mouse arrow (bug 36). The Controles tab only had text, with no button icons and no way to change keys. | fixed; online and Controles picture checked in background, mouse arrow is owner check M13 |
