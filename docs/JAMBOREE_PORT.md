@@ -601,12 +601,12 @@ programs from the runtime cache.
   adapter's network logs `online: this PC has no address on the host's network ...` and the Rede tab says so in red
   (`lan_off_host_net`, `lan.c`).
 - **Automatic host** (asked by the owner in the same playtest): `online_host=auto` no longer only joins. A game that
-  hosts announces role 1 in the lobby, an undecided `auto` game role 2; an `auto` game joins the host with the lowest
+  hosts sets the lobby hello's host byte, an undecided `auto` game sets one extra byte after its nickname; an `auto` game joins the host with the lowest
   lobby id, and if nobody hosts, 3 s after its lobby started the undecided `auto` game with the lowest id hosts and
   starts the server. A game that hosts keeps hosting until it closes. The game's DNS lookup waits up to 6 s for the
   vote. The Rede tab has "Automático" first ("Entro pelo IP" and "Eu hospedo" stay), and the Recomp Launcher's
-  Online play has "Automatic (join whoever hosts, or host)". Older builds send roles 0 and 1 only, so they never take
-  part in a vote and an old `auto` game still joins a new host.
+  Online play has "Automatic (join whoever hosts, or host)". Older builds read only the host byte, so they never take an
+  undecided game for a host, never take part in a vote, and an old `auto` game still joins a new host.
 - **Checked** (2026-12-05, two background copies on this PC, both `auto`, ZeroTier address): A opened 20 s before B:
   A hosted 3 s after its online started and B joined it 2 s after its own; both opened together: exactly one hosted
   (the lower id) and the other joined. Then A idle and B walked to Todo o mundo > Conectar: B resolved the

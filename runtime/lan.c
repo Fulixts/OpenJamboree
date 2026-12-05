@@ -878,10 +878,12 @@ static void lobby_thread(void* arg){ (void)arg;
   for(;;){
     u64 now=plat_ns();
     if(now-last>2000000000ull){ last=now;
-      /* role: 1 hosts (chose to, or won the auto vote; two copies on one PC share an IP), 2 auto and undecided, 0 joins */
-      u8 pk[48]; memcpy(pk,"OJLOBBY2",8); memcpy(pk+8,&g_lobid,4); pk[12]=(u8)(!*ini_value("online_host","") || g_auto_me? 1 : host_auto()? 2 : 0);
+      /* byte 12: 1 = hosts (chose to, or won the auto vote; two copies on one PC share an IP). One byte after the
+         nickname's 0: 1 = auto and undecided (older builds read 12 as a plain "hosts" flag and stop at the nickname) */
+      u8 pk[48]; memcpy(pk,"OJLOBBY2",8); memcpy(pk+8,&g_lobid,4); pk[12]=(u8)(!*ini_value("online_host","") || g_auto_me);
       u16 sp=online_port(); memcpy(pk+13,&sp,2);   /* joiners must use the host's port, not their own online_port */
       snprintf((char*)pk+15,32,"%s",ini_value("nickname","Player")); int n=15+(int)strlen((char*)pk+15)+1;
+      pk[n++]=(u8)(host_auto() && !g_auto_me);
       struct sockaddr_in b=a; b.sin_addr.s_addr=htonl(lan_bcast()); if(!g_if.nobc) sendto(s,(const char*)pk,n,0,(struct sockaddr*)&b,sizeof b);
       for(int i=0;i<g_npeers;i++){ b.sin_addr.s_addr=htonl(g_peers[i]); sendto(s,(const char*)pk,n,0,(struct sockaddr*)&b,sizeof b); } }
     fd_set rs; FD_ZERO(&rs); FD_SET(s,&rs); struct timeval tv={0,500000};
@@ -893,7 +895,8 @@ static void lobby_thread(void* arg){ (void)arg;
     in[n]=0; pm_lock(&g_loblk); int k=-1;
     for(int i=0;i<16 && k<0;i++) if(g_lob[i].seen && g_lob[i].id==id) k=i;
     for(int i=0;i<16 && k<0;i++) if(!g_lob[i].seen || now-g_lob[i].seen>60000000000ull) k=i;
-    if(k>=0){ g_lob[k].ip=ntohl(f.sin_addr.s_addr); g_lob[k].id=id; g_lob[k].host=in[12]; memcpy(&g_lob[k].port,in+13,2); snprintf(g_lob[k].nick,32,"%s",(char*)in+15); g_lob[k].seen=plat_ns(); }
+    size_t nl=strlen((char*)in+15); int undecided= 15+(int)nl+1<n && in[15+nl+1];   /* the byte after the nickname */
+    if(k>=0){ g_lob[k].ip=ntohl(f.sin_addr.s_addr); g_lob[k].id=id; g_lob[k].host= in[12]? 1 : undecided? 2 : 0; memcpy(&g_lob[k].port,in+13,2); snprintf(g_lob[k].nick,32,"%s",(char*)in+15); g_lob[k].seen=plat_ns(); }
     pm_unlock(&g_loblk); } }
 void lan_lobby_start(void){
   static int started; if(started) return; started=1;

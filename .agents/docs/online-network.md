@@ -155,7 +155,8 @@ that allows every network type. Only rules for this program are read, not rules 
 
 Joining without typing the IP: `online_host=auto` (Esc menu "Automático", Recomp Launcher "Online play >
 Automatic") joins the game that announces it hosts in the lobby, and if nobody hosts the `auto` games choose one: the
-lobby hello's byte 12 is 1 (hosts), 2 (auto, undecided) or 0 (joins); 3 s after its lobby starts an undecided game
+lobby hello's byte 12 is 1 (hosts) or 0, and the byte after the nickname's 0 is 1 for an undecided auto game (older
+builds stop reading at the nickname, so they never take an undecided game for a host); 3 s after its lobby starts an undecided game
 with the lowest id among the undecided ones hosts and starts the server, and keeps hosting until it closes; on macOS, which has no Esc menu,
 this or the launcher setting is the way in. A joining game checks once, when online starts, that the host's
 server answers (TCP connect to its port, 3 s): `online: the host's server at <ip>:<port> answers`, or `no answer ...`
