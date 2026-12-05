@@ -3,6 +3,9 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: Partida online > Entrar em um grupo lists the groups friends made at the plaza PC (every player on the host
+  is everyone's friend), and choosing one joins it on the host's server. The joining game still leaves the group
+  half a second later, so group parties do not start yet. Bug 39.
 - Fork: online "Automático": turn online on and the games pick the host themselves (the first one on the network
   hosts, the others join it). Esc menu > Rede and the Recomp Launcher's Online play. Bug 38.
 - Fork: the previous session's log is kept as <name>.prev.log, and a PC that is not on the host's network (Docker
