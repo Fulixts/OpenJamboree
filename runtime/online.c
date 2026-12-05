@@ -106,6 +106,18 @@ void online_certs_ensure(void){
 /* ============================================================ TLS setup (once) */
 static mbedtls_entropy_context g_ent; static mbedtls_ctr_drbg_context g_drbg;
 static mbedtls_x509_crt g_crt; static mbedtls_pk_context g_key; static mbedtls_ssl_config g_conf;
+/* one RSA key and one DRBG serve every connection thread and mbedtls is built without threading: two handshakes at
+   once corrupted the key for good ("RSA - The private key operation failed" on every later handshake, bug 39) */
+static PMutex g_hslk, g_rnglk;
+static int locked_rng(void* p, unsigned char* out, size_t n){ pm_lock(&g_rnglk); int r=mbedtls_ctr_drbg_random(p,out,n); pm_unlock(&g_rnglk); return r; }
+/* a receive timeout for the handshake (ms, 0 = none): a peer that stalls gives the handshake lock back */
+static void recv_timeout(SOCKET s, int ms){
+#ifdef _WIN32
+  DWORD t=(DWORD)ms;
+#else
+  struct timeval t={ms/1000,(ms%1000)*1000};
+#endif
+  setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,(const char*)&t,sizeof t); }
 static const char* g_alpn[]={"h2",NULL};
 static int g_tls_ok;
 /* online_tls_debug=1..4: Mbed TLS's own trace of each handshake in the log (alerts, chosen cipher, certificate checks) */
@@ -114,13 +126,14 @@ static void tls_dbg(void* u, int lv, const char* f, int line, const char* m){ (v
 static int tls_init(void){
   char d[1100], c[1200], k[1200]; snprintf(d,sizeof d,"%s%s_online",g_exedir,g_exename);
   snprintf(c,sizeof c,"%s/leaf.pem",d); snprintf(k,sizeof k,"%s/leaf.key",d);
+  pm_init(&g_hslk); pm_init(&g_rnglk);
   psa_crypto_init();
   mbedtls_entropy_init(&g_ent); mbedtls_ctr_drbg_init(&g_drbg); mbedtls_x509_crt_init(&g_crt); mbedtls_pk_init(&g_key); mbedtls_ssl_config_init(&g_conf);
   int r=mbedtls_ctr_drbg_seed(&g_drbg,mbedtls_entropy_func,&g_ent,(const u8*)"openjamboree",12);
   if(!r) r=mbedtls_x509_crt_parse_file(&g_crt,c);
   if(!r) r=mbedtls_pk_parse_keyfile(&g_key,k,NULL,mbedtls_ctr_drbg_random,&g_drbg);
   if(!r) r=mbedtls_ssl_config_defaults(&g_conf,MBEDTLS_SSL_IS_SERVER,MBEDTLS_SSL_TRANSPORT_STREAM,MBEDTLS_SSL_PRESET_DEFAULT);
-  if(!r){ mbedtls_ssl_conf_rng(&g_conf,mbedtls_ctr_drbg_random,&g_drbg); r=mbedtls_ssl_conf_own_cert(&g_conf,&g_crt,&g_key); }
+  if(!r){ mbedtls_ssl_conf_rng(&g_conf,locked_rng,&g_drbg); r=mbedtls_ssl_conf_own_cert(&g_conf,&g_crt,&g_key); }
   if(!r) r=mbedtls_ssl_conf_alpn_protocols(&g_conf,g_alpn);
   { int dl=atoi(ini_value("online_tls_debug","0")); if(dl>0){ mbedtls_debug_set_threshold(dl); mbedtls_ssl_conf_dbg(&g_conf,tls_dbg,NULL); } }
   if(r){ char e[160]; mbedtls_strerror(r,e,sizeof e); LOG("online: server TLS setup failed (%s): %s\n",c,e); return 0; }
@@ -255,10 +268,12 @@ static void conn_thread(void* arg){
   mbedtls_ssl_init(&c->ssl);
   if(mbedtls_ssl_setup(&c->ssl,&g_conf)) goto out;
   mbedtls_ssl_set_bio(&c->ssl,&c->s,bio_send,bio_recv,NULL);
+  recv_timeout(c->s,10000); pm_lock(&g_hslk);   /* one handshake at a time (g_hslk) */
   int r; while((r=mbedtls_ssl_handshake(&c->ssl))!=0){ if(r!=MBEDTLS_ERR_SSL_WANT_READ && r!=MBEDTLS_ERR_SSL_WANT_WRITE){
       /* closed before any TLS: a joining game's connection test (lan.c reach_thread), or a port scan */
-      if(r==MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || r==MBEDTLS_ERR_SSL_CONN_EOF){ LOG("online: %s reached the server and closed (a connection test)\n",who); goto out; }
-      char e[160]; mbedtls_strerror(r,e,sizeof e); LOG("online: TLS handshake with %s failed: %s\n",who,e); goto out; } }
+      if(r==MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || r==MBEDTLS_ERR_SSL_CONN_EOF){ LOG("online: %s reached the server and closed (a connection test)\n",who); pm_unlock(&g_hslk); goto out; }
+      char e[160]; mbedtls_strerror(r,e,sizeof e); LOG("online: TLS handshake with %s failed: %s\n",who,e); pm_unlock(&g_hslk); goto out; } }
+  pm_unlock(&g_hslk); recv_timeout(c->s,0);
   const char* alpn=mbedtls_ssl_get_alpn_protocol(&c->ssl);
   LOG("online: %s connected (%s, ALPN %s)\n",who,mbedtls_ssl_get_version(&c->ssl),alpn? alpn : "none");
   nghttp2_session_callbacks* cb; nghttp2_session_callbacks_new(&cb);

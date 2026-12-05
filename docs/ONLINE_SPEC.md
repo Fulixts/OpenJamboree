@@ -362,6 +362,7 @@ Debug switches added along the way (all off unless set):
 | `SWR_TRACE_DYN_MAX=n`, `SWR_TRACE_DYN_CHANGES=1` | more calls per traced target; log a polled function's return when it changes |
 | `SWR_TRACE_DYN_STR=1` + `SWR_POKE_LOGLEVEL=9a8c7e0,3` | the game's own bex log (trace `vsnprintf` at `a8061e0-a8061e4` from `8100000-8600000`) |
 | `SWR_BEX_BT=text` | stack, registers and the join status field when a bex message containing `text` is logged |
+| `SWR_BEX_BT_SKIP=n` | with `SWR_BEX_BT`, ignore the first `n` matching messages |
 | `SWR_VTSLOT=got,off` | logs the target of a vtable slot once the object exists (to find indirect call targets) |
 
 ---

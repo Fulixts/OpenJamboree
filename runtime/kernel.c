@@ -837,7 +837,8 @@ static void hle_dyn_trace(CPU* RESTRICT c, u64 entry){
       if(buf>=AS_BASE && buf<AS_SIZE){ char s[400]; int k=0; const u8* p=GP(buf); while(k<399 && p[k]){ s[k]= p[k]>=0x20 && p[k]<0x7f? (char)p[k] : '.'; k++; } s[k]=0;
         if(k) LOG("[bex] %s\n",s);
         /* SWR_BEX_BT=text: the guest stack when a message containing text is logged (who decided it) */
-        { const char* bt=getenv("SWR_BEX_BT"); static int nb; if(bt && k && strstr(s,bt) && nb<4){ nb++; void guest_backtrace_ext(CPU*); guest_backtrace_ext(c);
+        { const char* bt=getenv("SWR_BEX_BT"); static int nb, skip=-1; if(skip<0){ const char* e=getenv("SWR_BEX_BT_SKIP"); skip= e? atoi(e) : 0; }   /* SWR_BEX_BT_SKIP=N: ignore the first N matches */
+          if(bt && k && strstr(s,bt) && skip>0){ skip--; } else if(bt && k && strstr(s,bt) && nb<4){ nb++; void guest_backtrace_ext(CPU*); guest_backtrace_ext(c);
             LOG("[bex]   x19..x28: %llx %llx %llx %llx %llx %llx %llx %llx %llx %llx\n",(unsigned long long)c->x[19],(unsigned long long)c->x[20],(unsigned long long)c->x[21],(unsigned long long)c->x[22],(unsigned long long)c->x[23],(unsigned long long)c->x[24],(unsigned long long)c->x[25],(unsigned long long)c->x[26],(unsigned long long)c->x[27],(unsigned long long)c->x[28]);
             { void grpc_status_dump(void); grpc_status_dump(); }
             u64 p=c->x[28]; if(p>=AS_BASE && p+8<=AS_SIZE){ u64 im=gr64(p); if(im>=AS_BASE && im+0x10e0<=AS_SIZE) LOG("[bex]   result field (impl+0x10d8) = %u\n",gr32(im+0x10d8)); } } } }

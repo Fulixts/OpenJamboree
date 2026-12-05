@@ -610,11 +610,23 @@ programs from the runtime cache.
   list shows the host's group (name and character), "Sim" makes the host log `joins group ... -> joined`, both games
   see each other's station and the group shows 2/4.
 - **Still open.** About 0.5 s after `Join End` the guest's game leaves on its own (`LeaveSession Start`, host:
-  `StationLeft`), back to the list; the owner saw "não foi possível". Every RPC in between answered status 0, the host
-  sends nothing on port 1, and the guest's only message (24 bytes on port 1) is acknowledged. Ruled out: the shared
-  account Uid (a per-player Uid still left), the console friend list on the host (it never opens IFriendService), the
-  short alias the joiner creates after joining (answering it UNIMPLEMENTED still left). `SWR_TRACE_FN=8142938`
-  (`bex::NetworkModule::LeaveSession`) never fired, so the leave starts inside bex. Next step in section 8.
+  `StationLeft`), back to the list; the owner saw "não foi possível". Every RPC in between answered status 0. Found
+  (2026-12-05, guest stack with `SWR_BEX_BT=SetSessionEventListener` + `SWR_BEX_BT_SKIP=2`): the leave comes from
+  `menu00.nro`, `menu00::JoinSessionFiber::Update`. Once the join result is 4 it sets the session listener and asks
+  `bex::NetworkModule::IsHost()`; on the guest that is true, so it stops the timer and calls
+  `JoinSessionFiber::LeaveSessionSilently`. `IsHost` is a byte the bex impl copies from Pia, which compares the
+  session's host station with its own station; on the guest Pia holds its own station as the host. Why Pia does
+  that is not found yet. Ruled out before: the shared account Uid, the console friend list on the host, the joiner's
+  own short alias. The earlier note that `SWR_TRACE_FN=8142938` (`LeaveSession`) never fired was wrong as evidence:
+  the address is right, but `SWR_TRACE_FN` only sees calls made through the dispatch table, and `menu00` calls it
+  directly. Next step in section 8.
+- **Found on the way: the host's online server broke after two connections at once.** Evidence: in three scripted
+  runs the host's "Partida online" did nothing; its log had `TLS handshake with ... failed: RSA - The private key
+  operation failed` for every connection from the first pair that arrived in the same millisecond. Cause: every
+  connection thread shares one RSA key and one random generator, and mbedtls is built without threading, so two
+  handshakes at once corrupt the key's blinding values for the rest of the session. Fix: `online.c` runs one handshake
+  at a time (with a 10 s receive timeout so a stalled peer gives the lock back) and locks the random generator.
+  Checked: the next two-copy run opened the room and no handshake failed.
 
 ### Bug 38: the friend dropped at the first dice roll of an online party (not reproduced, cause not found)
 
@@ -944,9 +956,11 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 13. macOS: the Esc menu on the SDL backend (the menu is Win32 + OpenGL), then F6 recording.
 14. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
     turn and in an active minigame. See `docs/handoff/fast-forward.md`.
-15. Plaza PC groups (bug 39): the list and the join answer now; find why the joining game leaves 0.5 s after
-    `Join End`. Ideas: a guest backtrace on bex's internal leave (the fiber after `Update() drop checklist`), what the
-    host's game does with the guest's 24-byte port 1 message, and a two-PC run to rule out two copies on one PC. If a
+15. Plaza PC groups (bug 39): the list and the join answer now; the joining game leaves because Pia on the guest
+    holds the guest's own station as the session host (`menu00::JoinSessionFiber` then calls `LeaveSessionSilently`).
+    Find where Pia takes the host station on a join (the Pia messages relayed in `docs/__pgn/All/__stu/*`, the
+    `docs/__pgn/All/__pus/*` station documents and their `upcsid`), and try a two-PC run to rule out two copies on one
+    PC. If a
     party between PCs drops again, read both `.prev.log` files (bug 38).
 16. Multiplayer on two real PCs (bugs 27-29): the owner (Windows, hosting) and a friend on Linux over ZeroTier, both on
     2.3.0 builds from this branch or later. Host log: `online: the Windows firewall lets this game receive ...`; friend
