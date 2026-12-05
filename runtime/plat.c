@@ -21,7 +21,10 @@ void logf_(int lvl, const char* fmt, ...){
   static u64 t0; u64 now=plat_ns(); if(!t0) t0=now;
   char tb[24]; snprintf(tb,sizeof tb,"[%7.2f] ",(double)(now-t0)/1e9);
   pm_lock(&g_logm);
-  if(!g_logf){ char p[1200]; snprintf(p,sizeof p,"%s%s.log",g_exedir,g_exename[0]?g_exename:"switchrecomp"); g_logf=fopen(p,"w"); }
+  if(!g_logf){ char p[1200], q[1200]; snprintf(p,sizeof p,"%s%s.log",g_exedir,g_exename[0]?g_exename:"switchrecomp");
+    /* the last session's log stays as <name>.prev.log: a problem seen in play survives one restart */
+    snprintf(q,sizeof q,"%s%s.prev.log",g_exedir,g_exename[0]?g_exename:"switchrecomp"); remove(q); rename(p,q);
+    g_logf=fopen(p,"w"); }
   if(g_logf){ static int bol=1; if(bol) fputs(tb,g_logf); fputs(buf,g_logf); size_t L=strlen(buf); bol= L && buf[L-1]=='\n'; fflush(g_logf); }
   if(lvl<=1 || g_verbose>=2) fputs(buf,stderr);
   pm_unlock(&g_logm);
