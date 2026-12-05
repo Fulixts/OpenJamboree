@@ -3,6 +3,11 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: online "Automático": turn online on and the games pick the host themselves (the first one on the network
+  hosts, the others join it). Esc menu > Rede and the Recomp Launcher's Online play. Bug 37.
+- Fork: the previous session's log is kept as <name>.prev.log, and a PC that is not on the host's network (Docker
+  without host networking) is told so in the log and in the Rede tab. Bug 37.
+
 - Fork: online turned on in the Esc menu works without restarting the game: "Conectar" no longer loops back to the
   "who do you play with" question. Bug 35.
 - Fork: the Esc menu shows the mouse arrow in fullscreen. Bug 36.

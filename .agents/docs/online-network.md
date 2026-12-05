@@ -106,7 +106,7 @@ Remove one only after a two-player test passes without it.
 | Key | Default | Meaning |
 |---|---|---|
 | `online` | `0` | `1` = the online mode is available (and this PC hosts if `online_host` is empty). |
-| `online_host` | empty | The host's address (its ZeroTier/LAN IP). Empty on the host itself. `auto`: the game that announces it hosts in the lobby, with the port it announces (Esc menu "Entro no host da rede", Recomp Launcher "Join the host on my network"). |
+| `online_host` | empty | The host's address (its ZeroTier/LAN IP). Empty on the host itself. `auto`: the game that announces it hosts in the lobby, with the port it announces; if none does, the auto games vote and the lowest lobby id hosts (Esc menu "Automático", Recomp Launcher "Automatic (join whoever hosts, or host)"). |
 | `online_port` | `47443` | TCP port of the built-in server (the game's 443 is redirected to it). |
 | `online_stun_port` | `3478` | UDP port of the STUN responder. |
 | `online_user` | a random id kept in `<exe>_online/user` | Picks this game's account id. Each install makes its own the first time it goes online (bug 29: the computer's name made two Steam Decks one player). |
@@ -153,8 +153,10 @@ that allows every network type. Only rules for this program are read, not rules 
    interface.
 6. In the game: Mario Party > Todo o mundo on both PCs within the host's `online_search_wait` (120 s).
 
-Joining without typing the IP: `online_host=auto` (Esc menu "Entro no host da rede", Recomp Launcher "Online play >
-Join the host on my network") joins the game that announces it hosts in the lobby; on macOS, which has no Esc menu,
+Joining without typing the IP: `online_host=auto` (Esc menu "Automático", Recomp Launcher "Online play >
+Automatic") joins the game that announces it hosts in the lobby, and if nobody hosts the `auto` games choose one: the
+lobby hello's byte 12 is 1 (hosts), 2 (auto, undecided) or 0 (joins); 3 s after its lobby starts an undecided game
+with the lowest id among the undecided ones hosts and starts the server, and keeps hosting until it closes; on macOS, which has no Esc menu,
 this or the launcher setting is the way in. A joining game checks once, when online starts, that the host's
 server answers (TCP connect to its port, 3 s): `online: the host's server at <ip>:<port> answers`, or `no answer ...`
 (the host's game isn't hosting, or its firewall drops the network). The Rede tab shows it, and "Testar conexão com o

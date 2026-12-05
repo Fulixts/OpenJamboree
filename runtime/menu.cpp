@@ -46,6 +46,8 @@ void lan_firewall_check(void);
 void lan_firewall_fix(void);
 int lan_firewall_state(void);
 void lan_reach_check(void);
+int lan_auto_hosting(void);
+int lan_off_host_net(void);
 int lan_reach_state(char* ip, unsigned short* port);
 int keybind_count(void);
 const char* keybind_get(int i);
@@ -347,12 +349,12 @@ static void tab_network(void) {
     }
   }
   ImGui::SeparatorText("Quem hospeda");
+  if (ImGui::RadioButton("Automático", &role, 2)) { ini_set_apply("online_host", "auto"); lan_reach_check(); }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Entra no jogo de quem já hospeda nesta rede; se ninguém hospeda, os jogos escolhem um sozinhos. Todos no Automático: é só ligar o online.");
+  ImGui::SameLine();
   if (ImGui::RadioButton("Eu hospedo", &role, 0)) { ini_set_apply("online_host", ""); if (iv("online", 0)) online_server_start(); }
   ImGui::SameLine();
-  if (ImGui::RadioButton("Entro no PC de um amigo", &role, 1)) ini_set_apply("online_host", host);
-  ImGui::SameLine();
-  if (ImGui::RadioButton("Entro no host da rede", &role, 2)) { ini_set_apply("online_host", "auto"); lan_reach_check(); }
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Entra sozinho no jogo que estiver hospedando nesta rede (o da lista acima), sem digitar IP.");
+  if (ImGui::RadioButton("Entro pelo IP", &role, 1)) ini_set_apply("online_host", host);
   if (role == 1 && ImGui::InputText("IP do host na rede virtual", host, sizeof host)) ini_set_apply("online_host", host);
   ImGui::SeparatorText("Apelido");
   if (ImGui::InputText("Nome no jogo", nick, sizeof nick)) ini_set_apply("nickname", *nick ? nick : "Player");
@@ -371,6 +373,9 @@ static void tab_network(void) {
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Escolha o adaptador da rede virtual (ZeroTier, Hamachi...) se o PC tiver mais de uma rede.");
   unsigned ip = lan_ip();
   ImGui::Text("Em uso: %s %s  %u.%u.%u.%u", lan_if_kind_name(), lan_if_name(), ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+  if (lan_off_host_net())
+    colored_wrapped(ImVec4(1, 0.45f, 0.4f, 1), "Este PC não tem endereço na rede do host: o host não alcança você e a partida cai. Entre na mesma "
+                    "rede (ZeroTier...). No Docker ou numa VM, use a rede do PC (docker run --network host).");
   static char peers[256]; static int peers_init;
   if (!peers_init) { snprintf(peers, sizeof peers, "%s", ini_value("lan_peers", "")); peers_init = 1; }
   if (ImGui::InputText("IPs dos amigos (opcional)", peers, sizeof peers)) ini_set_apply("lan_peers", peers);
@@ -381,7 +386,8 @@ static void tab_network(void) {
   const ImVec4 ok(0.4f, 0.9f, 0.4f, 1), bad(1, 0.45f, 0.4f, 1);
   bool on = iv("online", 0) != 0;
   ImGui::TextColored(on ? ok : bad, on ? "Online ligado" : "Online desligado");
-  if (role == 0) {
+  if (role == 2 && lan_auto_hosting()) ImGui::TextColored(ok, "Automático: ninguém hospedava nesta rede, então este jogo hospeda");
+  if (role == 0 || (role == 2 && lan_auto_hosting())) {
     ImGui::Text("Você hospeda. Seu IP na rede: %u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
 #ifdef _WIN32
     int fw = lan_firewall_state();
@@ -398,7 +404,7 @@ static void tab_network(void) {
     ImGui::TextDisabled("Com firewall ligado (ufw, firewalld), libere o jogo ou as portas TCP 47443 e UDP 3478, 10025, 10125 e 47450.");
 #endif
   } else {
-    if (role == 2) ImGui::TextColored(ok, "Você entra no jogo de quem estiver hospedando nesta rede");
+    if (role == 2) ImGui::TextColored(ok, "Automático: você entra no jogo de quem hospeda nesta rede (ou hospeda, se ninguém hospedar)");
     else ImGui::TextColored(*host ? ok : bad, *host ? "Você entra no jogo de: %s" : "Escolha um host na lista ou digite o IP", host);
     char rip[20] = ""; unsigned short rp = 0; int rs = lan_reach_state(rip, &rp);
     if (rs == 1) ImGui::TextColored(ok, "O servidor do host responde (%s:%u)", rip, rp);

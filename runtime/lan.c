@@ -105,6 +105,10 @@ static u32 default_route_ip(void){
   u32 ip=0; if(!connect(s,(struct sockaddr*)&a,sizeof a)){ struct sockaddr_in m; socklen_t l=sizeof m; if(!getsockname(s,(struct sockaddr*)&m,&l)) ip=ntohl(m.sin_addr.s_addr); }
   CLOSESOCK(s); return ip; }
 
+/* online_host is an address outside the adapter in use: in Docker without host networking the game sits on the
+   container's own network, its address is unreachable for the others, and a match drops when they answer */
+int lan_off_host_net(void){ u32 h=parse_ip(ini_value("online_host","")); return h && (h>>24)!=127 && g_if.ip && ((g_if.ip^h)&g_if.mask)!=0; }
+
 void lan_pick(void){
   net_startup();
   NetIf l[32]; int n=lan_list_ifaces(l,32);
@@ -128,6 +132,8 @@ void lan_pick(void){
   char a[20],m[20]; ip_str(g_if.ip,a); ip_str(g_if.mask,m);
   if(g_if.ip) LOG("lan: adapter %s, %s mask %s%s%s%s, %d peer(s)\n",g_if.name,a,m,g_if.kind? " (" : "",lan_kind_name[g_if.kind],g_if.kind? ")" : "",g_npeers);
   else LOG("lan: no usable network adapter (lan_interface=%s)\n",want);
+  if(lan_off_host_net()) LOG("online: this PC has no address on the host's network (online_host=%s): the host can't reach it and a "
+    "match drops after a few seconds. Join that network here (ZeroTier...); in Docker or a VM use the host's network (docker run --network host)\n",ini_value("online_host",""));
   if(g_if.nobc) LOG("lan: %s carries no broadcast: friends are found through lan_peers= and through whoever reaches this PC first\n",g_if.name);
   g_if_ready=1; }
 
@@ -838,18 +844,20 @@ int lan_menu_ifaces(char labels[][128], char ips[][20], int max){
    outside the players' own PCs (a numeric address is used as is, any other name is "not found"). answers use the
    packed addrinfo of the real service: big-endian header 0xBEEFCAFE, then the address as Ryujinx writes it */
 static u32 lobby_host(u16* port);
+static u32 auto_host(void);
+static volatile int g_auto_me;   /* online_host=auto and this game won the vote: it hosts until it closes */
 void lan_firewall_check(void); void lan_reach_check(void);
 static int host_auto(void){ return !strcmp(ini_value("online_host",""),"auto"); }
 u32 online_host_ip(void){
   const char* host=ini_value("online_host","");
   if(!*host){ u32 local=lan_ip(); return local? local : 0x7F000001u; }
-  if(host_auto()) return lobby_host(NULL);   /* online_host=auto: the game that hosts on this network (lobby) */
+  if(host_auto()) return auto_host();   /* online_host=auto: the game that hosts on this network, or this one (lobby vote) */
   struct in_addr addr;
   return inet_pton(AF_INET,host,&addr)==1? ntohl(addr.s_addr) : 0;
 }
 int online_is_host(void){
   if(!*ini_value("online_host","")) return 1;
-  if(host_auto()) return 0;
+  if(host_auto()) return g_auto_me;
   u32 host=online_host_ip();
   if(!host){ LOG("online: invalid online_host IPv4 address\n"); return 0; }
   return host==lan_ip();
@@ -859,7 +867,7 @@ int online_is_host(void){
    nickname. The Esc menu lists who answered in the last 6 s, so players see each other before the online mode starts */
 #define LOBBY_PORT 47450
 typedef struct { u32 ip, id; int host; u16 port; char nick[32]; u64 seen; } LobbyPeer;
-static LobbyPeer g_lob[16]; static PMutex g_loblk; static u32 g_lobid;
+static LobbyPeer g_lob[16]; static PMutex g_loblk; static u32 g_lobid; static u64 g_lob_t0;
 static void lobby_thread(void* arg){ (void)arg;
   SOCKET s=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP); if(s==INVALID_SOCKET) return;
   int one=1; setsockopt(s,SOL_SOCKET,SO_REUSEADDR,(const char*)&one,sizeof one); setsockopt(s,SOL_SOCKET,SO_BROADCAST,(const char*)&one,sizeof one);
@@ -870,7 +878,8 @@ static void lobby_thread(void* arg){ (void)arg;
   for(;;){
     u64 now=plat_ns();
     if(now-last>2000000000ull){ last=now;
-      u8 pk[48]; memcpy(pk,"OJLOBBY2",8); memcpy(pk+8,&g_lobid,4); pk[12]=(u8)!*ini_value("online_host","");   /* "hosting" = chose to host (two copies on one PC share an IP) */
+      /* role: 1 hosts (chose to, or won the auto vote; two copies on one PC share an IP), 2 auto and undecided, 0 joins */
+      u8 pk[48]; memcpy(pk,"OJLOBBY2",8); memcpy(pk+8,&g_lobid,4); pk[12]=(u8)(!*ini_value("online_host","") || g_auto_me? 1 : host_auto()? 2 : 0);
       u16 sp=online_port(); memcpy(pk+13,&sp,2);   /* joiners must use the host's port, not their own online_port */
       snprintf((char*)pk+15,32,"%s",ini_value("nickname","Player")); int n=15+(int)strlen((char*)pk+15)+1;
       struct sockaddr_in b=a; b.sin_addr.s_addr=htonl(lan_bcast()); if(!g_if.nobc) sendto(s,(const char*)pk,n,0,(struct sockaddr*)&b,sizeof b);
@@ -888,7 +897,7 @@ static void lobby_thread(void* arg){ (void)arg;
     pm_unlock(&g_loblk); } }
 void lan_lobby_start(void){
   static int started; if(started) return; started=1;
-  net_startup(); need_if(); pm_init(&g_loblk); g_lobid=(u32)(plat_ns()^(u64)rand()<<16)|1u;
+  net_startup(); need_if(); pm_init(&g_loblk); g_lobid=(u32)(plat_ns()^(u64)rand()<<16)|1u; g_lob_t0=plat_ns();
   plat_thread(lobby_thread,NULL,1<<16);
   lan_firewall_check(); lan_reach_check(); }
 /* players seen in the last 6 s; ip as text */
@@ -902,16 +911,33 @@ int lan_lobby_list(char nick[][32], char ip[][20], int* host, u16* port, int max
 static u32 lobby_host(u16* port){
   if(!g_lobid) return 0;
   u32 ip=0; u64 now=plat_ns(); pm_lock(&g_loblk);
-  for(int i=0;i<16 && !ip;i++) if(g_lob[i].seen && g_lob[i].host && now-g_lob[i].seen<6000000000ull){ ip=g_lob[i].ip; if(port) *port=g_lob[i].port; }
+  u32 best=0; for(int i=0;i<16;i++) if(g_lob[i].seen && g_lob[i].host==1 && now-g_lob[i].seen<6000000000ull && (!ip || g_lob[i].id<best)){
+    ip=g_lob[i].ip; best=g_lob[i].id; if(port) *port=g_lob[i].port; }   /* two hosts: every joiner picks the same one */
   pm_unlock(&g_loblk);
   static u32 said; if(ip && ip!=said){ said=ip; char t[20]; ip_str(ip,t); LOG("online: online_host=auto joins the host at %s\n",t); }
   return ip; }
+/* online_host=auto: join the game that hosts; if none does, once the lobby has listened 3 s (a hello goes out every 2 s),
+   the undecided auto game with the lowest id hosts. Every game decides the same way from the same hellos, and the
+   winner announces it hosts, so the others join it. A game that hosts keeps hosting, whoever arrives later */
+static u32 auto_host(void){
+  if(g_auto_me) return lan_ip();
+  u32 ip=lobby_host(NULL); if(ip) return ip;
+  u64 now=plat_ns(); if(!g_lobid || now-g_lob_t0<3000000000ull) return 0;
+  int lowest=1; pm_lock(&g_loblk);
+  for(int i=0;i<16;i++) if(g_lob[i].seen && g_lob[i].host==2 && now-g_lob[i].seen<6000000000ull && g_lob[i].id<g_lobid) lowest=0;
+  pm_unlock(&g_loblk);
+  if(!lowest || !__sync_bool_compare_and_swap(&g_auto_me,0,1)) return g_auto_me? lan_ip() : 0;
+  LOG("online: online_host=auto: no game hosts on this network, this one hosts\n");
+  extern void online_server_start(void); online_server_start();
+  return lan_ip(); }
+int lan_auto_hosting(void){ return g_auto_me; }
 
 /* the friend's check that the host's server answers: a TCP connect to its port, 3 s. No answer means the host's game
    isn't open with online on and hosting, or the host's firewall drops this network. -1 checking, 0 no answer, 1 ok */
 static volatile int g_reach=-2; static volatile u32 g_reach_ip; static volatile u16 g_reach_port;
 static void reach_thread(void* arg){ (void)arg;
   u32 ip=0; for(int i=0;i<20 && !(ip=online_host_ip());i++) plat_sleep_ms(500);   /* auto: wait for the lobby */
+  if(g_auto_me){ __atomic_store_n(&g_reach,-2,__ATOMIC_RELEASE); return; }   /* auto: this game won the vote and is the host */
   u16 port=online_port(); int ok=0;
   if(ip){ SOCKET s=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
     if(s!=INVALID_SOCKET){ sock_nonblock(s,1);
@@ -1010,7 +1036,7 @@ int lan_firewall_state(void){ return 1; }
 #endif
 
 u16 online_port(void){
-  if(host_auto()){ u16 p=0; if(lobby_host(&p) && p) return p; }   /* the port the host announces */
+  if(host_auto() && !g_auto_me){ u16 p=0; if(lobby_host(&p) && p) return p; }   /* the port the host announces */
   int port=atoi(ini_value("online_port","47443"));
   return port>0 && port<=65535? (u16)port : 47443;
 }
@@ -1030,6 +1056,7 @@ static u32 addrinfo_pack(u8* out, u64 cap, const char* name, u32* ips, int n, u1
 
 static int resolve_name(const char* name, u32* ips, int max){
   if(strstr(name,"nintendo.net") || strstr(name,"nintendo.com")){ ips[0]=online_host_ip();
+    for(int i=0;i<12 && !ips[0] && host_auto();i++){ plat_sleep_ms(500); ips[0]=online_host_ip(); }   /* auto: wait for the host or the vote */
     if(!ips[0]) LOG("online: no host for %s yet (online_host=%s): the host's game must be open with online on\n",name,ini_value("online_host",""));
     return ips[0]!=0; }
   /* no name (getaddrinfo(NULL, port): the game asking for its own address before it opens a socket, e.g. Pia):
