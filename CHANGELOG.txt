@@ -3,6 +3,14 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: the Esc menu is redone: English, a bigger panel, and console-style control with a controller (up/down rows,
+  left/right values, A selects, LB/RB tabs, B closes), the keyboard or the mouse. The mouse arrow now also shows and
+  hides when the menu opens or closes by the controller, Resume or B. Bug 39.
+- Fork: every controller button can be rebound: the Controls tab is a table of Switch buttons with their keyboard key
+  and controller button, drawn for the controller in use (Xbox, PlayStation 4/5, Switch); pick a row and press the new
+  key or button. Also [Controller] pad_*= in the .ini (Windows and Linux; on Linux the default is now the button's
+  name, like Windows). Bug 39.
+
 - Fork: online "Automático": turn online on and the games pick the host themselves (the first one on the network
   hosts, the others join it). Esc menu > Rede and the Recomp Launcher's Online play. Bug 38.
 - Fork: the previous session's log is kept as <name>.prev.log, and a PC that is not on the host's network (Docker

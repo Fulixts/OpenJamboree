@@ -90,8 +90,14 @@ notice) that the recompiler and every recompiled game show when they start.
               X/Space = A, Z = B, C = X, V = Y, Q = L, E = R, 1 = ZL, 3 = ZR,
               Enter = +, Backspace = -, U / O = left / right stick click
               C opens Look Around and V opens Board.
-              Change any key in the Esc menu's Controles tab (Trocar), or in
-              [Keyboard] key_a= ... key_rstick_click= of the .ini.
+              Change any key or controller button in the Esc menu's Controls
+              tab (pick a row, press the new key or button), or in
+              [Keyboard] key_a= ... and [Controller] pad_a= ... of the .ini
+              (pad_*= takes A B X Y LB RB LT RT Back Start Up Down Left Right
+              LS RS, Xbox names; PlayStation A = Cross, B = Circle).
+    Esc menu: keyboard, mouse or controller. Up/down picks a row, left/right
+              changes it, A/Enter selects, LB/RB or Q/E change tabs, B/Esc
+              closes. On a controller View + Menu (Share + Options) opens it.
     F1 help   F3 screenshot   F4 FPS limit 60 / unlimited   F5 diagnostic trace
     F6 record .mp4 video (Windows)   F7 full-resolution PNG   F8 fast-forward (OpenGL)
     F9 player 1: Pro Controller / one Joy-Con (motion minigames: right stick
@@ -108,9 +114,9 @@ notice) that the recompiler and every recompiled game show when they start.
     online=0               1 = online play over ZeroTier, Hamachi, Radmin VPN, Tailscale or the home network
                            (Mario Party > Todo o mundo); takes effect on restart. No server: one PC hosts
     online_host=           auto = join the game that hosts on this network, or host if none does (the
-                           Rede tab's "Automático"); empty = this PC hosts; else the host's
-                           IP on that network. The Esc menu's Rede tab lists the players on the network and fills
-                           this with "Entrar" next to a host. If friends can't connect, the Rede tab says whether the
+                           Network tab's "Automatic"); empty = this PC hosts; else the host's
+                           IP on that network. The Esc menu's Network tab lists the players on the network and fills
+                           this with "Join" next to a host. If friends can't connect, the Network tab says whether the
                            host answers and has a button that lets the game through the Windows firewall
     nickname=Player        the name the other players see
     lan_interface=         the adapter's IP; empty = found by itself (the network that reaches the host)

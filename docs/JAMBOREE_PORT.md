@@ -34,11 +34,11 @@ Last updated 2026-12-05. Keep this table current with every change (see `AGENTS.
 | Board spaces | **fixed** (bugs 9 and 10): the spaces along the paths show, near and far |
 | Results star graph | **fixed** (bug 17) |
 | Minigame Bay sea | **fixed** (bug 18): no more black stripes |
-| Input | Windows picks the active Xbox or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. F9 switches to one Joy-Con mode |
+| Input | Windows picks the active Xbox, PlayStation or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. Every controller button can be rebound in the Esc menu (`[Controller]` `pad_*=`, Windows and Linux; bug 39). F9 switches to one Joy-Con mode |
 | Button prompts | Windows OpenGL follows the active controller for the shared face-button glyphs and balloon destination icons (bugs 11 and 22) |
 | Minigame select background | worked around (bug 12): the board shows behind the list instead of black; the real cause is open |
-| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu shows the mouse arrow in fullscreen too (bug 36) |
-| Keyboard keys | every Switch button's key can be changed in the Esc menu (Controles: a table with a drawn icon per button, the key, and Trocar), saved as `key_*=` in the new `[Keyboard]` section; Windows and Linux (Linux only compiled) |
+| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu (English, bigger, redesigned on 2026-12-05) is driven like a console settings screen by keyboard, mouse or controller, and shows the mouse arrow in fullscreen too (bugs 36, 39) |
+| Keyboard keys and controller buttons | the Esc menu's Controls tab is a table: each Switch button, its keyboard keys and its controller button, drawn for the controller in use (Xbox, PlayStation 4/5, Switch). Select a row and press the new key or controller button. Saved as `key_*=` in `[Keyboard]` and `pad_*=` in `[Controller]`; Windows and Linux (Linux only compiled) |
 | Audio | audren mixer runs (DSP-ADPCM voices, BFSTM streams); a stalled output device no longer freezes the game (bug 20). Not checked by ear |
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
@@ -54,7 +54,7 @@ With a party in progress the menus are shorter: A every 3 s from 34 s resumes it
 turns and minigames. Don't send + (Enter) on the board: it opens the pause menu. The path depends on the save, so
 check screenshots rather than trusting a fixed schedule.
 
-Keyboard (runtime defaults, changeable in the Esc menu's Controles tab or `[Keyboard]` in the .ini): arrows = D-pad,
+Keyboard (runtime defaults, changeable in the Esc menu's Controls tab or `[Keyboard]` in the .ini): arrows = D-pad,
 WASD = left stick, X/Space = A, Z = B, C = X, V = Y, Q = L, E = R, 1 = ZL, 3 = ZR, Enter = +, Backspace = -. The title
 needs L+R = **Q+E together**. Test scripts assume these defaults.
 
@@ -614,6 +614,37 @@ programs from the runtime cache.
   Nintendo names to A and A served B's `IssueToken`, `ugcstore` and `IssuePrearrangedUserToken`. A party between two
   `auto` copies was not run.
 
+### Bug 39: the Esc menu was hard to use with a controller, and the owner's build lacked the last menu fixes (fixed)
+
+- **Evidence** (2026-12-05, owner, Recomp Launcher build): no mouse arrow in the Esc menu and no button icons in
+  Controles, the look was poor, the window small, the text in Portuguese, and a controller moved a Tab-like focus box
+  through each widget and needed X to pick, instead of up/down choosing a row and left/right changing it.
+- **Cause.** Two separate things. The launcher's runtime was older than the fix: `SuperMarioPartyJamboree.exe` in the
+  launcher's game folder was built 2026-12-04 12:39, before #14 (bug 36 and the Controles icons) was merged at 17:08,
+  and the strings of the new Controles tab were not in it. The controller problem was the menu itself: it used ImGui's
+  own gamepad navigation, which walks every widget in turn.
+- **Fix.** `menu.cpp` was redone with its own navigation. Every setting is a row (switch, choice, slider, button or
+  text box): up/down or the left stick moves, left/right changes the value, A or Enter activates, LB/RB or Q/E change
+  tabs, B or Esc closes, and the mouse hovers and clicks. The footer shows the focused row's description (no hover
+  tooltips) and the buttons that drive the menu, drawn for the input last used. Panel 68% x 80% of the window (at
+  least 1000 x 660 at 720p scale), Segoe UI Semibold headings, English text. Quit has a Cancel/Quit question.
+  `backend_win32.c` now refreshes the cursor (and the mouse clip) whenever the menu opens or closes, also by the pad,
+  Resume or B, not only on Esc; a background test window no longer calls `ClipCursor`, which is system-wide.
+- **Controller bindings.** `[Controller]` has `pad_a` ... `pad_rstick_click` (16 lines, the sticks stay sticks),
+  each one controller button by its Xbox name (A, B, X, Y, LB, RB, LT, RT, Back, Start, Up, Down, Left, Right, LS, RS),
+  empty = the default from `pad_buttons`. `padbind_bits` (`main.c`) turns the controller state into Switch buttons
+  for `backend_win32.c` and `backend_x11.c`. Binding a button another line had swaps the two, so no Switch button is
+  left without one. Changing "Face button layout" resets the controller buttons. The table names the controller in use
+  from SDL's pad type: Xbox letters in color, PlayStation shapes (Cross, Circle, Square, Triangle, L1/R1, L2/R2,
+  Share or Create, Options, L3/R3), Switch letters. A key change waits 6 s (every controller button can be the answer,
+  so B can't cancel it); Esc or a second click cancels.
+- **Linux change.** The Linux pad default used Switch positions (the right button was A); it now follows
+  `pad_buttons` like Windows (default by label: the bottom button is A).
+- **Checked** (2026-12-05, Windows, background copy): `SWR_MENU_TEST` captures of every tab, the Controls table with
+  `SWR_MENU_PAD=1` (Xbox) and `3` (PlayStation 5), a focused row scrolled into view. A self-check of the binding code
+  (defaults by label and by position, a swap, case, an unknown name, reset, no two lines sharing a default) passed.
+  Not checked: a real pad driving the menu, the arrow on a visible window, Linux (owner checks M13, M14).
+
 ### Bug 36: the mouse arrow was hidden in the Esc menu in fullscreen (fixed)
 
 - **Evidence** (2026-12-04, owner): in fullscreen, Esc opened the menu with no mouse arrow, so there was no way to see
@@ -668,10 +699,15 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   of key names (A-Z, 0-9, Space, Enter, Backspace, Tab, Up, Down, Left, Right, Shift, Ctrl, Alt); the defaults are the
   old fixed keys (A = `X,Space`). `main.c` (`keybind_bits`) maps a key to buttons on every press, so a change applies at
   once; Windows and Linux use the same table (`backend_x11.c` turns X11 letters and digits into the same codes). The Esc
-  menu's Controles tab replaces the key text with a table: a Switch button icon drawn by the menu, its key, and Trocar
-  (waits for the next key; that key leaves any other button), plus "Voltar às teclas padrão". U/O (stick clicks) now
+  menu's Controls tab is a table: a Switch button icon drawn by the menu, its keys, and its controller button; a
+  selected row waits for the next key (that key leaves any other button) or controller button (bug 39), plus "Reset
+  keys and controller buttons". U/O (stick clicks) now
   work on Linux too. Not on macOS (SDL backend, no Esc menu). A self-check of the parsing (`keybind_set` moving a key,
   spaces and case in the .ini, F-keys refused, reset) passed on 2026-12-04.
+
+- Esc menu redesign and controller rebinding (2026-12-05, bug 39): console-style rows driven by keyboard, mouse or
+  controller, English text, a bigger panel, and `[Controller]` `pad_*=` lines that rebind every controller button
+  (Windows and Linux).
 
 - Joining without the host's IP: `online_host=auto` joins the game that announces it hosts in the lobby (with the port
   it announces). Esc menu > Rede: "Entro no host da rede"; Recomp Launcher: the game's page, Online play (Off, I host,
@@ -723,7 +759,8 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 | `SWR_DRAW_SYNC=1` (with `SWR_NO_GLQ=1`) | `glFinish` after every draw, logs each draw and the slow ones |
 | `SWR_CMP_LOG=1` | logs shader worker jobs. `try binary` is a cache attempt. Completion labels distinguish binary loads from source compiles |
 | `SWR_IPC_LOG=1` | logs every IPC call and result except hid/audio/nvdrv |
-| `SWR_MENU_TEST=<tab>` | opens the Esc menu on that tab (`jogo`, `graficos`, `audio`, `controles`, `rede`, `sobre`) and, 60 frames later, saves what the window shows to `captures/menu_<tab>.ppm`; works in background mode, where nothing is on screen |
+| `SWR_MENU_TEST=<tab>[:row]` | opens the Esc menu on that tab (`game`, `graphics`, `audio`, `controls`, `network`, `about`) with that row focused and, 60 frames later, saves what the window shows to `captures/menu_<tab>.ppm`; works in background mode, where nothing is on screen |
+| `SWR_MENU_PAD=<kind>` | with `SWR_MENU_TEST`: draws the menu as if a controller of that kind were in use (1 Xbox, 2 PlayStation 4, 3 PlayStation 5, 4 Switch), since background runs ignore real pads |
 | `SWR_BACKGROUND=1` on Linux | the X11 backend shows no window: the game draws into an offscreen GLX pbuffer and the real keyboard and pads are ignored (`SWR_X11_NO_PBUFFER=1` draws into the unmapped window instead) |
 | `SWR_GL_UPLOAD_MS=N` | logs queued `glCompressedTexSubImage2D` calls that take at least N ms (from upstream, bug 32). Use with `SWR_SLOW_FRAME_MS` for board-entry stalls |
 | `SWR_TRACE_DYN=lo-hi,clo-chi` (hex) | logs each function in `[lo,hi)` the first time it's called through the dispatch table from a return address in `[clo,chi)` (calls between modules, e.g. `boot.nro` → main, main → sdk) |
@@ -831,6 +868,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-05 | Owner, Recomp Launcher build, Esc menu | No mouse arrow and no button icons in Controles (the launcher's runtime predated #14), a poor look, a small window, Portuguese text, and a controller that walked a Tab-like focus box through the menu. Asked for English, a bigger window, console-style controller use (up/down rows, left/right values, LB/RB tabs) and a Controls table of Switch buttons with their keyboard key and controller button (Xbox, PS4, PS5) that a click rebinds. | redesigned (bug 39); background captures checked, real pad and arrow are owner checks M13, M14 |
 | 2026-12-04 | Owner (Windows) and a friend (Linux in Docker), ZeroTier | With the owner's IP typed in, the friend joined: both searched in Mario Party > Todo o mundo, were matched with two CPUs, the intro played, and the friend dropped at the turn-order dice roll (bug 38). A room the owner made at the plaza PC never showed for the friend: the host serves only the random search (no room list, join or friends yet). | drop not reproduced after bug 37's fix (bug 38); plaza PC rooms open (next steps) |
 | 2026-12-04 | Owner, Recomp Launcher build, online | Online switched on in the Esc menu while playing: Conectar looped back to the "who do you play with" question (bug 35). In fullscreen the Esc menu had no mouse arrow (bug 36). The Controles tab only had text, with no button icons and no way to change keys. | fixed; online and Controles picture checked in background, mouse arrow is owner check M13 |
 | 2026-12-03 | Linux in WSL2 (Ubuntu 26.04, background, no window) | The v0.3.2 Linux package failed setup at once (bug 33); with its extractor moved, setup built the game in 896 s. The branch's runtime ran with no window and no X errors, but stopped before the first image with llvmpipe (bug 34). | packaging fixed; Linux play still unverified |
@@ -882,7 +920,8 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 | M9 | Rewards screen | the area below the header is plain black | pending |
 | M10 | Motion minigames | with F9 (one Joy-Con) the right stick tilts and O shakes; do the 25 motion games feel playable? | pending |
 | M11 | Fast-forward audio | Check pitch and continuity at 1x, 2x and 4x during play and when switching back to 1x. | Owner confirmed fast-forward worked after launching the updated executable (bug 21) |
-| M13 | Esc menu in fullscreen, and Controles | The mouse arrow shows as soon as Esc opens the menu and hides when it closes. In Controles, Trocar a button, press a key, and check it in game; "Voltar às teclas padrão" | pending |
+| M13 | Esc menu in fullscreen, and Controls | The mouse arrow shows as soon as Esc (or View + Menu) opens the menu and hides when it closes (Esc, B, Resume). In Controls, pick a row, press a key, and check it in game; "Reset keys and controller buttons" | pending |
+| M14 | Esc menu with a controller (Xbox and PlayStation) | Up/down and the left stick move between rows, left/right change a value, A selects, LB/RB change tabs, B closes. The Controls table names the controller and draws its buttons. Rebind a Switch button to another controller button, check it in game, and check the button that had it took the old one | pending |
 | M12 | Xbox and Switch board and balloon buttons | Switch between physical Xbox and Switch Pro pads while each menu is open. Check A for Dice Block or the balloon destination, X for Look Around, and Y for Board. | pending |
 
 ## 8. Next steps
@@ -898,25 +937,27 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 6. Party Plaza (bug 30, taken from upstream): look at the paving around the fountain in the first-visit overview and
    at the balloon departure in the fork's build.
 7. Hold-to-start ("-/+ Start!" in minigame practice) and other hold inputs with a real pad.
-8. Why the hints rebuild is slower (see above) before using it; audio by ear, performance on long sessions.
-9. Packaging: fold `get_gxx.py` into `tool/get_deps.py`, make `--link` the tool's default, and a release check that
+8. Esc menu: translations (it is English only; the game's own language is separate) and the right stick or triggers
+   for faster menu scrolling, if the owner wants them after M14.
+9. Why the hints rebuild is slower (see above) before using it; audio by ear, performance on long sessions.
+10. Packaging: fold `get_gxx.py` into `tool/get_deps.py`, make `--link` the tool's default, and a release check that
    no file in the package came from the dump. `CHANGELOG.txt` has an OpenJamboree section, kept current per change.
-10. macOS: owner playtest on an Apple Silicon Mac with a dump (nothing has run the game there yet): boot, shaders on
+11. macOS: owner playtest on an Apple Silicon Mac with a dump (nothing has run the game there yet): boot, shaders on
     zink + KosmicKrisp, frame rate, audio, pads.
-11. macOS: share an IOSurface between Mesa and the Metal renderer instead of the full-frame readback (about 30 MB per
+12. macOS: share an IOSurface between Mesa and the Metal renderer instead of the full-frame readback (about 30 MB per
     frame at 3456x2234).
-12. macOS: features KosmicKrisp lacks (`VK_EXT_custom_border_color`; geometry and tessellation if the game uses them)
+13. macOS: features KosmicKrisp lacks (`VK_EXT_custom_border_color`; geometry and tessellation if the game uses them)
     make zink report GL 2.1, so GL 4.6 is forced with `MESA_GL_VERSION_OVERRIDE`. Check for wrong rendering.
-13. macOS: the Esc menu on the SDL backend (the menu is Win32 + OpenGL), then F6 recording.
-14. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
+14. macOS: the Esc menu on the SDL backend (the menu is Win32 + OpenGL), then F6 recording.
+15. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
     turn and in an active minigame. See `docs/handoff/fast-forward.md`.
-15. Plaza PC rooms between two players: the host's server answers none of the room calls yet (`QueryGameSessions`,
+16. Plaza PC rooms between two players: the host's server answers none of the room calls yet (`QueryGameSessions`,
     `JoinGameSession`, `BatchGetGameSessions`, short alias) nor the friend list (`friends.v1.Friends` `ActivateUser`,
     `ListFriendUsers`, `SubscribeFriendUsers`; the console's `nn::friends` is "nobody" in `hle_offline.c`). Goal: every
     player on the host is everyone's friend, so a room made at the plaza PC shows on the friends screen and can be
     joined. Field numbers in `docs/ONLINE_SPEC.md` §3.3. If a party between PCs drops again, read both `.prev.log`
     files (bug 38).
-16. Multiplayer on two real PCs (bugs 27-29): the owner (Windows, hosting) and a friend on Linux over ZeroTier, both on
+17. Multiplayer on two real PCs (bugs 27-29): the owner (Windows, hosting) and a friend on Linux over ZeroTier, both on
     2.3.0 builds from this branch or later. Host log: `online: the Windows firewall lets this game receive ...`; friend
     log: `online: online_host=auto joins the host at ...` and `online: the host's server at ... answers`. Then
     Hamachi/Radmin (broadcast) and Tailscale (no
@@ -924,19 +965,19 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
     traffic between the two VPN addresses; grep both logs for `StationLeft`, `Disconnection Start` and
     `dns ... refused` (a name the game needs that the host doesn't answer). Also whether Pia ever sends a TURN
     Allocate (`STUN/TURN in` with a type other than Binding).
-17. Whether this game version uses local wireless (ldn:u) at all: browse every multiplayer menu and look for
+18. Whether this game version uses local wireless (ldn:u) at all: browse every multiplayer menu and look for
     `lan: ldn state` in the log.
-18. The owner's friend could not build on Linux (2026-11-29): most likely bug 33 (every Linux package missed its NSP
+19. The owner's friend could not build on Linux (2026-11-29): most likely bug 33 (every Linux package missed its NSP
     extractor). Have him try the next release; if it still fails, get the terminal output or `SuperMarioPartyJamboree.log`
     and his distro.
-19. Recomp Launcher listing of this fork (`docs/CATALOG_SUBMISSION.md`). Upstream (ZabianGaming/OpenJamboree, formerly
+20. Recomp Launcher listing of this fork (`docs/CATALOG_SUBMISSION.md`). Upstream (ZabianGaming/OpenJamboree, formerly
     drewkellar) is listed since 2026-12-02: base game 1.1.0, Windows only, no online. The fork stays on update 2.3.0
     (owner's decision, 2026-12-03); upstream's issue #24 says 2.4.0 is the only update a Switch can still download, so
     only players who kept a 2.3.0 dump can build the fork.
-20. Bug 34: the game stops before its first image in WSL2 (llvmpipe). See whether it happens on a Linux PC with a GPU
+21. Bug 34: the game stops before its first image in WSL2 (llvmpipe). See whether it happens on a Linux PC with a GPU
     (the friend), then trace the waiting game thread. The Esc menu on Linux (done 2026-12-03) has only been compiled
     there, since no Linux run reached an image yet.
-21. Also from upstream, not taken yet (see section 11): the launcher's settings rows, texture filtering, the FPS
+22. Also from upstream, not taken yet (see section 11): the launcher's settings rows, texture filtering, the FPS
     counter, the video memory guard, 90/120 FPS limits and remappable hotkeys (into the Esc menu), `.xci` input, a
     smaller release zip.
 

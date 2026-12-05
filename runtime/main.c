@@ -300,7 +300,7 @@ static const IniOpt INI_INPUT[]={
 /* keyboard -> Switch buttons, read on every key press (keybind_bits) so a change applies at once. KEY_BITS has the
    HidNpadButton bit of each line, in the same order; 40-47 are the stick keys, turned into axes by the backends */
 static const IniOpt INI_KEYS[]={
-  {"key_a","X,Space","Keys for each Switch button, separated by commas: A-Z, 0-9, Space, Enter, Backspace, Tab, Up, Down, Left, Right,\n;   Shift, Ctrl, Alt. The Esc menu's Controles tab changes them (Trocar). A"},
+  {"key_a","X,Space","Keys for each Switch button, separated by commas: A-Z, 0-9, Space, Enter, Backspace, Tab, Up, Down, Left, Right,\n;   Shift, Ctrl, Alt. The Esc menu's Controls tab changes them. A"},
   {"key_b","Z","B"}, {"key_x","C","X"}, {"key_y","V","Y"}, {"key_l","Q","L"}, {"key_r","E","R"}, {"key_zl","1","ZL"}, {"key_zr","3","ZR"},
   {"key_plus","Enter","+"}, {"key_minus","Backspace","-"},
   {"key_dpad_up","Up","D-pad up"}, {"key_dpad_down","Down","D-pad down"}, {"key_dpad_left","Left","D-pad left"}, {"key_dpad_right","Right","D-pad right"},
@@ -309,6 +309,15 @@ static const IniOpt INI_KEYS[]={
   {"key_lstick_click","U","Left stick click"}, {"key_rstick_click","O","Right stick click (also shakes a single Joy-Con)"},
   {NULL,NULL,NULL}};
 static const u8 KEY_BITS[]={0,1,2,3,6,7,8,9,10,11,13,15,12,14,41,43,40,42,45,47,44,46,4,5};
+
+/* controller -> Switch buttons (padbind_bits, read by the Windows and Linux backends on every poll). Controller buttons
+   have Xbox names, the layout SDL and XInput give every pad; the sticks stay the sticks */
+static const IniOpt INI_PADS[]={
+  {"pad_a","","Controller button for each Switch button: A, B, X, Y, LB, RB, LT, RT, Back, Start, Up, Down, Left, Right, LS, RS\n;   (Xbox names; PlayStation: A = Cross, B = Circle, X = Square, Y = Triangle, LB/RB = L1/R1, LT/RT = L2/R2,\n;   Back = Share/Create, Start = Options, LS/RS = L3/R3). Empty = the default for pad_buttons. The Esc menu's Controls tab changes them. A"},
+  {"pad_b","","B"}, {"pad_x","","X"}, {"pad_y","","Y"}, {"pad_l","","L"}, {"pad_r","","R"}, {"pad_zl","","ZL"}, {"pad_zr","","ZR"},
+  {"pad_plus","","+"}, {"pad_minus","","-"}, {"pad_dpad_up","","D-pad up"}, {"pad_dpad_down","","D-pad down"},
+  {"pad_dpad_left","","D-pad left"}, {"pad_dpad_right","","D-pad right"}, {"pad_lstick_click","","Left stick click"}, {"pad_rstick_click","","Right stick click"},
+  {NULL,NULL,NULL}};
 
 static const IniOpt INI_GRAPHICS[]={
   {"resolution","1","Internal 3D resolution: 1 = native, 2 = double, 0.75 / 0.5 = faster (applies live)"},
@@ -344,7 +353,7 @@ static const IniOpt INI_FG[]={
 
 static const IniOpt INI_LAN[]={
   {"lan_interface","","Network for multiplayer (home LAN, ZeroTier, Hamachi, Radmin VPN, Tailscale, WireGuard): the IP of the adapter to use,\n;   e.g. 10.147.17.5. Empty = the adapter that reaches online_host/lan_peers, else a virtual-LAN adapter, else the one with internet"},
-  {"online","0","Online play between PCs over ZeroTier (Mario Party > Todo o mundo): 1 = on. One PC hosts, friends join it.\n;   The Esc menu's Rede tab sets this, online_host and nickname"},
+  {"online","0","Online play between PCs over ZeroTier (Mario Party > Todo o mundo): 1 = on. One PC hosts, friends join it.\n;   The Esc menu's Network tab sets this, online_host and nickname"},
   {"online_host","","Online play: the IP of the player who hosts (ZeroTier, Hamachi, Radmin, Tailscale or LAN). Empty = this PC hosts,\n;   auto = join the game that hosts on this network (found through the lobby)"},
   {"nickname","Player","Your name as other players see it (up to 31 bytes)"},
   {"lan_peers","","Other PCs that also get every room announcement as unicast, separated by commas. Needed only on networks without\n;   broadcast (Tailscale, WireGuard), and there on one side is enough. Or 127.0.0.2 to test two copies on one PC with lan_interface=127.0.0.1"},
@@ -369,7 +378,7 @@ static const IniOpt INI_GAME[]={
   {"game_dump","","Folder with YOUR OWN dump of the game: the one with exefs and romfs inside (nothing is copied).\n;   Empty = the <name>_data folder next to this program. If neither has the game, you are asked for the folder"},
   {NULL,NULL,NULL}};
 
-static const IniSec INI_SECS[]={{"Game",INI_GAME},{"Display",INI_DISPLAY},{"Controls",INI_INPUT},{"Keyboard",INI_KEYS},{"Graphics",INI_GRAPHICS},{"Performance",INI_PERF},{"Frame generation",INI_FG},{"LAN",INI_LAN},{"Audio",INI_AUDIO},{"Recording",INI_REC},{"Debug",INI_DBG},{NULL,NULL}};
+static const IniSec INI_SECS[]={{"Game",INI_GAME},{"Display",INI_DISPLAY},{"Controls",INI_INPUT},{"Keyboard",INI_KEYS},{"Controller",INI_PADS},{"Graphics",INI_GRAPHICS},{"Performance",INI_PERF},{"Frame generation",INI_FG},{"LAN",INI_LAN},{"Audio",INI_AUDIO},{"Recording",INI_REC},{"Debug",INI_DBG},{NULL,NULL}};
 
 static char g_ini_path[1400]; static u64 g_ini_mtime;
 
@@ -429,7 +438,7 @@ unsigned long long keybind_bits(int vk){
   const char* name=keybind_name(vk); if(!name) return 0;
   u64 b=0; for(int i=0;i<keybind_count();i++) if(key_in(keybind_get(i),name)) b|=1ull<<KEY_BITS[i];
   return b; }
-/* the Esc menu's Trocar: button i gets this key alone, and loses it from any other button. 0 = not a key we bind */
+/* the Esc menu's Controls tab: button i gets this key alone, and loses it from any other button. 0 = not a key we bind */
 int keybind_set(int i, int vk){
   const char* name=keybind_name(vk); if(!name || i<0 || i>=keybind_count()) return 0;
   for(int j=0;j<keybind_count();j++){ const char* cur=keybind_get(j); if(j==i || !key_in(cur,name)) continue;
@@ -441,6 +450,33 @@ int keybind_set(int i, int vk){
     ini_set_apply(INI_KEYS[j].key,out); }
   ini_set_apply(INI_KEYS[i].key,name); return 1; }
 void keybind_reset(void){ for(int i=0;i<keybind_count();i++) ini_set_apply(INI_KEYS[i].key,INI_KEYS[i].def); }
+
+/* the controller's buttons in XInput bits (LT/RT as 0x10000/0x20000), the Switch bit each line of INI_PADS feeds, and
+   the default controller button of each line (by label: + = Start, - = Back) */
+static const char* const PAD_NAMES[16]={"A","B","X","Y","LB","RB","LT","RT","Back","Start","Up","Down","Left","Right","LS","RS"};
+static const unsigned PAD_MASK[16]={0x1000,0x2000,0x4000,0x8000,0x0100,0x0200,0x10000,0x20000,0x0020,0x0010,0x0001,0x0002,0x0004,0x0008,0x0040,0x0080};
+static const u8 PAD_BITS[16]={0,1,2,3,6,7,8,9,10,11,13,15,12,14,4,5};
+static const u8 PAD_DEF[16]={0,1,2,3,4,5,6,7,9,8,10,11,12,13,14,15};
+int padbind_count(void){ return 16; }
+const char* padbind_name(int src){ return src>=0 && src<16? PAD_NAMES[src] : ""; }
+/* the controller button (PAD_NAMES index) that feeds line i; pad_buttons=1 swaps the face defaults to Switch positions */
+int padbind_src(int i){
+  const char* v=ini_get(INI_PADS[i].key,"");
+  for(int s=0;s<16;s++) if(strlen(v)==strlen(PAD_NAMES[s]) && ieq(v,PAD_NAMES[s],strlen(v))) return s;
+  return i<4 && atoi(ini_get("pad_buttons","0"))==1? i^1 : PAD_DEF[i]; }
+unsigned long long padbind_bits(unsigned phys){
+  u64 b=0; if(!phys) return 0;
+  for(int i=0;i<16;i++) if(phys & PAD_MASK[padbind_src(i)]) b|=1ull<<PAD_BITS[i];
+  return b; }
+int padbind_from_phys(unsigned hit){ for(int s=0;s<16;s++) if(hit & PAD_MASK[s]) return s; return -1; }
+/* the Esc menu: line i gets controller button src, and the line that had it takes i's old one (a swap, so no Switch
+   button is left without a controller button) */
+void padbind_set(int i, int src){
+  if(i<0 || i>=16 || src<0 || src>=16) return;
+  int old=padbind_src(i);
+  for(int j=0;j<16;j++) if(j!=i && padbind_src(j)==src) ini_set_apply(INI_PADS[j].key,PAD_NAMES[old]);
+  ini_set_apply(INI_PADS[i].key,PAD_NAMES[src]); }
+void padbind_reset(void){ for(int i=0;i<16;i++) ini_set_apply(INI_PADS[i].key,""); }
 
 void ini_open(const char* path){ strncpy(g_ini_path,path,sizeof g_ini_path-1); ini_load(path); ini_write(); }
 
