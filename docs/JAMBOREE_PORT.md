@@ -638,6 +638,9 @@ programs from the runtime cache.
 - **Gamesync republishing experiment:** a local build preserved existing `docs/__us/*` and `docs/__gs/f`
   and skipped identical writes to `docs/__gs/s` during join. Both stations joined, but the guest still left
   0.40 s after `Join End`. The experiment was discarded.
+- **Worldwide comparison:** on the same Windows pair and PR build, Mario Party > Todo o mundo matched both
+  players in one room. Both logged `SessionConnected` and saw both stations, with no automatic leave before
+  the replay stopped. This check did not start the board.
 - **First draw:** some letters were missing on the first draw of the join list. The rendering cause is unconfirmed.
 - **Found on the way: the host's online server broke after two connections at once.** Evidence: in three scripted
   runs the host's "Partida online" did nothing; its log had `TLS handshake with ... failed: RSA - The private key
