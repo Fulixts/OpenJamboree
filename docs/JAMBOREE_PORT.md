@@ -632,6 +632,9 @@ programs from the runtime cache.
   accepts `JoinGameSession`. The game still logs `Join Fail` roughly nine seconds after `Join Start`, without
   reaching `Join End`. The server exchanged Gamesync station messages; admission and establishing the game
   session are separate milestones.
+  With separate loopback adapters (`127.0.0.1` on the host, `127.0.0.2` on the guest, and
+  `online_host=127.0.0.1` on the guest), both stations joined and the guest reached `Join End`. It still
+  called `LeaveSession Start` 0.50 s later. The exit therefore also occurs with distinct station IPs.
 - **First draw:** some letters were missing on the first draw of the join list. The rendering cause is unconfirmed.
 - **Found on the way: the host's online server broke after two connections at once.** Evidence: in three scripted
   runs the host's "Partida online" did nothing; its log had `TLS handshake with ... failed: RSA - The private key
@@ -932,6 +935,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 | 2026-12-05 | Two copies on one PC (visible, scripted), plaza PC groups | B's "Entrar em um grupo" now lists A's group with name and character (the first draw had letters missing from the name, "A  i riao"; the next one was right). "Sim" joins (host log `joins group ... -> joined`, 2/4 on both), then B leaves on its own 0.5 s later and shows the list again; the owner saw "não foi possível". Later runs: B's stack shows `menu00::JoinSessionFiber` leaving because `IsHost()` is true on B; three runs where A's "Partida online" did nothing were the TLS race (two handshakes at once broke the host's RSA key). | list fixed; TLS race fixed; join still drops (bug 40) |
 | 2026-12-05 | Two background copies on Windows, guest on `127.0.0.1`, plaza PC groups | The guest reached the server and the list showed the full host name. The server accepted the join; the guest logged `Join Fail` about nine seconds later without `Join End`. | loopback reaches the server; game session still fails (bug 40) |
 | 2026-12-05 | Same Windows pair, guest on the host adapter IP, plaza PC groups | The guest logged `Join End`, then `LeaveSession Start` 0.22 s later. `SWR_BEX_BT` printed on two listener calls; the game remained running until the replay stopped it. | reproduced the post-join exit; backtrace survived (bug 40) |
+| 2026-12-05 | Same Windows pair, separate loopback addresses, plaza PC groups | Host on `127.0.0.1`, guest on `127.0.0.2`. Both stations joined, then the guest went from `Join End` to `LeaveSession Start` in 0.50 s. | distinct station IPs do not prevent the exit (bug 40) |
 | 2026-12-05 | Owner, Recomp Launcher build, Esc menu | No mouse arrow and no button icons in Controles (the launcher's runtime predated #14), a poor look, a small window, Portuguese text, and a controller that walked a Tab-like focus box through the menu. Asked for English, a bigger window, console-style controller use (up/down rows, left/right values, LB/RB tabs) and a Controls table of Switch buttons with their keyboard key and controller button (Xbox, PS4, PS5) that a click rebinds. | redesigned (bug 39); background captures checked, real pad and arrow are owner checks M13, M14 |
 | 2026-12-04 | Owner (Windows) and a friend (Linux in Docker), ZeroTier | With the owner's IP typed in, the friend joined: both searched in Mario Party > Todo o mundo, were matched with two CPUs, the intro played, and the friend dropped at the turn-order dice roll (bug 38). A room the owner made at the plaza PC never showed for the friend: the host serves only the random search (no room list, join or friends yet). | drop not reproduced after bug 37's fix (bug 38); plaza PC rooms open (next steps) |
 | 2026-12-04 | Owner, Recomp Launcher build, online | Online switched on in the Esc menu while playing: Conectar looped back to the "who do you play with" question (bug 35). In fullscreen the Esc menu had no mouse arrow (bug 36). The Controles tab only had text, with no button icons and no way to change keys. | fixed; online and Controles picture checked in background, mouse arrow is owner check M13 |
@@ -1018,9 +1022,9 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 16. Plaza PC groups (bug 40): the list and the join answer now; the joining game leaves because Pia on the guest
     holds the guest's own station as the session host (`menu00::JoinSessionFiber` then calls `LeaveSessionSilently`).
     Find where Pia takes the host station on a join (the Pia messages relayed in `docs/__pgn/All/__stu/*`, the
-    `docs/__pgn/All/__pus/*` station documents and their `upcsid`), and try a two-PC run to rule out two copies on one
-    PC. If a
-    party between PCs drops again, read both `.prev.log` files (bug 38).
+     `docs/__pgn/All/__pus/*` station documents and their `upcsid`). Use the two-copy replay with separate loopback
+     addresses as the local reproducer, and try a two-PC run to check whether the exit is specific to one machine.
+     If a party between PCs drops again, read both `.prev.log` files (bug 38).
 17. Multiplayer on two real PCs (bugs 27-29): the owner (Windows, hosting) and a friend on Linux over ZeroTier, both on
     2.3.0 builds from this branch or later. Host log: `online: the Windows firewall lets this game receive ...`; friend
     log: `online: online_host=auto joins the host at ...` and `online: the host's server at ... answers`. Then
