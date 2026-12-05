@@ -106,7 +106,7 @@ Remove one only after a two-player test passes without it.
 | Key | Default | Meaning |
 |---|---|---|
 | `online` | `0` | `1` = the online mode is available (and this PC hosts if `online_host` is empty). |
-| `online_host` | empty | The host's address (its ZeroTier/LAN IP). Empty on the host itself. `auto`: the game that announces it hosts in the lobby, with the port it announces; if none does, the auto games vote and the lowest lobby id hosts (Esc menu "Automático", Recomp Launcher "Automatic (join whoever hosts, or host)"). |
+| `online_host` | empty | The host's address (its ZeroTier/LAN IP). Empty on the host itself. `auto`: the game that announces it hosts in the lobby, with the port it announces; if none does, the auto games vote and the lowest lobby id hosts (Esc menu "Automatic", Recomp Launcher "Automatic (join whoever hosts, or host)"). |
 | `online_port` | `47443` | TCP port of the built-in server (the game's 443 is redirected to it). |
 | `online_stun_port` | `3478` | UDP port of the STUN responder. |
 | `online_user` | a random id kept in `<exe>_online/user` | Picks this game's account id. Each install makes its own the first time it goes online (bug 29: the computer's name made two Steam Decks one player). |
@@ -131,18 +131,18 @@ Remove one only after a two-player test passes without it.
 - The UDP ports Pia uses between players (to be confirmed once players connect).
 
 The game checks the firewall itself when online starts (bug 28): the log says `online: the Windows firewall lets this
-game receive on public networks` or `... blocks this game ...`, and the Rede tab shows it to the host with a button,
-"Liberar o jogo no firewall", that asks Windows for permission and replaces this program's inbound rules with one
+game receive on public networks` or `... blocks this game ...`, and the Network tab shows it to the host with a button,
+"Allow the game in the firewall", that asks Windows for permission and replaces this program's inbound rules with one
 that allows every network type. Only rules for this program are read, not rules for every program or for ports.
 
 ## Two PCs over ZeroTier
 
 1. Both PCs join the same ZeroTier network; note the host's ZeroTier IP.
 2. Host: `online=1`, `online_host=` (empty). Friend: `online=1`, `online_host=<host ZeroTier IP>`.
-   On Windows and Linux the Esc menu's **Rede** tab sets these (online on/off, "Eu hospedo" / "Entro no PC de um amigo" with
-   the host's IP, the adapter, the nickname). Its **Jogadores na rede** list shows every game with online=1 on the
-   network (the lobby: each game broadcasts its nickname and whether it hosts every 2 s on UDP 47450); "Entrar" next
-   to a host sets `online_host` to it. Choosing "Eu hospedo" with the game open starts the server at once. macOS has
+   On Windows and Linux the Esc menu's **Network** tab sets these (online on/off, "Who hosts": Automatic / I host / Join by IP
+   with the host's IP, the adapter, the nickname). Its **Players on the network** list shows every game with online=1 on the
+   network (the lobby: each game broadcasts its nickname and whether it hosts every 2 s on UDP 47450); "Join <nick>" next
+   to a host sets `online_host` to it. Choosing "I host" with the game open starts the server at once. macOS has
    no menu yet: edit the .ini there (the game still announces itself in the lobby).
 3. Both: `lan_interface=<own ZeroTier IP>` if the PC has more than one adapter; `nickname=<name>` (default
    `Player`) is the name the other players see.
@@ -153,15 +153,15 @@ that allows every network type. Only rules for this program are read, not rules 
    interface.
 6. In the game: Mario Party > Todo o mundo on both PCs within the host's `online_search_wait` (120 s).
 
-Joining without typing the IP: `online_host=auto` (Esc menu "Automático", Recomp Launcher "Online play >
+Joining without typing the IP: `online_host=auto` (Esc menu "Automatic", Recomp Launcher "Online play >
 Automatic") joins the game that announces it hosts in the lobby, and if nobody hosts the `auto` games choose one: the
 lobby hello's byte 12 is 1 (hosts) or 0, and the byte after the nickname's 0 is 1 for an undecided auto game (older
 builds stop reading at the nickname, so they never take an undecided game for a host); 3 s after its lobby starts an undecided game
 with the lowest id among the undecided ones hosts and starts the server, and keeps hosting until it closes; on macOS, which has no Esc menu,
 this or the launcher setting is the way in. A joining game checks once, when online starts, that the host's
 server answers (TCP connect to its port, 3 s): `online: the host's server at <ip>:<port> answers`, or `no answer ...`
-(the host's game isn't hosting, or its firewall drops the network). The Rede tab shows it, and "Testar conexão com o
-host" checks again. The host logs each check as one connection that closes before TLS.
+(the host's game isn't hosting, or its firewall drops the network). The Network tab shows it, and "Test the connection to
+the host" checks again. The host logs each check as one connection that closes before TLS.
 
 Verified on one PC with two copies on the ZeroTier IP (2026-11-28): two 25-minute runs with `_work/mash.ps1`
 playing both copies went through several rounds and minigames without a disconnect. Once the game showed

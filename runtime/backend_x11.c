@@ -60,9 +60,13 @@ static struct {
   int (*Init)(u32); int (*SetHint)(const char*, const char*); int (*NumJoysticks)(void); int (*IsGameController)(int);
   SDLGC* (*Open)(int); int (*Attached)(SDLGC*); void (*Close)(SDLGC*); void (*Update)(void);
   u8 (*Button)(SDLGC*, int); i16 (*Axis)(SDLGC*, int); const char* (*Name)(SDLGC*);
+  int (*Type)(SDLGC*);   /* SDL_GameControllerGetType, SDL 2.0.12+; may be missing */
 } sdl;
 
 static SDLGC* g_pad_gc; static u64 g_pad_scan;
+static volatile int g_pad_kind;   /* the menu's button pictures: 1 Xbox, 2 PlayStation 4, 3 PlayStation 5, 4 Switch */
+int backend_pad_kind(void){ return g_pad_conn? g_pad_kind : 0; }
+extern unsigned long long padbind_bits(unsigned phys);
 
 static void sdl_load(void){
   void* h=dlopen("libSDL2-2.0.so.0",RTLD_NOW|RTLD_LOCAL); if(!h) h=dlopen("libSDL2.so",RTLD_NOW|RTLD_LOCAL);
@@ -73,6 +77,7 @@ static void sdl_load(void){
   const char* n[]={"SDL_Init","SDL_SetHint","SDL_NumJoysticks","SDL_IsGameController","SDL_GameControllerOpen","SDL_GameControllerGetAttached",
                    "SDL_GameControllerClose","SDL_GameControllerUpdate","SDL_GameControllerGetButton","SDL_GameControllerGetAxis","SDL_GameControllerName"};
   for(int i=0;i<11;i++){ *f[i]=dlsym(h,n[i]); if(!*f[i]){ memset(&sdl,0,sizeof sdl); return; } }
+  *(void**)&sdl.Type=dlsym(h,"SDL_GameControllerGetType");
   /* buttons by position like on windows, also for nintendo controllers that SDL would map by label */
   sdl.SetHint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS","0");
   sdl.SetHint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS","1");
@@ -90,14 +95,20 @@ static void pad_poll(u64* b, i32* lx, i32* ly, i32* rx, i32* ry){
     if(!g_pad_gc) return;
     LOG("controllers: %s\n",sdl.Name(g_pad_gc)? sdl.Name(g_pad_gc) : "connected"); }
   SDLGC* g=g_pad_gc;
-  { static const struct { int sdl; unsigned xi; } xm[]={{11,0x1},{12,0x2},{13,0x4},{14,0x8},{6,0x10},{4,0x20},{9,0x100},{10,0x200},{0,0x1000},{1,0x2000},{2,0x4000},{3,0x8000}};
-    unsigned xi=0; for(unsigned i=0;i<sizeof xm/sizeof xm[0];i++) if(sdl.Button(g,xm[i].sdl)) xi|=xm[i].xi; g_pad_xi=xi; g_pad_conn=1; }
-  /* SDL names buttons by Xbox position: A bottom, B right, X left, Y top */
-  static const struct { int sdl, bit; } m[]={{1,0},{0,1},{3,2},{2,3},{7,4},{8,5},{9,6},{10,7},{6,10},{4,11},{13,12},{11,13},{14,14},{12,15}};
-  for(unsigned i=0;i<sizeof m/sizeof m[0];i++) if(sdl.Button(g,m[i].sdl)) *b|=1ull<<m[i].bit;
-  if(sdl.Axis(g,4)>7700) *b|=1ull<<8; if(sdl.Axis(g,5)>7700) *b|=1ull<<9;
+  /* SDL names buttons by Xbox position (A bottom, B right, X left, Y top): turned into XInput bits, LT/RT as
+     0x10000/0x20000, and each Switch button reads the controller button set in [Controller] (main.c: padbind_bits) */
+  static const struct { int sdl; unsigned xi; } xm[]={{11,0x1},{12,0x2},{13,0x4},{14,0x8},{6,0x10},{4,0x20},{7,0x40},{8,0x80},{9,0x100},{10,0x200},{0,0x1000},{1,0x2000},{2,0x4000},{3,0x8000}};
+  unsigned xi=0; for(unsigned i=0;i<sizeof xm/sizeof xm[0];i++) if(sdl.Button(g,xm[i].sdl)) xi|=xm[i].xi;
+  if(sdl.Axis(g,4)>7700) xi|=0x10000; if(sdl.Axis(g,5)>7700) xi|=0x20000;
+  *b|=padbind_bits(xi);
   /* SDL's Y axes point down, the Switch's up */
   i32 x=sdl.Axis(g,0), y=-(i32)sdl.Axis(g,1), x2=sdl.Axis(g,2), y2=-(i32)sdl.Axis(g,3);
+  /* for the menu: the left stick's directions as 0x40000.., and which controller for its button pictures */
+  if(y>16000) xi|=0x40000; if(y<-16000) xi|=0x80000; if(x<-16000) xi|=0x100000; if(x>16000) xi|=0x200000;
+  g_pad_xi=xi; g_pad_conn=1;
+  { extern int g_pad_icons_xbox; extern const char* ini_value(const char*, const char*);   /* the on-screen button icons follow the default layout, as on Windows */
+    __atomic_store_n(&g_pad_icons_xbox,atoi(ini_value("pad_buttons","0"))!=1,__ATOMIC_RELAXED); }
+  { int t=sdl.Type? sdl.Type(g) : 0; g_pad_kind= t==3 || t==4? 2 : t==7? 3 : t==5 || (t>=11 && t<=13)? 4 : 1; }
   if(y>32767) y=32767; if(y2>32767) y2=32767;
   if(!*lx && !*ly){ *lx=dz(x); *ly=dz(y); } if(!*rx && !*ry){ *rx=dz(x2); *ry=dz(y2); }
 }
