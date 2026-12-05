@@ -620,6 +620,12 @@ programs from the runtime cache.
   own short alias. The earlier note that `SWR_TRACE_FN=8142938` (`LeaveSession`) never fired was wrong as evidence:
   the address is right, but `SWR_TRACE_FN` only sees calls made through the dispatch table, and `menu00` calls it
   directly. Next step in section 8.
+- **Diagnostic exit:** the game was reported to close just after `SWR_BEX_BT` printed the stack. The diagnostic
+  treated an in-range `x28` as a readable guest pointer and could also read across frame boundaries or into code
+  mapping gaps. The stack walk and optional result-field read now check guest mappings and read permissions.
+  The original plaza replay still needs to confirm that the diagnostic no longer closes the game.
+- **Other open observations:** `online_host=127.0.0.1` failed on a same-PC pair; some letters were missing on the
+  first draw of the join list. The failure stage and rendering cause are still unconfirmed.
 - **Found on the way: the host's online server broke after two connections at once.** Evidence: in three scripted
   runs the host's "Partida online" did nothing; its log had `TLS handshake with ... failed: RSA - The private key
   operation failed` for every connection from the first pair that arrived in the same millisecond. Cause: every
