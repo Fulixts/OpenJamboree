@@ -39,8 +39,8 @@
       "help": "One PC hosts and the others join it over ZeroTier, Hamachi, Radmin VPN or the same home network. In the game: Mario Party, online.",
       "choices": [
         { "label": "Off", "set": { "LAN/online": "0" } },
-        { "label": "I host", "set": { "LAN/online": "1", "LAN/online_host": "" } },
-        { "label": "Join the host on my network", "set": { "LAN/online": "1", "LAN/online_host": "auto" } }
+        { "label": "Automatic (join whoever hosts, or host)", "set": { "LAN/online": "1", "LAN/online_host": "auto" } },
+        { "label": "I host", "set": { "LAN/online": "1", "LAN/online_host": "" } }
       ],
       "defaults": { "LAN/online": "0", "LAN/online_host": "" }
     }
