@@ -635,6 +635,9 @@ programs from the runtime cache.
   With separate loopback adapters (`127.0.0.1` on the host, `127.0.0.2` on the guest, and
   `online_host=127.0.0.1` on the guest), both stations joined and the guest reached `Join End`. It still
   called `LeaveSession Start` 0.50 s later. The exit therefore also occurs with distinct station IPs.
+- **Gamesync republishing experiment:** a local build preserved existing `docs/__us/*` and `docs/__gs/f`
+  and skipped identical writes to `docs/__gs/s` during join. Both stations joined, but the guest still left
+  0.40 s after `Join End`. The experiment was discarded.
 - **First draw:** some letters were missing on the first draw of the join list. The rendering cause is unconfirmed.
 - **Found on the way: the host's online server broke after two connections at once.** Evidence: in three scripted
   runs the host's "Partida online" did nothing; its log had `TLS handshake with ... failed: RSA - The private key
