@@ -3,11 +3,12 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: a friend who joins a plaza PC group now stays in it (the host published its group as not public, so the
+  joining game left half a second later). Bug 40.
 - Fork: the online backtrace diagnostic checks guest memory before reading stack frames and the join result. Bug 40.
 - Fork: online connections to loopback can use a loopback source even when a LAN adapter is selected. Bug 40.
 - Fork: Partida online > Entrar em um grupo lists the groups friends made at the plaza PC (every player on the host
-  is everyone's friend), and choosing one joins it on the host's server. The joining game still leaves the group
-  half a second later, so group parties do not start yet. Bug 40.
+  is everyone's friend), and choosing one joins it on the host's server. Bug 40.
 - Fork: the host's online server no longer stops accepting players after two games connect at the same moment
   (every later connection failed with an RSA error until the game was reopened). Bug 40.
 - Fork: the Esc menu is redone: English, a bigger panel, and console-style control with a controller (up/down rows,

@@ -537,7 +537,7 @@ static void gs_room_docs(const Session* s){
   { extern u32 online_host_ip(void); u32 ip=online_host_ip(); char host[32]; snprintf(host,sizeof host,"%u.%u.%u.%u",ip>>24,(ip>>16)&255,(ip>>8)&255,ip&255);
     PB f={0}; kv_str(&f,"gsid",s->name); kv_str(&f,"addr",ini_value("online_relay_addr","")); kv_int(&f,"p",atoi(ini_value("online_relay_port","0")));   /* Pia relay server: none, players connect directly */ kv_str(&f,"mcn",s->config); kv_int(&f,"maxu",mm_size()); kv_arr(&f,"rs");
     gd_put("docs/__gs/f",f.p? f.p : (const u8*)"",f.n); free(f.p);
-    PB m={0}; kv_bool(&m,"cp",s->nu<mm_size()); kv_bool(&m,"ip",0); kv_str(&m,"pw",""); kv_bool(&m,"ebf",1); kv_int(&m,"bfmin",2); kv_int(&m,"bfmax",mm_size());
+    PB m={0}; kv_bool(&m,"cp",s->nu<mm_size()); kv_bool(&m,"ip",1);   /* public: bex lets a joiner stay only when cp and ip are both set (IsSessionEntry); 0 made the plaza PC group guest leave right after Join End */ kv_str(&m,"pw",""); kv_bool(&m,"ebf",1); kv_int(&m,"bfmin",2); kv_int(&m,"bfmax",mm_size());
     kv_mapraw(&m,"prp",s->props,s->propn);
     gd_put("docs/__gs/s",m.p? m.p : (const u8*)"",m.n); free(m.p); }
   gd_publish(); pm_unlock(&g_gslk);
