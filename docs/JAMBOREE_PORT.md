@@ -613,13 +613,16 @@ programs from the runtime cache.
   `StationLeft`), back to the list; the owner saw "não foi possível". Every RPC in between answered status 0. Found
   (2026-12-05, guest stack with `SWR_BEX_BT=SetSessionEventListener` + `SWR_BEX_BT_SKIP=2`): the leave comes from
   `menu00.nro`, `menu00::JoinSessionFiber::Update`. Once the join result is 4 it sets the session listener and asks
-  `bex::NetworkModule::IsHost()`; on the guest that is true, so it stops the timer and calls
-  `JoinSessionFiber::LeaveSessionSilently`. `IsHost` is a byte the bex impl copies from Pia, which compares the
-  session's host station with its own station; on the guest Pia holds its own station as the host. Why Pia does
-  that is not found yet. Ruled out before: the shared account Uid, the console friend list on the host, the joiner's
+   `bex::NetworkModule::IsHost()`, then checks whether the session admits entry. Ruled out before:
+   the shared account Uid, the console friend list on the host, the joiner's
   own short alias. The earlier note that `SWR_TRACE_FN=8142938` (`LeaveSession`) never fired was wrong as evidence:
   the address is right, but `SWR_TRACE_FN` only sees calls made through the dispatch table, and `menu00` calls it
   directly. Next step in section 8.
+- **Corrected diagnosis:** on the guest, Pia retained distinct local and host station IDs after `Join End`.
+  Tracing the menu's actual calls found `IsHost()` returned false, followed by `IsSessionEntry()` returning
+  false and a call to `LeaveSessionSilently` from the session-entry rejection branch. The earlier listener stack
+  identified the right fiber but did not identify its exit path. The remaining question is why the entry state
+  is false after the join.
 - **Diagnostic exit:** the game was reported to close just after `SWR_BEX_BT` printed the stack. The diagnostic
   treated an in-range `x28` as a readable guest pointer and could also read across frame boundaries or into code
   mapping gaps. The stack walk and optional result-field read now check guest mappings and read permissions.
@@ -1025,10 +1028,9 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 14. macOS: the Esc menu on the SDL backend (the menu is Win32 + OpenGL), then F6 recording.
 15. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
     turn and in an active minigame. See `docs/handoff/fast-forward.md`.
-16. Plaza PC groups (bug 40): the list and the join answer now; the joining game leaves because Pia on the guest
-    holds the guest's own station as the session host (`menu00::JoinSessionFiber` then calls `LeaveSessionSilently`).
-    Find where Pia takes the host station on a join (the Pia messages relayed in `docs/__pgn/All/__stu/*`, the
-     `docs/__pgn/All/__pus/*` station documents and their `upcsid`). Use the two-copy replay with separate loopback
+16. Plaza PC groups (bug 40): the list and the join answer now; the joining game's `IsSessionEntry()` returns
+     false immediately after `Join End`, so `menu00::JoinSessionFiber` calls `LeaveSessionSilently`.
+     Identify why the host's session entry state is not reflected on the guest. Use the two-copy replay with separate loopback
      addresses as the local reproducer, and try a two-PC run to check whether the exit is specific to one machine.
      If a party between PCs drops again, read both `.prev.log` files (bug 38).
 17. Multiplayer on two real PCs (bugs 27-29): the owner (Windows, hosting) and a friend on Linux over ZeroTier, both on
