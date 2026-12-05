@@ -25,6 +25,7 @@ static u64 g_mouse_time;
 static i32 g_mouse_rx, g_mouse_ry;
 extern int menu_is_open(void);
 static void mouse_capture(void){
+  if(g_background) return;   /* ClipCursor is system-wide: a test window must not free the clip of the user's own game */
   int active=g_mouse_mode && !g_controls_open && !menu_is_open() &&GetForegroundWindow()==g_hwnd && !IsIconic(g_hwnd);
   if(active){ RECT r; GetClientRect(g_hwnd,&r); MapWindowPoints(g_hwnd,NULL,(POINT*)&r,2); ClipCursor(&r); }
   else ClipCursor(NULL);
@@ -109,8 +110,9 @@ typedef void (*SdlFree)(void*);
 typedef void (*SdlClose)(void*);
 typedef const char* (*SdlName)(void*);
 typedef int (*SdlHint)(const char*, const char*);
+typedef int (*SdlType)(void*);
 static struct { SdlInit init; SdlGetPads pads; SdlOpen open; SdlConnected conn; SdlUpdate update; SdlButton btn; SdlAxis axis;
-  SdlFree free; SdlClose close; SdlName name; SdlHint hint; void* pad; u64 next_scan; int ok; } sdl;
+  SdlFree free; SdlClose close; SdlName name; SdlHint hint; SdlType type; void* pad; u64 next_scan; int ok; } sdl;
 
 static void sdl_load(void){
   HMODULE h=LoadLibraryA("SDL3.dll"); if(!h){ LOG("pads: no SDL3.dll, XInput pads only (PlayStation pads need SDL3.dll)\n"); return; }
@@ -118,7 +120,7 @@ static void sdl_load(void){
   SDLF(init,SdlInit,"SDL_Init"); SDLF(pads,SdlGetPads,"SDL_GetGamepads"); SDLF(open,SdlOpen,"SDL_OpenGamepad");
   SDLF(conn,SdlConnected,"SDL_GamepadConnected"); SDLF(update,SdlUpdate,"SDL_UpdateGamepads"); SDLF(btn,SdlButton,"SDL_GetGamepadButton");
   SDLF(axis,SdlAxis,"SDL_GetGamepadAxis"); SDLF(free,SdlFree,"SDL_free"); SDLF(close,SdlClose,"SDL_CloseGamepad"); SDLF(name,SdlName,"SDL_GetGamepadName");
-  SDLF(hint,SdlHint,"SDL_SetHint");
+  SDLF(hint,SdlHint,"SDL_SetHint"); SDLF(type,SdlType,"SDL_GetGamepadType");
 #undef SDLF
   if(!sdl.init||!sdl.pads||!sdl.open||!sdl.update||!sdl.btn||!sdl.axis){ LOG("pads: SDL3.dll is not SDL 3, ignored\n"); return; }
   if(sdl.hint){ sdl.hint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS","1"); sdl.hint("SDL_JOYSTICK_HIDAPI_PS5_RUMBLE","0"); }
@@ -361,6 +363,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
   case WM_RBUTTONDOWN: case WM_RBUTTONUP: if(menu_is_open()){ menu_mouse_button(1,m==WM_RBUTTONDOWN); return 0; } break;
   case WM_MOUSEWHEEL: if(menu_is_open()){ menu_wheel((short)HIWORD(w)/120.0f); return 0; } break;
   case WM_APP+20: set_fullscreen((int)w); return 0;   /* the menu's fullscreen box */
+  /* the menu opened or closed (Esc, the pad, its Resume row, B): clip or free the mouse, and SetCursorPos on the spot
+     sends WM_SETCURSOR now, so the arrow shows (or hides) without waiting for the mouse to move */
+  case WM_APP+21: mouse_capture(); if(!g_background){ POINT p; if(GetCursorPos(&p)) SetCursorPos(p.x,p.y); } return 0;
   case WM_KILLFOCUS: keys_held=0; ClipCursor(NULL); InterlockedExchange(&g_mouse_dx,0); InterlockedExchange(&g_mouse_dy,0); return 0;
   case WM_INPUT: {
     RAWINPUT raw; UINT size=sizeof raw;
@@ -470,12 +475,28 @@ static i32 axis(u64 b, int neg, int pos){ return ((b>>pos)&1? 32767:0) - ((b>>ne
 
 static i32 dz(i32 v){ return (v>-7000 && v<7000)? 0 : v; }
 
+/* XInput buttons plus LT/RT as 0x10000/0x20000: the controller buttons padbind_bits (main.c) knows */
+extern unsigned long long padbind_bits(unsigned phys);
+static unsigned pad_phys(const XGP* g){ return g->wButtons | (g->bLeftTrigger>60? 0x10000u : 0) | (g->bRightTrigger>60? 0x20000u : 0); }
+/* SDL_GamepadType -> the menu's button pictures: 1 Xbox, 2 PlayStation 4 (and 3), 3 PlayStation 5, 4 Switch Pro / Joy-Cons */
+static int sdl_kind(int t){ return t==4 || t==5? 2 : t==6? 3 : t>=7 && t<=10? 4 : 1; }
+static volatile int g_pad_kind;
+int backend_pad_kind(void){ return g_pad_kind; }
+
 void video_poll(void){
   static int sdl_tried; if(!sdl_tried){ sdl_tried=1; sdl_load(); }
   int focused=GetForegroundWindow()==g_hwnd && !UI_BLOCK;
   /* the pad also drives the menu: View+Menu (Share+Options on PlayStation) opens it */
   { XST ms; int got=0; if(GetForegroundWindow()==g_hwnd && !g_background){ got=sdl_read(&ms); if(!got && xget) for(DWORD i=0;i<4 && !got;i++) got=!xget(i,&ms); }
-    menu_pad(got? ms.Gamepad.wButtons : 0, got); if(menu_is_open()) focused=0; }
+    /* for the menu: the buttons, LT/RT as 0x10000/0x20000 (a controller button can be bound to them), and the left
+       stick's directions as 0x40000.. (it moves through the menu like the d-pad) */
+    unsigned mb=got? pad_phys(&ms.Gamepad) : 0;
+    if(got){ if(ms.Gamepad.sThumbLY>16000) mb|=0x40000; if(ms.Gamepad.sThumbLY<-16000) mb|=0x80000; if(ms.Gamepad.sThumbLX<-16000) mb|=0x100000; if(ms.Gamepad.sThumbLX>16000) mb|=0x200000; }
+    /* which controller, for the button pictures in the menu: SDL's type, or Xbox for an XInput pad */
+    g_pad_kind= !got? 0 : sdl.pad && sdl.type? sdl_kind(sdl.type(sdl.pad)) : 1;
+    menu_pad(mb, got);
+    static int menu_was; if(menu_is_open()!=menu_was){ menu_was=!menu_was; PostMessageA(g_hwnd,WM_APP+21,0,0); }
+    if(menu_is_open()) focused=0; }
   /* SWR_INPUT_UNFOCUSED=1 (automated tests): keys posted to the window count even when it isn't in front, since
      Windows won't let a background script bring it forward while someone uses another window */
   static int unfocused_input=-1; if(unfocused_input<0){ const char* e=getenv("SWR_INPUT_UNFOCUSED"); unfocused_input= (e && *e=='1') || g_background; }
@@ -500,15 +521,10 @@ void video_poll(void){
     for(DWORD i=0;i<5;i++){ XST s;
       if(i==0){ if(!sdl_read(&s)) continue; }   /* SDL3 first: PlayStation and Xbox pads */
       else if(!xget || xget(i-1,&s)) continue;
-      XGP* g=&s.Gamepad; WORD x=g->wButtons;
-      /* by label (default): xbox A = A (confirm), B = B, X = X, Y = Y. pad_buttons=1 maps by position like a Switch
-         pad instead: A right (xbox B), B bottom (xbox A), X top (xbox Y), Y left (xbox X) */
-      if(g_pad_by_position){ if(x&0x2000) b|=1<<0; if(x&0x1000) b|=1<<1; if(x&0x8000) b|=1<<2; if(x&0x4000) b|=1<<3; }
-      else { if(x&0x1000) b|=1<<0; if(x&0x2000) b|=1<<1; if(x&0x4000) b|=1<<2; if(x&0x8000) b|=1<<3; }
-      if(x&0x0040) b|=1<<4; if(x&0x0080) b|=1<<5; if(x&0x0100) b|=1<<6; if(x&0x0200) b|=1<<7;
-      if(g->bLeftTrigger>60) b|=1<<8; if(g->bRightTrigger>60) b|=1<<9;
-      if(x&0x0010) b|=1<<10; if(x&0x0020) b|=1<<11;
-      if(x&0x0004) b|=1<<12; if(x&0x0001) b|=1<<13; if(x&0x0008) b|=1<<14; if(x&0x0002) b|=1<<15;
+      XGP* g=&s.Gamepad;
+      /* each Switch button reads the controller button set in [Controller] (main.c: padbind_bits). by default A = A
+         (confirm), B = B, X = X, Y = Y; pad_buttons=1 makes the default Switch positions: A right (xbox B), B bottom */
+      b|=padbind_bits(pad_phys(g));
       if(!lx&&!ly){ lx=dz(g->sThumbLX); ly=dz(g->sThumbLY); } if(!rx&&!ry){ rx=dz(g->sThumbRX); ry=dz(g->sThumbRY); }
       break; }
   }

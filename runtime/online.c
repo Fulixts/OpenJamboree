@@ -107,7 +107,7 @@ void online_certs_ensure(void){
 static mbedtls_entropy_context g_ent; static mbedtls_ctr_drbg_context g_drbg;
 static mbedtls_x509_crt g_crt; static mbedtls_pk_context g_key; static mbedtls_ssl_config g_conf;
 /* one RSA key and one DRBG serve every connection thread and mbedtls is built without threading: two handshakes at
-   once corrupted the key for good ("RSA - The private key operation failed" on every later handshake, bug 39) */
+   once corrupted the key for good ("RSA - The private key operation failed" on every later handshake, bug 40) */
 static PMutex g_hslk, g_rnglk;
 static int locked_rng(void* p, unsigned char* out, size_t n){ pm_lock(&g_rnglk); int r=mbedtls_ctr_drbg_random(p,out,n); pm_unlock(&g_rnglk); return r; }
 /* a receive timeout for the handshake (ms, 0 = none): a peer that stalls gives the handshake lock back */
