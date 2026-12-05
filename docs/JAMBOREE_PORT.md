@@ -624,8 +624,12 @@ programs from the runtime cache.
   treated an in-range `x28` as a readable guest pointer and could also read across frame boundaries or into code
   mapping gaps. The stack walk and optional result-field read now check guest mappings and read permissions.
   The original plaza replay still needs to confirm that the diagnostic no longer closes the game.
-- **Other open observations:** `online_host=127.0.0.1` failed on a same-PC pair; some letters were missing on the
-  first draw of the join list. The failure stage and rendering cause are still unconfirmed.
+- **Same-PC loopback:** `online_host=127.0.0.1` failed on a same-PC pair. A standalone Winsock test reproduced
+  error 10049 when a TCP socket bound to a non-loopback adapter connected to `127.0.0.1`; the same listener accepted
+  connections from loopback sources. `lan.c` now lets the OS select the source for loopback destinations when the
+  chosen adapter is outside loopback, while keeping explicit loopback adapter binds for two-copy tests.
+  A full game replay is still needed.
+- **First draw:** some letters were missing on the first draw of the join list. The rendering cause is unconfirmed.
 - **Found on the way: the host's online server broke after two connections at once.** Evidence: in three scripted
   runs the host's "Partida online" did nothing; its log had `TLS handshake with ... failed: RSA - The private key
   operation failed` for every connection from the first pair that arrived in the same millisecond. Cause: every

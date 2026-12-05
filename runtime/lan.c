@@ -564,9 +564,12 @@ static void sa_out(u64 a, u64 s, const struct sockaddr_in* i){
   if(!a || s<8) return; u8 b[16]={0}; b[0]=16; b[1]=2; memcpy(b+2,&i->sin_port,2); memcpy(b+4,&i->sin_addr,4); memcpy(GP(a),b,s<16? s : 16); }
 
 /* outgoing traffic leaves through the chosen adapter (R: DefaultSocket pinning) */
-static void pin(u32 fd){
-  if(g_fd[fd].bound || !lan_ip()) return;
-  struct sockaddr_in me={0}; me.sin_family=AF_INET; me.sin_addr.s_addr=htonl(lan_ip());
+static void pin(u32 fd, u32 dst){
+  u32 ip=lan_ip();
+  if(g_fd[fd].bound || !ip) return;
+  /* Windows cannot reach a loopback destination from a non-loopback source. */
+  if((dst>>24)==127 && (ip>>24)!=127) return;
+  struct sockaddr_in me={0}; me.sin_family=AF_INET; me.sin_addr.s_addr=htonl(ip);
   if(!bind(g_fd[fd].s,(struct sockaddr*)&me,sizeof me)) g_fd[fd].bound=1; }
 
 static int host_flags(u32 f){ int h=0; if(f&1) h|=MSG_OOB; if(f&2) h|=MSG_PEEK;
@@ -691,14 +694,14 @@ int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
     case 10: case 24: {
       if(!fd_ok(fd)){ bsd_ret(c,-1,9); return 0; }
       if(g_fd[fd].type==3){ buf_in(c,0,&a,&s); u64 v=0; if(a && s>=8) memcpy(&v,GP(a),8); send(g_fd[fd].w,(const char*)&v,8,0); bsd_ret(c,8,0); return 0; }
-      u32 fl= c->cmd==10? in32(c,4) : 0; buf_in(c,0,&a,&s); pin(fd); int t=one_call_nonblock(fd,fl);
+      u32 fl= c->cmd==10? in32(c,4) : 0; buf_in(c,0,&a,&s); pin(fd,0); int t=one_call_nonblock(fd,fl);
       int r=send(g_fd[fd].s,(const char*)GP(a),(int)s,host_flags(fl)); restore_block(fd,t);
       if(r<0) bsd_fail(c,0); else bsd_ret(c,r,0); return 0; }
     case 11: {
       if(!fd_ok(fd)){ bsd_ret(c,-1,9); return 0; }
       u32 fl=in32(c,4); buf_in(c,0,&a,&s); buf_in(c,1,&b,&bs); struct sockaddr_in to;
       if(!sa_in(b,bs,&to)){ bsd_ret(c,-1,22); return 0; }
-      pin(fd); int t=one_call_nonblock(fd,fl);
+      pin(fd,ntohl(to.sin_addr.s_addr)); int t=one_call_nonblock(fd,fl);
       int r=send_to(fd,GP(a),(int)s,host_flags(fl),&to); restore_block(fd,t);
       /* SWR_ONLINE_UDP=1: where the game's UDP goes and how it starts (Pia's relay, STUN, peers) */
       if(getenv("SWR_ONLINE_UDP")){ static int said; if(said<60){ said++; char ip[20]; ip_str(ntohl(to.sin_addr.s_addr),ip);
@@ -725,7 +728,7 @@ int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
     case 14: {
       if(!fd_ok(fd)){ bsd_ret(c,-1,9); return 0; }
       buf_in(c,0,&a,&s); struct sockaddr_in to; if(!sa_in(a,s,&to)){ bsd_ret(c,-1,22); return 0; }
-      pin(fd);
+      pin(fd,ntohl(to.sin_addr.s_addr));
       /* online play: port 443 of the host goes to its built-in server (online.c), which listens on a high port */
       { extern u16 online_port(void); if(ntohs(to.sin_port)==443 && ntohl(to.sin_addr.s_addr)==online_host_ip()) to.sin_port=htons(online_port()); }
       { char t[20]; ip_str(ntohl(to.sin_addr.s_addr),t); LOG("lan: socket %u connects to %s:%u\n",fd,t,ntohs(to.sin_port)); extern u16 online_port(void); g_fd[fd].online= ntohs(to.sin_port)==online_port(); }
