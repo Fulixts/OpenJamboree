@@ -880,7 +880,7 @@ static void lobby_thread(void* arg){ (void)arg;
     if(now-last>2000000000ull){ last=now;
       /* byte 12: 1 = hosts (chose to, or won the auto vote; two copies on one PC share an IP). One byte after the
          nickname's 0: 1 = auto and undecided (older builds read 12 as a plain "hosts" flag and stop at the nickname) */
-      u8 pk[48]; memcpy(pk,"OJLOBBY2",8); memcpy(pk+8,&g_lobid,4); pk[12]=(u8)(!*ini_value("online_host","") || g_auto_me);
+      u8 pk[48]; memcpy(pk,"OJLOBBY2",8); memcpy(pk+8,&g_lobid,4); pk[12]=(u8)(!*ini_value("online_host","") || (g_auto_me && host_auto()));   /* a vote winner switched to an IP no longer hosts for others */
       u16 sp=online_port(); memcpy(pk+13,&sp,2);   /* joiners must use the host's port, not their own online_port */
       snprintf((char*)pk+15,32,"%s",ini_value("nickname","Player")); int n=15+(int)strlen((char*)pk+15)+1;
       pk[n++]=(u8)(host_auto() && !g_auto_me);

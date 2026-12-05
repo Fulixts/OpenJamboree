@@ -608,6 +608,9 @@ programs from the runtime cache.
   vote. The Rede tab has "Automático" first ("Entro pelo IP" and "Eu hospedo" stay), and the Recomp Launcher's
   Online play has "Automatic (join whoever hosts, or host)". Older builds read only the host byte, so they never take an
   undecided game for a host, never take part in a vote, and an old `auto` game still joins a new host.
+  Fixed 2026-12-05 (review of PR #17): a vote winner switched to "Join by IP" kept announcing it hosts, so other
+  `auto` games could join a server its own player had left; it announces only while it is on Automatic. The Network
+  tab shows an undecided `auto` game as "deciding (Automatic)" without a Join row (it listed it as hosting).
 - **Checked** (2026-12-05, two background copies on this PC, both `auto`, ZeroTier address): A opened 20 s before B:
   A hosted 3 s after its online started and B joined it 2 s after its own; both opened together: exactly one hosted
   (the lower id) and the other joined. Then A idle and B walked to Todo o mundo > Conectar: B resolved the

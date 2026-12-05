@@ -637,8 +637,10 @@ static void tab_network(void) {
     if (!iv("online", 0)) info(C_MUTED, "Turn online on to see who is on the network.");
     else if (!np) info(C_MUTED, "Nobody else has the game open on the network yet.");
     for (int i = 0; i < np; i++) {
-      char l[96], v[64]; snprintf(l, sizeof l, "%s %s", ph[i] ? "Join" : "", pn[i]); snprintf(v, sizeof v, "%s  %s", ph[i] ? "hosting" : "waiting", pip[i]);
-      if (ph[i]) { if (button_row(l + 0, "Join this player's game.", v)) { snprintf(host, sizeof host, "%s", pip[i]); role = 1; ini_set_apply("online_host", host); seti("online_port", pp[i]); } }
+      /* host state: 1 hosts, 2 is on Automatic and hasn't decided yet (no server up), 0 waits */
+      char l[96], v[64]; snprintf(l, sizeof l, "%s %s", ph[i] == 1 ? "Join" : "", pn[i]);
+      snprintf(v, sizeof v, "%s  %s", ph[i] == 1 ? "hosting" : ph[i] == 2 ? "deciding (Automatic)" : "waiting", pip[i]);
+      if (ph[i] == 1) { if (button_row(l, "Join this player's game.", v)) { snprintf(host, sizeof host, "%s", pip[i]); role = 1; ini_set_apply("online_host", host); seti("online_port", pp[i]); } }
       else info(C_LABEL, "%s   %s", pn[i], v);
     }
   }
