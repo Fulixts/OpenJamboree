@@ -64,7 +64,12 @@ typedef struct { PThreadFn fn; void* arg; } TArg;
 
 static unsigned __stdcall tstart(void* p){ TArg a=*(TArg*)p; free(p); a.fn(a.arg); return 0; }
 
+/* 1 MB at least: callers ask for 64 KB (sized for Windows, which grows a thread's stack on demand), and on glibc that
+   overflows in libc calls (getaddrinfo, select, SDL): the thread dies without a word and whoever waits on it hangs.
+   Bug 37 */
+#define PLAT_MIN_STACK (1u<<20)
 int plat_thread(PThreadFn fn, void* arg, size_t stack){
+  if(stack<PLAT_MIN_STACK) stack=PLAT_MIN_STACK;
   TArg* a=malloc(sizeof *a); a->fn=fn; a->arg=arg;
   uintptr_t h=_beginthreadex(NULL,(unsigned)stack,tstart,a,STACK_SIZE_PARAM_IS_A_RESERVATION,NULL);
   if(!h) return -1;

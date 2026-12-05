@@ -3,6 +3,11 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: Linux no longer freezes on a black screen before the first image (0 FPS, game waiting on audio forever), and
+  online_host=auto finds the host on Linux: threads asked for 64 KB of stack, too little on Linux, and died without a
+  word (audio clock, lobby on UDP 47450, the host check, the firewall check). Every thread now gets at least 1 MB.
+  Bug 37.
+
 - Fork: online turned on in the Esc menu works without restarting the game: "Conectar" no longer loops back to the
   "who do you play with" question. Bug 35.
 - Fork: the Esc menu shows the mouse arrow in fullscreen. Bug 36.

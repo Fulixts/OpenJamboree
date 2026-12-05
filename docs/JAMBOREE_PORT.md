@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-04. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-05. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -43,7 +43,7 @@ Last updated 2026-12-04. Keep this table current with every change (see `AGENTS.
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
-| Linux (X11) | the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
+| Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS (bug 37 fixed the black-screen freeze and the lobby). the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
 | Multiplayer between PCs | online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
@@ -549,7 +549,7 @@ programs from the runtime cache.
 - Also found there: the runtime looked for SDL2 (audio and pads) only on the system; the package ships one in `lib/`
   (from `setup.py`), and both `audio.c` and `backend_x11.c` now fall back to `<game>/../lib/libSDL2-2.0.so.0`.
 
-### Bug 34: in WSL2 (software OpenGL) the game stops before its first image (open)
+### Bug 34: in WSL2 (software OpenGL) the game stops before its first image (probably bug 37, recheck)
 
 - **Evidence** (2026-12-03): the build from bug 33 boots in background mode (`OpenGL: Mesa / llvmpipe ... 4.5 Core`,
   the driver checks pass, services start, `_ResidentAudio.nx.bea` loads), makes one GPU submit, releases one report
@@ -560,6 +560,8 @@ programs from the runtime cache.
 - **Not known yet:** whether a Linux PC with a GPU driver gets past this (the Linux build has never been played
   through, see section 1). Next: the owner's friend's run on a real Linux PC, and in WSL a trace of what the game
   thread in `svc` waits for.
+- **2026-12-05:** a real Linux PC showed the same picture (one submit, one semaphore, every game thread asleep) and
+  its cause was bug 37 (the audio clock thread dying of a 64 KB stack). Recheck WSL2 with that fix before digging further.
 
 ### Bug 35: online turned on in the Esc menu never connected ("Connect" looped back) (fixed)
 
@@ -591,6 +593,25 @@ programs from the runtime cache.
   the arrow while the menu is open. Esc also moves the cursor onto its own spot, so the arrow appears (or hides) at
   once instead of after the next mouse move. Linux already showed it (`backend_x11.c`). Not checked on a visible
   window (tests run off-screen): owner check M13.
+
+### Bug 37: Linux froze before the first image, and online_host=auto never found the host (fixed)
+
+- **Evidence** (2026-12-05, v0.3.5 from the Recomp Launcher on a Linux PC, RTX 3060 / NVIDIA 620, Wolf container):
+  after `_ResidentAudio.nx.bea` loaded the game made one GPU submit and stopped: `warning: 6 s without a new image
+  (frames=0, GPU submits=1)` every 15 s, `performance: 0.0 FPS`, thread 89 `looping on SleepThread` and thread 91
+  waiting on `audio renderer with timeout`. Later, with the game running, `online_host=auto` logged
+  `no host for ... yet` while a packet capture on the ZeroTier adapter showed the host's `OJLOBBY2` broadcasts to
+  UDP 47450 arriving every 2 s; `/proc/<pid>/net/udp` had no socket on 47450 and the log never had
+  `lan: lobby port 47450 is busy`.
+- **Cause.** `plat_thread` (`plat.c`, POSIX) passed the callers' stack size to `pthread_attr_setstacksize` as is.
+  `audio_clock` asked for 64 KB and `lobby_thread`, `reach_thread`, `fw_thread`, `fw_fix_thread` and the process
+  reaper for `1<<16`: enough on Windows, but on glibc libc and SDL calls overflow it and the thread dies silently, so
+  the game waits forever for the audio clock, and the lobby never listens.
+- **Fix.** `plat_thread` on POSIX gives every thread at least 1 MB (`PLAT_MIN_STACK`), once for all callers. Windows is
+  unchanged.
+- **Checked** (2026-12-05, same PC): the game boots to the title and plays at 60 FPS; with `online_host=auto` the log
+  has `online: the host's server at 10.244.86.213:47443 answers` and an online party with a Windows host over ZeroTier
+  played through.
 
 ### Bug 32: assets black for a moment and multi-second freezes on first board entry (NVIDIA, fixed upstream, taken)
 
