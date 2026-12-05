@@ -43,8 +43,8 @@ Last updated 2026-12-05. Keep this table current with every change (see `AGENTS.
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
-| Linux (X11) | the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
-| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 37, most likely the friend's Docker network). `online_host=auto` now picks the host by itself (bug 37 section). The plaza PC's rooms (create, list, join a friend's room) are not served by the host yet. Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version |
+| Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS (bug 37 fixed the black-screen freeze and the lobby). the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
+| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). The plaza PC's rooms (create, list, join a friend's room) are not served by the host yet. Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
@@ -549,7 +549,7 @@ programs from the runtime cache.
 - Also found there: the runtime looked for SDL2 (audio and pads) only on the system; the package ships one in `lib/`
   (from `setup.py`), and both `audio.c` and `backend_x11.c` now fall back to `<game>/../lib/libSDL2-2.0.so.0`.
 
-### Bug 34: in WSL2 (software OpenGL) the game stops before its first image (open)
+### Bug 34: in WSL2 (software OpenGL) the game stops before its first image (probably bug 37, recheck)
 
 - **Evidence** (2026-12-03): the build from bug 33 boots in background mode (`OpenGL: Mesa / llvmpipe ... 4.5 Core`,
   the driver checks pass, services start, `_ResidentAudio.nx.bea` loads), makes one GPU submit, releases one report
@@ -560,6 +560,8 @@ programs from the runtime cache.
 - **Not known yet:** whether a Linux PC with a GPU driver gets past this (the Linux build has never been played
   through, see section 1). Next: the owner's friend's run on a real Linux PC, and in WSL a trace of what the game
   thread in `svc` waits for.
+- **2026-12-05:** a real Linux PC showed the same picture (one submit, one semaphore, every game thread asleep) and
+  its cause was bug 37 (the audio clock thread dying of a 64 KB stack). Recheck WSL2 with that fix before digging further.
 
 ### Bug 35: online turned on in the Esc menu never connected ("Connect" looped back) (fixed)
 
@@ -581,7 +583,7 @@ programs from the runtime cache.
   boot, the first Conectar after the switch was accepted (`internet request accepted` 0.2 s after `nifm reports a
   connection`). A boot with `online=1` from the start still reached the title at 60 FPS.
 
-### Bug 37: the friend dropped at the first dice roll of an online party (diagnosed, not confirmed)
+### Bug 38: the friend dropped at the first dice roll of an online party (not reproduced, cause not found)
 
 - **Evidence** (2026-12-04, owner hosting on Windows, friend on Linux inside a Docker container, ZeroTier): with
   `online_host=` set to the owner's ZeroTier IP the friend reached the server, both searched in Todo o mundo and were
@@ -589,16 +591,15 @@ programs from the runtime cache.
   the connection while the owner's went on. The owner's log of that session was overwritten when the game was opened
   again: the 02:50 log only has a solo session (the friend's game made a connection test and never went online).
   Earlier in the same evening the friend's `online_host=auto` found no host (`no host for ... yet`).
-- **Cause (most likely).** Without host networking a container has only Docker's own network (172.17.x.x). The
-  friend's game then picked that adapter (`lan_pick`: no adapter holds the host's address, so the default route),
-  and gave that address to the other players as its Pia address. The friend's packets reach the host through
-  Docker's NAT, but the host's packets to 172.17.x.x go nowhere; Pia stops hearing the friend and drops him, as in
-  `.agents/docs/online-network.md` problem 19. The same isolation explains `auto` finding no host: the lobby
-  broadcast never crosses into the container.
-- **Fix.** On the friend's side: run the container with the host's network (`docker run --network host`, compose
-  `network_mode: host`) on a Linux that is in the ZeroTier network. In the runtime, so the next drop can be read:
-  the last session's log is kept as `<name>.prev.log` (`plat.c`); and a game whose `online_host` is outside its
-  adapter's network logs `online: this PC has no address on the host's network ...` and the Rede tab says so in red
+- **Cause: not found.** The first guess was the container's own Docker network (172.17.x.x): a game on it would give
+  the others an address they cannot reach, and Pia drops it (`.agents/docs/online-network.md` problem 19). Bug 37's
+  capture rules that out for this friend: the ZeroTier adapter is inside the container, and `auto` not finding the
+  host was the lobby thread dying of a 64 KB stack. After that fix an online party with the friend played through,
+  so the drop may have had the same root (a runtime thread dying), but nothing shows it.
+- **Fix.** None for the drop itself. So the next one can be read: the last session's log is kept as
+  `<name>.prev.log` (`plat.c`); and for a PC that really is off the host's network (Docker or a VM without host
+  networking: use `docker run --network host` / compose `network_mode: host`), a game whose `online_host` is outside
+  its adapter's network logs `online: this PC has no address on the host's network ...` and the Rede tab says so in red
   (`lan_off_host_net`, `lan.c`).
 - **Automatic host** (asked by the owner in the same playtest): `online_host=auto` no longer only joins. A game that
   hosts sets the lobby hello's host byte, an undecided `auto` game sets one extra byte after its nickname; an `auto` game joins the host with the lowest
@@ -623,6 +624,25 @@ programs from the runtime cache.
   the arrow while the menu is open. Esc also moves the cursor onto its own spot, so the arrow appears (or hides) at
   once instead of after the next mouse move. Linux already showed it (`backend_x11.c`). Not checked on a visible
   window (tests run off-screen): owner check M13.
+
+### Bug 37: Linux froze before the first image, and online_host=auto never found the host (fixed)
+
+- **Evidence** (2026-12-05, v0.3.5 from the Recomp Launcher on a Linux PC, RTX 3060 / NVIDIA 620, Wolf container):
+  after `_ResidentAudio.nx.bea` loaded the game made one GPU submit and stopped: `warning: 6 s without a new image
+  (frames=0, GPU submits=1)` every 15 s, `performance: 0.0 FPS`, thread 89 `looping on SleepThread` and thread 91
+  waiting on `audio renderer with timeout`. Later, with the game running, `online_host=auto` logged
+  `no host for ... yet` while a packet capture on the ZeroTier adapter showed the host's `OJLOBBY2` broadcasts to
+  UDP 47450 arriving every 2 s; `/proc/<pid>/net/udp` had no socket on 47450 and the log never had
+  `lan: lobby port 47450 is busy`.
+- **Cause.** `plat_thread` (`plat.c`, POSIX) passed the callers' stack size to `pthread_attr_setstacksize` as is.
+  `audio_clock` asked for 64 KB and `lobby_thread`, `reach_thread`, `fw_thread`, `fw_fix_thread` and the process
+  reaper for `1<<16`: enough on Windows, but on glibc libc and SDL calls overflow it and the thread dies silently, so
+  the game waits forever for the audio clock, and the lobby never listens.
+- **Fix.** `plat_thread` on POSIX gives every thread at least 1 MB (`PLAT_MIN_STACK`), once for all callers. Windows is
+  unchanged.
+- **Checked** (2026-12-05, same PC): the game boots to the title and plays at 60 FPS; with `online_host=auto` the log
+  has `online: the host's server at 10.244.86.213:47443 answers` and an online party with a Windows host over ZeroTier
+  played through.
 
 ### Bug 32: assets black for a moment and multi-second freezes on first board entry (NVIDIA, fixed upstream, taken)
 
@@ -811,7 +831,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
-| 2026-12-04 | Owner (Windows) and a friend (Linux in Docker), ZeroTier | With the owner's IP typed in, the friend joined: both searched in Mario Party > Todo o mundo, were matched with two CPUs, the intro played, and the friend dropped at the turn-order dice roll (bug 37). A room the owner made at the plaza PC never showed for the friend: the host serves only the random search (no room list, join or friends yet). | Docker network most likely (bug 37); plaza PC rooms open (next steps) |
+| 2026-12-04 | Owner (Windows) and a friend (Linux in Docker), ZeroTier | With the owner's IP typed in, the friend joined: both searched in Mario Party > Todo o mundo, were matched with two CPUs, the intro played, and the friend dropped at the turn-order dice roll (bug 38). A room the owner made at the plaza PC never showed for the friend: the host serves only the random search (no room list, join or friends yet). | drop not reproduced after bug 37's fix (bug 38); plaza PC rooms open (next steps) |
 | 2026-12-04 | Owner, Recomp Launcher build, online | Online switched on in the Esc menu while playing: Conectar looped back to the "who do you play with" question (bug 35). In fullscreen the Esc menu had no mouse arrow (bug 36). The Controles tab only had text, with no button icons and no way to change keys. | fixed; online and Controles picture checked in background, mouse arrow is owner check M13 |
 | 2026-12-03 | Linux in WSL2 (Ubuntu 26.04, background, no window) | The v0.3.2 Linux package failed setup at once (bug 33); with its extractor moved, setup built the game in 896 s. The branch's runtime ran with no window and no X errors, but stopped before the first image with llvmpipe (bug 34). | packaging fixed; Linux play still unverified |
 | 2026-12-03 | Esc menu after the Linux port (Windows, background) | `SWR_MENU_TEST=rede` saved the menu as drawn: same look as before, Segoe UI, the three host/join choices. The tab's content ran under the \"Sair do jogo\" row; it scrolls above it now. | works on Windows; Linux only compiled |
@@ -894,8 +914,8 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
     `JoinGameSession`, `BatchGetGameSessions`, short alias) nor the friend list (`friends.v1.Friends` `ActivateUser`,
     `ListFriendUsers`, `SubscribeFriendUsers`; the console's `nn::friends` is "nobody" in `hle_offline.c`). Goal: every
     player on the host is everyone's friend, so a room made at the plaza PC shows on the friends screen and can be
-    joined. Field numbers in `docs/ONLINE_SPEC.md` §3.3. Then repeat the party with the friend on host networking
-    (bug 37) and read both `.prev.log` files if it drops.
+    joined. Field numbers in `docs/ONLINE_SPEC.md` §3.3. If a party between PCs drops again, read both `.prev.log`
+    files (bug 38).
 16. Multiplayer on two real PCs (bugs 27-29): the owner (Windows, hosting) and a friend on Linux over ZeroTier, both on
     2.3.0 builds from this branch or later. Host log: `online: the Windows firewall lets this game receive ...`; friend
     log: `online: online_host=auto joins the host at ...` and `online: the host's server at ... answers`. Then

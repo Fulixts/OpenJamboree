@@ -4,9 +4,13 @@ Newest first. Every change adds its line here (see AGENTS.md); details, evidence
 docs/JAMBOREE_PORT.md under the bug number.
 
 - Fork: online "Automático": turn online on and the games pick the host themselves (the first one on the network
-  hosts, the others join it). Esc menu > Rede and the Recomp Launcher's Online play. Bug 37.
+  hosts, the others join it). Esc menu > Rede and the Recomp Launcher's Online play. Bug 38.
 - Fork: the previous session's log is kept as <name>.prev.log, and a PC that is not on the host's network (Docker
-  without host networking) is told so in the log and in the Rede tab. Bug 37.
+  without host networking) is told so in the log and in the Rede tab. Bug 38.
+- Fork: Linux no longer freezes on a black screen before the first image (0 FPS, game waiting on audio forever), and
+  online_host=auto finds the host on Linux: threads asked for 64 KB of stack, too little on Linux, and died without a
+  word (audio clock, lobby on UDP 47450, the host check, the firewall check). Every thread now gets at least 1 MB.
+  Bug 37.
 
 - Fork: online turned on in the Esc menu works without restarting the game: "Conectar" no longer loops back to the
   "who do you play with" question. Bug 35.
