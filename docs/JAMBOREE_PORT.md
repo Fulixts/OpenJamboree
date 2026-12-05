@@ -44,7 +44,7 @@ Last updated 2026-12-05. Keep this table current with every change (see `AGENTS.
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
 | Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS (bug 37 fixed the black-screen freeze and the lobby). the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
-| Multiplayer between PCs | online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version |
+| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). The plaza PC's rooms (create, list, join a friend's room) are not served by the host yet. Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
@@ -583,6 +583,37 @@ programs from the runtime cache.
   boot, the first Conectar after the switch was accepted (`internet request accepted` 0.2 s after `nifm reports a
   connection`). A boot with `online=1` from the start still reached the title at 60 FPS.
 
+### Bug 38: the friend dropped at the first dice roll of an online party (not reproduced, cause not found)
+
+- **Evidence** (2026-12-04, owner hosting on Windows, friend on Linux inside a Docker container, ZeroTier): with
+  `online_host=` set to the owner's ZeroTier IP the friend reached the server, both searched in Todo o mundo and were
+  matched (two CPUs filled the room), the party intro played, and at the turn-order dice roll the friend's game lost
+  the connection while the owner's went on. The owner's log of that session was overwritten when the game was opened
+  again: the 02:50 log only has a solo session (the friend's game made a connection test and never went online).
+  Earlier in the same evening the friend's `online_host=auto` found no host (`no host for ... yet`).
+- **Cause: not found.** The first guess was the container's own Docker network (172.17.x.x): a game on it would give
+  the others an address they cannot reach, and Pia drops it (`.agents/docs/online-network.md` problem 19). Bug 37's
+  capture rules that out for this friend: the ZeroTier adapter is inside the container, and `auto` not finding the
+  host was the lobby thread dying of a 64 KB stack. After that fix an online party with the friend played through,
+  so the drop may have had the same root (a runtime thread dying), but nothing shows it.
+- **Fix.** None for the drop itself. So the next one can be read: the last session's log is kept as
+  `<name>.prev.log` (`plat.c`); and for a PC that really is off the host's network (Docker or a VM without host
+  networking: use `docker run --network host` / compose `network_mode: host`), a game whose `online_host` is outside
+  its adapter's network logs `online: this PC has no address on the host's network ...` and the Rede tab says so in red
+  (`lan_off_host_net`, `lan.c`).
+- **Automatic host** (asked by the owner in the same playtest): `online_host=auto` no longer only joins. A game that
+  hosts sets the lobby hello's host byte, an undecided `auto` game sets one extra byte after its nickname; an `auto` game joins the host with the lowest
+  lobby id, and if nobody hosts, 3 s after its lobby started the undecided `auto` game with the lowest id hosts and
+  starts the server. A game that hosts keeps hosting until it closes. The game's DNS lookup waits up to 6 s for the
+  vote. The Rede tab has "Automático" first ("Entro pelo IP" and "Eu hospedo" stay), and the Recomp Launcher's
+  Online play has "Automatic (join whoever hosts, or host)". Older builds read only the host byte, so they never take an
+  undecided game for a host, never take part in a vote, and an old `auto` game still joins a new host.
+- **Checked** (2026-12-05, two background copies on this PC, both `auto`, ZeroTier address): A opened 20 s before B:
+  A hosted 3 s after its online started and B joined it 2 s after its own; both opened together: exactly one hosted
+  (the lower id) and the other joined. Then A idle and B walked to Todo o mundo > Conectar: B resolved the
+  Nintendo names to A and A served B's `IssueToken`, `ugcstore` and `IssuePrearrangedUserToken`. A party between two
+  `auto` copies was not run.
+
 ### Bug 36: the mouse arrow was hidden in the Esc menu in fullscreen (fixed)
 
 - **Evidence** (2026-12-04, owner): in fullscreen, Esc opened the menu with no mouse arrow, so there was no way to see
@@ -800,6 +831,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-04 | Owner (Windows) and a friend (Linux in Docker), ZeroTier | With the owner's IP typed in, the friend joined: both searched in Mario Party > Todo o mundo, were matched with two CPUs, the intro played, and the friend dropped at the turn-order dice roll (bug 38). A room the owner made at the plaza PC never showed for the friend: the host serves only the random search (no room list, join or friends yet). | drop not reproduced after bug 37's fix (bug 38); plaza PC rooms open (next steps) |
 | 2026-12-04 | Owner, Recomp Launcher build, online | Online switched on in the Esc menu while playing: Conectar looped back to the "who do you play with" question (bug 35). In fullscreen the Esc menu had no mouse arrow (bug 36). The Controles tab only had text, with no button icons and no way to change keys. | fixed; online and Controles picture checked in background, mouse arrow is owner check M13 |
 | 2026-12-03 | Linux in WSL2 (Ubuntu 26.04, background, no window) | The v0.3.2 Linux package failed setup at once (bug 33); with its extractor moved, setup built the game in 896 s. The branch's runtime ran with no window and no X errors, but stopped before the first image with llvmpipe (bug 34). | packaging fixed; Linux play still unverified |
 | 2026-12-03 | Esc menu after the Linux port (Windows, background) | `SWR_MENU_TEST=rede` saved the menu as drawn: same look as before, Segoe UI, the three host/join choices. The tab's content ran under the \"Sair do jogo\" row; it scrolls above it now. | works on Windows; Linux only compiled |
@@ -878,7 +910,13 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 13. macOS: the Esc menu on the SDL backend (the menu is Win32 + OpenGL), then F6 recording.
 14. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
     turn and in an active minigame. See `docs/handoff/fast-forward.md`.
-15. Multiplayer on two real PCs (bugs 27-29): the owner (Windows, hosting) and a friend on Linux over ZeroTier, both on
+15. Plaza PC rooms between two players: the host's server answers none of the room calls yet (`QueryGameSessions`,
+    `JoinGameSession`, `BatchGetGameSessions`, short alias) nor the friend list (`friends.v1.Friends` `ActivateUser`,
+    `ListFriendUsers`, `SubscribeFriendUsers`; the console's `nn::friends` is "nobody" in `hle_offline.c`). Goal: every
+    player on the host is everyone's friend, so a room made at the plaza PC shows on the friends screen and can be
+    joined. Field numbers in `docs/ONLINE_SPEC.md` §3.3. If a party between PCs drops again, read both `.prev.log`
+    files (bug 38).
+16. Multiplayer on two real PCs (bugs 27-29): the owner (Windows, hosting) and a friend on Linux over ZeroTier, both on
     2.3.0 builds from this branch or later. Host log: `online: the Windows firewall lets this game receive ...`; friend
     log: `online: online_host=auto joins the host at ...` and `online: the host's server at ... answers`. Then
     Hamachi/Radmin (broadcast) and Tailscale (no
@@ -886,19 +924,19 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
     traffic between the two VPN addresses; grep both logs for `StationLeft`, `Disconnection Start` and
     `dns ... refused` (a name the game needs that the host doesn't answer). Also whether Pia ever sends a TURN
     Allocate (`STUN/TURN in` with a type other than Binding).
-16. Whether this game version uses local wireless (ldn:u) at all: browse every multiplayer menu and look for
+17. Whether this game version uses local wireless (ldn:u) at all: browse every multiplayer menu and look for
     `lan: ldn state` in the log.
-17. The owner's friend could not build on Linux (2026-11-29): most likely bug 33 (every Linux package missed its NSP
+18. The owner's friend could not build on Linux (2026-11-29): most likely bug 33 (every Linux package missed its NSP
     extractor). Have him try the next release; if it still fails, get the terminal output or `SuperMarioPartyJamboree.log`
     and his distro.
-18. Recomp Launcher listing of this fork (`docs/CATALOG_SUBMISSION.md`). Upstream (ZabianGaming/OpenJamboree, formerly
+19. Recomp Launcher listing of this fork (`docs/CATALOG_SUBMISSION.md`). Upstream (ZabianGaming/OpenJamboree, formerly
     drewkellar) is listed since 2026-12-02: base game 1.1.0, Windows only, no online. The fork stays on update 2.3.0
     (owner's decision, 2026-12-03); upstream's issue #24 says 2.4.0 is the only update a Switch can still download, so
     only players who kept a 2.3.0 dump can build the fork.
-19. Bug 34: the game stops before its first image in WSL2 (llvmpipe). See whether it happens on a Linux PC with a GPU
+20. Bug 34: the game stops before its first image in WSL2 (llvmpipe). See whether it happens on a Linux PC with a GPU
     (the friend), then trace the waiting game thread. The Esc menu on Linux (done 2026-12-03) has only been compiled
     there, since no Linux run reached an image yet.
-20. Also from upstream, not taken yet (see section 11): the launcher's settings rows, texture filtering, the FPS
+21. Also from upstream, not taken yet (see section 11): the launcher's settings rows, texture filtering, the FPS
     counter, the video memory guard, 90/120 FPS limits and remappable hotkeys (into the Esc menu), `.xci` input, a
     smaller release zip.
 

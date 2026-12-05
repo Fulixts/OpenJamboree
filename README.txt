@@ -107,7 +107,8 @@ notice) that the recompiler and every recompiled game show when they start.
     volume=100             game volume, 0 .. 100 (also a slider in the Esc menu)
     online=0               1 = online play over ZeroTier, Hamachi, Radmin VPN, Tailscale or the home network
                            (Mario Party > Todo o mundo); takes effect on restart. No server: one PC hosts
-    online_host=           empty = this PC hosts; auto = join the game that hosts on this network; else the host's
+    online_host=           auto = join the game that hosts on this network, or host if none does (the
+                           Rede tab's "Automático"); empty = this PC hosts; else the host's
                            IP on that network. The Esc menu's Rede tab lists the players on the network and fills
                            this with "Entrar" next to a host. If friends can't connect, the Rede tab says whether the
                            host answers and has a button that lets the game through the Windows firewall
@@ -130,7 +131,8 @@ notice) that the recompiler and every recompiled game show when they start.
   comes from <game>_nvn\cache. On Linux it also needs, once:
       sudo sysctl vm.mmap_min_addr=0
 
-  If something goes wrong: send MyGame.log (next to the exe). The F5 trace
+  If something goes wrong: send MyGame.log (next to the exe); the session before
+  it is MyGame.prev.log. The F5 trace
   goes to the captures\ folder. performance.txt summarizes slow frames.
 
 --------------------------------------------------------------------------------
