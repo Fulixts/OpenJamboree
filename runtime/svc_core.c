@@ -769,7 +769,15 @@ static int nifm_disp(SvcObj* o, IpcCtx* c){ if(c->cmd==4||c->cmd==5){ if(!g_nifm
 
 static SvcObj* new_nifm(void){ return svcobj_new("nifm",nifm_disp,0); }
 
-static int friend_svc(SvcObj* o, IpcCtx* c){ (void)o; if(c->cmd==0){ out_copy_h(c,ev_handle(kevent_new("friend",0))); return 0; } if(c->cmd>=10100 && c->cmd<=10102){ out32(c,0); return 0; } return 0; }
+static int friend_svc(SvcObj* o, IpcCtx* c){ (void)o; if(c->cmd==0){ out_copy_h(c,ev_handle(kevent_new("friend",0))); return 0; }
+  /* GetFriendListIds (in: offset; out: count, NSA ids): online, everyone else on the host's server is a friend
+     (online.c asks the host); the plaza's group list only shows groups of these friends */
+  if(c->cmd==10100){ u64 ids[64]; int k=0, off=(int)in32(c,0); u64 a,s; buf_out(c,0,&a,&s);
+    extern int online_on(void); extern int online_friend_ids(u64, u64*, int);
+    if(online_on()) k=online_friend_ids(online_account_id(),ids,64);
+    int n=0; for(int i= off>0? off : 0;i<k && (u64)(n+1)*8<=s;i++) gw64(a+(u64)n++*8,ids[i]);
+    out32(c,(u32)n); return 0; }
+  if(c->cmd>=10101 && c->cmd<=10102){ out32(c,0); return 0; } return 0; }
 
 static int friend_notif(SvcObj* o, IpcCtx* c){ (void)o; if(c->cmd==0){ out_copy_h(c,ev_handle(kevent_new("friend notif",0))); return 0; } if(c->cmd==2) return RC(121,15); return 0; }
 

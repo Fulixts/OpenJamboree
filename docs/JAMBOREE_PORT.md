@@ -44,7 +44,7 @@ Last updated 2026-12-05. Keep this table current with every change (see `AGENTS.
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
 | Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS (bug 37 fixed the black-screen freeze and the lobby). the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
-| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). The plaza PC's rooms (create, list, join a friend's room) are not served by the host yet. Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version |
+| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
@@ -583,6 +583,97 @@ programs from the runtime cache.
   boot, the first Conectar after the switch was accepted (`internet request accepted` 0.2 s after `nifm reports a
   connection`). A boot with `online=1` from the start still reached the title at 60 FPS.
 
+### Bug 40: a group made at the plaza PC never showed for a friend, and the joiner left it right away (fixed)
+
+- **Evidence** (2026-12-05, two copies on one PC, A hosting with `online_host=` empty, B with `online_host=` this PC's
+  ZeroTier IP, driven by a local script; game log with `SWR_TRACE_DYN=a8061e0-a8061e4,8100000-8600000`,
+  `SWR_TRACE_DYN_STR=1`, `SWR_POKE_LOGLEVEL=9a8c7e0,3`). Partida online > Entrar em um grupo on B said "Nenhum grupo
+  encontrado": `grpc /nn.npln.friends.v1.Friends/ActivateUser` UNIMPLEMENTED. With Friends answered, the game logged
+  `SearchNplnSession config=BqGameSessionSearchConfigs IsFriendOnly=true`, the host as an NPLN friend, then
+  `Session List Updated!(Friend List Empty)`: it crosses NPLN friends with the console's friend list (`nn::friends`
+  IFriendService 10100, empty). With that answered, `QueryGameSessions` came back with 0 groups (the query's
+  `gameMode` is 0x104ff, the room's 0x4ff); then grey list slots with `bex::NetworkModuleImpl ... result=5`; then the
+  host aborted (`svcBreak`, `nn::diag::detail::Abort(Result)` in an npln executor) right after its own
+  `CreateGameSessionShortAlias`. On "Sim" the guest asked `GetGameSessionShortAlias` for
+  `.../GameSessionShortAliases/00000100` (the room id) and got NOT_FOUND.
+- **Cause.** The host's server had no `friends.v1.Friends` service and no room list or join calls; the console friend
+  list was always empty; the search's `gameMode` is a bit mask, not a value to match; the short alias was missing,
+  then named with `gameSessionShortAliases` (the game parses `GameSessionShortAliases`, capital G, and aborts on the
+  lowercase name), then numbered from a hash while the joiner looks it up by the room's own id; and each
+  `UserSession` came back without the player's attributes (`_Bex_PlayerNames`, `_Bex_PlayerNsaIds`, ...), which the
+  list needs to draw a group.
+- **Fix.** `npln.c`: Friends (`ActivateUser`, `ListFriendUsers`, `ListBlockingUsers`, `SubscribeFriendUsers` stream),
+  `QueryGameSessions` (open groups of other players, newest per creator, integer search values as masks),
+  `JoinGameSession`, `BatchGetGameSessions`, short aliases for plaza groups (`BqP4`) named after the room id, and
+  `UserSession.attributes` from each player's `UserDefinition`. `online.c` + `svc_core.c`: `GetFriendListIds` (10100)
+  asks the host over UDP 3478 (`OJFRIEND` + own NSA id) for the NSA ids of every other player on it. Now the guest's
+  list shows the host's group (name and character), "Sim" makes the host log `joins group ... -> joined`, both games
+  see each other's station and the group shows 2/4.
+- **Still open.** About 0.5 s after `Join End` the guest's game leaves on its own (`LeaveSession Start`, host:
+  `StationLeft`), back to the list; the owner saw "não foi possível". Every RPC in between answered status 0. Found
+  (2026-12-05, guest stack with `SWR_BEX_BT=SetSessionEventListener` + `SWR_BEX_BT_SKIP=2`): the leave comes from
+  `menu00.nro`, `menu00::JoinSessionFiber::Update`. Once the join result is 4 it sets the session listener and asks
+   `bex::NetworkModule::IsHost()`, then checks whether the session admits entry. Ruled out before:
+   the shared account Uid, the console friend list on the host, the joiner's
+  own short alias. The earlier note that `SWR_TRACE_FN=8142938` (`LeaveSession`) never fired was wrong as evidence:
+  the address is right, but `SWR_TRACE_FN` only sees calls made through the dispatch table, and `menu00` calls it
+  directly. Next step in section 8.
+- **Corrected diagnosis:** on the guest, Pia retained distinct local and host station IDs after `Join End`.
+  Tracing the menu's actual calls found `IsHost()` returned false, followed by `IsSessionEntry()` returning
+  false and a call to `LeaveSessionSilently` from the session-entry rejection branch. The earlier listener stack
+  identified the right fiber but did not identify its exit path. The remaining question is why the entry state
+  is false after the join.
+- **Cause of the leave (2026-12-05).** `IsSessionEntry()` reads `impl+0x2a4`, which the session listener sets to 1
+  only when both bytes `impl+0x1083` (can participate, `cp`) and `impl+0x1084` (public, `GetIsPublic`) are set; else 2.
+  Both come from the room's Gamesync `docs/__gs/s`. Our server published `ip` (is public) as 0, so on both games
+  `entry=2` and flags `00 00 00 01 00`; the guest's `JoinSessionFiber` took that as "the group does not admit entry".
+  The worldwide search never asks, which is why it worked.
+- **Fix.** `npln.c` `gs_room_docs`: `ip` is 1. Checked with the two-copy loopback replay (`SWR_PLAZA_ROLE_PROBE`,
+  a local probe not committed): both games log `entry=1` and flags `00 00 00 01 01`, the guest passes `Join End`
+  without `LeaveSession Start`, and both screens show "Preparando a festa... 2/4" with Anfitriao and Amigo 25 s later.
+- **Party start froze (2026-12-05).** With the guest in the group, the host chose Mario Party > Amigos, the rules and
+  the board, and pressed Começar: both games froze on the "Open End" step and never left the menu. The owner's game
+  writes `docs/__gs/m` (`cp` false, `ip` false, `prp`) as the party starts, and the others read the room's state in
+  `docs/__gs/s`; our server stored `m` but never changed `s`, so the guest kept waiting for the room to close. Ruled
+  out on the way: an empty `appconfig.v1.Appconfig/FindApplicationConfig` answer and delayed UDP sends.
+- **Fix.** `npln.c`: a `WriteDocuments` to `docs/__gs/m` is also merged into `docs/__gs/s` (new `gd_merge`, the same
+  field merge the handler already did), so the change reaches every watcher of the room state. Checked with the
+  two-copy loopback replay: both games went through Amigos, rules, board choice, Começar and the Floresta do Mega
+  Wiggler intro, then played round 1 (CPU and human dice turns, both screens matching) up to the four-player
+  minigame roulette. Not checked yet: a run between two PCs.
+- **Not a network fault:** with Minijogos dinâmicos = Sim the game refuses to start ("algum controle não foi
+  sincronizado"): those minigames need Joy-Con motion, which the emulated controller does not report. With it off
+  the party starts.
+- **Diagnostic exit:** the game was reported to close just after `SWR_BEX_BT` printed the stack. The diagnostic
+  treated an in-range `x28` as a readable guest pointer and could also read across frame boundaries or into code
+  mapping gaps. The stack walk and optional result-field read now check guest mappings and read permissions.
+  A replay using the adapter IP printed the backtrace twice and stayed up through the normal end of the run.
+- **Same-PC loopback:** `online_host=127.0.0.1` failed on a same-PC pair. A standalone Winsock test reproduced
+  error 10049 when a TCP socket bound to a non-loopback adapter connected to `127.0.0.1`; the same listener accepted
+  connections from loopback sources. `lan.c` now lets the OS select the source for loopback destinations when the
+  chosen adapter is outside loopback, while keeping explicit loopback adapter binds for two-copy tests.
+  A two-copy Windows replay confirmed that the guest connects to `127.0.0.1`, lists the group, and the server
+  accepts `JoinGameSession`. The game still logs `Join Fail` roughly nine seconds after `Join Start`, without
+  reaching `Join End`. The server exchanged Gamesync station messages; admission and establishing the game
+  session are separate milestones.
+  With separate loopback adapters (`127.0.0.1` on the host, `127.0.0.2` on the guest, and
+  `online_host=127.0.0.1` on the guest), both stations joined and the guest reached `Join End`. It still
+  called `LeaveSession Start` 0.50 s later. The exit therefore also occurs with distinct station IPs.
+- **Gamesync republishing experiment:** a local build preserved existing `docs/__us/*` and `docs/__gs/f`
+  and skipped identical writes to `docs/__gs/s` during join. Both stations joined, but the guest still left
+  0.40 s after `Join End`. The experiment was discarded.
+- **Worldwide comparison:** on the same Windows pair and PR build, Mario Party > Todo o mundo matched both
+  players in one room. Both logged `SessionConnected` and saw both stations, with no automatic leave before
+  the replay stopped. This check did not start the board.
+- **First draw:** some letters were missing on the first draw of the join list. The rendering cause is unconfirmed.
+- **Found on the way: the host's online server broke after two connections at once.** Evidence: in three scripted
+  runs the host's "Partida online" did nothing; its log had `TLS handshake with ... failed: RSA - The private key
+  operation failed` for every connection from the first pair that arrived in the same millisecond. Cause: every
+  connection thread shares one RSA key and one random generator, and mbedtls is built without threading, so two
+  handshakes at once corrupt the key's blinding values for the rest of the session. Fix: `online.c` runs one handshake
+  at a time (with a 10 s receive timeout so a stalled peer gives the lock back) and locks the random generator.
+  Checked: the next two-copy run opened the room and no handshake failed.
+
 ### Bug 38: the friend dropped at the first dice roll of an online party (not reproduced, cause not found)
 
 - **Evidence** (2026-12-04, owner hosting on Windows, friend on Linux inside a Docker container, ZeroTier): with
@@ -871,6 +962,12 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-05 | Two copies on one PC (visible, scripted), plaza PC groups | B's "Entrar em um grupo" now lists A's group with name and character (the first draw had letters missing from the name, "A  i riao"; the next one was right). "Sim" joins (host log `joins group ... -> joined`, 2/4 on both), then B leaves on its own 0.5 s later and shows the list again; the owner saw "não foi possível". Later runs: B's stack shows `menu00::JoinSessionFiber` leaving because `IsHost()` is true on B; three runs where A's "Partida online" did nothing were the TLS race (two handshakes at once broke the host's RSA key). | list fixed; TLS race fixed; join still drops (bug 40) |
+| 2026-12-05 | Two background copies on Windows, guest on `127.0.0.1`, plaza PC groups | The guest reached the server and the list showed the full host name. The server accepted the join; the guest logged `Join Fail` about nine seconds later without `Join End`. | loopback reaches the server; game session still fails (bug 40) |
+| 2026-12-05 | Same Windows pair, guest on the host adapter IP, plaza PC groups | The guest logged `Join End`, then `LeaveSession Start` 0.22 s later. `SWR_BEX_BT` printed on two listener calls; the game remained running until the replay stopped it. | reproduced the post-join exit; backtrace survived (bug 40) |
+| 2026-12-05 | Same Windows pair, separate loopback addresses, plaza PC groups | Host on `127.0.0.1`, guest on `127.0.0.2`. Both stations joined, then the guest went from `Join End` to `LeaveSession Start` in 0.50 s. | distinct station IPs do not prevent the exit (bug 40) |
+| 2026-12-05 | Same Windows pair, plaza PC group, party started from the group, focus allowed | Before the fix both games froze after "Open End" when the host pressed Começar. With `docs/__gs/m` merged into `docs/__gs/s` both went through Amigos, rules, Floresta do Mega Wiggler, the intro and round 1 (Espigão, Goomba, Anfitriao, Amigo dice turns) to the minigame roulette, screens matching. Minijogos dinâmicos = Sim stops at "algum controle não foi sincronizado" (Joy-Con motion). | fixed (bug 40); two-PC run still to check |
+| 2026-12-05 | Same Windows pair, separate loopback addresses, plaza PC groups, `ip` published as 1 | The guest joined and stayed: no `LeaveSession Start`; both screens showed "Preparando a festa... 2/4" with Anfitriao and Amigo. Party start not tried yet. | fixed (bug 40); party start and two-PC run still to check |
 | 2026-12-05 | Owner, Recomp Launcher build, Esc menu | No mouse arrow and no button icons in Controles (the launcher's runtime predated #14), a poor look, a small window, Portuguese text, and a controller that walked a Tab-like focus box through the menu. Asked for English, a bigger window, console-style controller use (up/down rows, left/right values, LB/RB tabs) and a Controls table of Switch buttons with their keyboard key and controller button (Xbox, PS4, PS5) that a click rebinds. | redesigned (bug 39); background captures checked, real pad and arrow are owner checks M13, M14 |
 | 2026-12-04 | Owner (Windows) and a friend (Linux in Docker), ZeroTier | With the owner's IP typed in, the friend joined: both searched in Mario Party > Todo o mundo, were matched with two CPUs, the intro played, and the friend dropped at the turn-order dice roll (bug 38). A room the owner made at the plaza PC never showed for the friend: the host serves only the random search (no room list, join or friends yet). | drop not reproduced after bug 37's fix (bug 38); plaza PC rooms open (next steps) |
 | 2026-12-04 | Owner, Recomp Launcher build, online | Online switched on in the Esc menu while playing: Conectar looped back to the "who do you play with" question (bug 35). In fullscreen the Esc menu had no mouse arrow (bug 36). The Controles tab only had text, with no button icons and no way to change keys. | fixed; online and Controles picture checked in background, mouse arrow is owner check M13 |
@@ -954,12 +1051,9 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 14. macOS: the Esc menu on the SDL backend (the menu is Win32 + OpenGL), then F6 recording.
 15. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
     turn and in an active minigame. See `docs/handoff/fast-forward.md`.
-16. Plaza PC rooms between two players: the host's server answers none of the room calls yet (`QueryGameSessions`,
-    `JoinGameSession`, `BatchGetGameSessions`, short alias) nor the friend list (`friends.v1.Friends` `ActivateUser`,
-    `ListFriendUsers`, `SubscribeFriendUsers`; the console's `nn::friends` is "nobody" in `hle_offline.c`). Goal: every
-    player on the host is everyone's friend, so a room made at the plaza PC shows on the friends screen and can be
-    joined. Field numbers in `docs/ONLINE_SPEC.md` §3.3. If a party between PCs drops again, read both `.prev.log`
-    files (bug 38).
+16. Plaza PC groups (bug 40): joining and starting the party work with two copies on one PC (round 1 played).
+     Next: the same between two PCs (owner and friend), with Minijogos dinâmicos off.
+     If a party between PCs drops again, read both `.prev.log` files (bug 38).
 17. Multiplayer on two real PCs (bugs 27-29): the owner (Windows, hosting) and a friend on Linux over ZeroTier, both on
     2.3.0 builds from this branch or later. Host log: `online: the Windows firewall lets this game receive ...`; friend
     log: `online: online_host=auto joins the host at ...` and `online: the host's server at ... answers`. Then

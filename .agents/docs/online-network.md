@@ -58,6 +58,15 @@ grouped the players, the game's own peer-to-peer layer (Pia) connects them direc
    `TargetChange` updated → `DocumentChange` exist per document → `TargetChange` listed (the responses' `target_id`
    is the last part of the target name, e.g. `1`), and pushes every later write to whoever watches it. Players write
    their own documents (`docs/__pgn/All/__pus/<nn>`, `docs/__mt/nat_traversal`, ...) through `WriteDocuments`.
+   **Plaza groups** (Partida online at the plaza PC): Criar grupo opens a room with config `BqP4` the same way;
+   Entrar em um grupo calls `friends.v1.Friends` (`ActivateUser`, `SubscribeFriendUsers`), the console's
+   `nn::friends` `GetFriendListIds` (the runtime asks the host over UDP 3478, `OJFRIEND`), `QueryGameSessions`
+   (friends' open groups; integer search values are bit masks) and `CreateGameSessionShortAlias` per group, and
+   "Sim" calls `GetGameSessionShortAlias` (`.../GameSessionShortAliases/<room id>`) then `JoinGameSession`. Each
+   `UserSession` must carry the player's attributes (`_Bex_PlayerNames`, ...) or the list stays grey (bug 40).
+   `docs/__gs/s` must publish `ip` (is public) as 1 or the joiner leaves at once, and the owner's write to
+   `docs/__gs/m` when the party starts (`cp`/`ip` false) is merged into `docs/__gs/s`, or everyone freezes after
+   "Open End".
 6. **ICE / STUN**: `AllocateIceServerSet` returns a STUN server on the host (`online_stun_port`, 3478 by default).
 7. **Pia**: the game's P2P layer then connects the players directly, using what was exchanged through Gamesync.
 
@@ -116,7 +125,7 @@ Remove one only after a two-player test passes without it.
 | `online_search_wait` | `120` | Seconds a lone search waits for a second player. Set this on the host. An existing override still applies. |
 | `online_match_gather` | `3` | Seconds to wait for more searchers once two are searching. |
 | `online_gamesync_host` | `t-adf89f68-lp1.lp1.t.npln.srv.nintendo.net` | Host name the room gives for Gamesync (it resolves to the host). |
-| `online_short_alias` | `0` | `0` answers CreateGameSessionShortAlias as UNIMPLEMENTED (the game then goes on to the P2P setup, see problem 14); `1` answers it and the players stop before Pia. |
+| `online_short_alias` | `0` | `0` answers CreateGameSessionShortAlias as UNIMPLEMENTED (the game then goes on to the P2P setup, see problem 14); `1` answers it and the players stop before Pia. Plaza groups (`BqP4`) always get one: their list needs it. |
 | `online_relay_addr`, `online_relay_port` | empty, `0` | Pia relay server given in `docs/__gs/f` (none: players connect directly). |
 | `online_tls_debug` | `0` | mbedTLS debug level for the server. |
 | `lan_interface` | auto | The network adapter/IP to use. Auto: the adapter whose subnet holds `online_host` or a `lan_peers` address (any kind, Tailscale/WireGuard included), then ZeroTier, Radmin VPN, Hamachi, then the one with the default route. |
@@ -208,6 +217,7 @@ the first; started closer, it can freeze on the loading screen.
 | `SWR_TRACE_DYN=lo-hi,clo-chi` (+ `_MAX`, `_CHANGES`) | calls through the dispatch table into `[lo,hi)` from `[clo,chi)` |
 | `SWR_TRACE_DYN_STR=1` + `SWR_POKE_LOGLEVEL=9a8c7e0,3` with `SWR_TRACE_DYN=a8061e0-a8061e4,8100000-8600000` | the game's own bex log (`[bex] ...` lines) |
 | `SWR_BEX_BT=text` | stack, registers and the join status when a bex message containing `text` is logged |
+| `SWR_BEX_BT_SKIP=n` | with `SWR_BEX_BT`, ignore the first `n` matching messages (e.g. the listener set at boot) |
 | `SWR_DUMP_GRPC=1` with `SWR_TRACE_DYN=8a43310-8a43314,8006000-b000000` | every gRPC batch the game starts (metadata), and the status text of recent calls when a connection to the server closes |
 | `SWR_VTSLOT=got,off` | the target of a vtable slot once the object exists |
 | `SWR_ONLINE_UDP=1` | where each UDP packet the game sends goes, and its first bytes |
@@ -243,6 +253,9 @@ outside, the cause what the investigation found.
 | 17 | UDP packets (Pia header `32 ab 98 64`) went to `127.0.0.1:34343`, where nothing listens. | Pia's monitoring server (`MonitoringServerAddressResolveJob`, port 34343): telemetry, not the game traffic. | Nothing to do (harmless). |
 | 18 | Both players reach "Join End" and "2 participants", but each sees only its own Pia station; after 30 s "No station to send to" and they leave. Player 01 keeps writing its join request into `docs/__pgn/All/__stu/00` (the mailbox of player 00), and 00 never answers. | The request (`pl`, 559 bytes) carries **no address**: an empty candidate list. The one-PC test used 127.0.0.1/127.0.0.2, and Pia drops loopback addresses as candidates. With the ZeroTier address the game sent its first STUN Binding to the host. | Test on a real address (both copies on the ZeroTier IP, `lan_peers=` empty: an old `lan_peers=127.x` forces loopback mode). **Verified 2026-11-28**: with both copies on the ZeroTier IP the players exchange Pia packets (each copy binds its own UDP port, e.g. 65053 and 65178) and both games enter the same online board (round 1/15, two humans + two CPUs, the same scene on both screens). |
 | 19 | Now and then, minutes into a party, one player gets `StationLeft` for both stations at once and leaves (once 13 s after the match, once at ~6 min; two 25-minute runs had none). | Open. Both times the other copy was on a long load (white screen, `Send Pause 11`), with two games and the masher sharing one PC: most likely its Pia stopped answering for a few seconds and the peer timed out. | None yet. Check on two real PCs before digging further. |
+| 20 | Entrar em um grupo found nothing, then grey slots, then the host aborted on its own group's short alias; "Sim" got NOT_FOUND. | No Friends service, an empty console friend list, `gameMode` matched as a value (it is a mask), the alias collection spelled `gameSessionShortAliases` (the game parses `GameSessionShortAliases`) and numbered differently from the room id the joiner asks for, and `UserSession` without attributes. | Friends + `GetFriendListIds` over UDP 3478, `QueryGameSessions`/`JoinGameSession`/`BatchGetGameSessions`, aliases named after the room id, attributes from each `UserDefinition` (bug 40). |
+| 21 | After a plaza group join both games see each other's station (2/4), then 0.5 s after `Join End` the guest leaves by itself. | `menu00::JoinSessionFiber` leaves silently because `IsSessionEntry()` is false: it needs both `cp` and `ip` (is public) in `docs/__gs/s`, and the host published `ip` as 0. | Fixed: `ip` published as 1 (`docs/JAMBOREE_PORT.md` bug 40). |
+| 22 | After two games connected at the same moment, the host's server failed every later TLS handshake ("RSA - The private key operation failed") and "Partida online" did nothing. | One RSA key and one DRBG shared by all connection threads, mbedtls built without threading: concurrent handshakes corrupted the key. | Fixed: one handshake at a time (10 s receive timeout) and a locked DRBG in `online.c` (bug 40). |
 
 Open next: (a) the two-copy run on the ZeroTier address, then a two-PC run; (b) if Pia then asks the TURN entry for a relay (`AttachMeshJob::WaitSetupRelayAddress`), a TURN server or removing the TURN entry; (c) whether the 120 s `online_search_wait` default and the short alias need changing for real play.
 

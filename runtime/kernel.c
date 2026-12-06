@@ -582,24 +582,31 @@ static const char* gsym(u64 a){
   return o; }
 
 static void guest_backtrace(CPU* c);
+/* A guest register can point into a hole or an unreadable mapping. */
+static int gok(u64 a, u64 n){
+  if(a<AS_BASE || a>=AS_SIZE || n>AS_SIZE-a) return 0;
+  MemBlock b; mem_query(a,&b);
+  return b.state!=MS_FREE && b.state!=MS_INACCESSIBLE && (b.perm&1) && n<=b.addr+b.size-a;
+}
 /* the frame chain plus a scan of the stack for return addresses (a value in the code range whose previous word is
    a BL/BLR): code built without frame pointers breaks the chain, the scan still shows who called */
 void guest_backtrace_ext(CPU* c){ guest_backtrace(c);
-  u64 sp=c->x[31]; MemBlock b; mem_query(sp,&b); if(b.state==MS_FREE || b.state==MS_INACCESSIBLE) return;
+  u64 sp=c->x[31]; if(!gok(sp,1)) return;
+  MemBlock b; mem_query(sp,&b);
   u64 end=b.addr+b.size; if(end>sp+0x4000) end=sp+0x4000; int n=0;
-  for(u64 a=sp&~7ull;a+8<=end && n<40;a+=8){ u64 v=gr64(a);
+  for(u64 a=(sp+7)&~7ull;a+8<=end && n<40;a+=8){ u64 v=gr64(a);
     if(v<g_code_lo+4 || v>=g_code_hi || (v&3)) continue;
+    if(!gok(v-4,4)) continue;
     u32 w=gr32(v-4); if((w&0xFC000000u)!=0x94000000u && (w&0xFFFFFC1Fu)!=0xD63F0000u) continue;
     WARN("   ~ sp+%llx %llx%s\n",(unsigned long long)(a-sp),(unsigned long long)v,gsym(v)); n++; } }
 static void guest_backtrace(CPU* c){
   WARN("  pc=%llx lr=%llx sp=%llx fp=%llx\n",(unsigned long long)c->pc,(unsigned long long)c->x[30],(unsigned long long)c->x[31],(unsigned long long)c->x[29]);
   { /* this also runs from the crash handler: a fault here would kill the report */
-    u64 x16=c->x[16]; MemBlock xb; mem_query(x16,&xb);
-    int x16ok= x16>=0x10000 && x16<AS_SIZE-8 && xb.state!=MS_FREE && xb.state!=MS_INACCESSIBLE && x16+8<=xb.addr+xb.size;
+    u64 x16=c->x[16]; int x16ok=gok(x16,8);
     WARN("  pc%s  lr%s  x16->%s  x17%s\n",gsym(c->pc),gsym(c->x[30]),x16ok? gsym(gr64(x16)) : "",gsym(c->x[17])); }
   u64 fp=c->x[29];
   for(int i=0;i<24 && fp>=AS_BASE && fp<AS_SIZE && !(fp&7);i++){
-    MemBlock b; mem_query(fp,&b); if(b.state==MS_FREE || b.state==MS_INACCESSIBLE) break;
+    if(!gok(fp,16)) break;
     u64 lr=gr64(fp+8); WARN("   #%d %llx%s\n",i,(unsigned long long)lr,gsym(lr)); fp=gr64(fp); }
 }
 
@@ -812,8 +819,6 @@ static u64 g_td_lo, g_td_hi, g_td_clo, g_td_chi; static GuestFn* g_td_orig; stat
    trailing_metadata*, status*, status_details (grpc_slice*), error_string (const char**)), so the status text of a
    call that failed inside the client can be printed later */
 static struct { u64 call, status, details, errstr; } g_gst[32]; static int g_gst_n;
-/* readable guest memory (mapped, not freed): the saved pointers may be stale */
-static int gok(u64 a, u64 n){ if(a<AS_BASE || a+n>AS_SIZE) return 0; MemBlock b; mem_query(a,&b); return b.state!=MS_FREE && b.state!=MS_INACCESSIBLE && a+n<=b.addr+b.size; }
 static void gslice_str(u64 sl, char* o, int cap){ o[0]=0; if(!gok(sl,32)) return;
   u64 rc=gr64(sl), len; u64 bp;
   if(!rc){ len=*GP(sl+8); bp=sl+9; } else { len=gr64(sl+8); bp=gr64(sl+16); }
@@ -837,10 +842,11 @@ static void hle_dyn_trace(CPU* RESTRICT c, u64 entry){
       if(buf>=AS_BASE && buf<AS_SIZE){ char s[400]; int k=0; const u8* p=GP(buf); while(k<399 && p[k]){ s[k]= p[k]>=0x20 && p[k]<0x7f? (char)p[k] : '.'; k++; } s[k]=0;
         if(k) LOG("[bex] %s\n",s);
         /* SWR_BEX_BT=text: the guest stack when a message containing text is logged (who decided it) */
-        { const char* bt=getenv("SWR_BEX_BT"); static int nb; if(bt && k && strstr(s,bt) && nb<4){ nb++; void guest_backtrace_ext(CPU*); guest_backtrace_ext(c);
+        { const char* bt=getenv("SWR_BEX_BT"); static int nb, skip=-1; if(skip<0){ const char* e=getenv("SWR_BEX_BT_SKIP"); skip= e? atoi(e) : 0; }   /* SWR_BEX_BT_SKIP=N: ignore the first N matches */
+          if(bt && k && strstr(s,bt) && skip>0){ skip--; } else if(bt && k && strstr(s,bt) && nb<4){ nb++; void guest_backtrace_ext(CPU*); guest_backtrace_ext(c);
             LOG("[bex]   x19..x28: %llx %llx %llx %llx %llx %llx %llx %llx %llx %llx\n",(unsigned long long)c->x[19],(unsigned long long)c->x[20],(unsigned long long)c->x[21],(unsigned long long)c->x[22],(unsigned long long)c->x[23],(unsigned long long)c->x[24],(unsigned long long)c->x[25],(unsigned long long)c->x[26],(unsigned long long)c->x[27],(unsigned long long)c->x[28]);
             { void grpc_status_dump(void); grpc_status_dump(); }
-            u64 p=c->x[28]; if(p>=AS_BASE && p+8<=AS_SIZE){ u64 im=gr64(p); if(im>=AS_BASE && im+0x10e0<=AS_SIZE) LOG("[bex]   result field (impl+0x10d8) = %u\n",gr32(im+0x10d8)); } } } }
+            u64 p=c->x[28]; if(gok(p,8)){ u64 im=gr64(p); if(im>=AS_BASE && im<AS_SIZE-0x10d8 && gok(im+0x10d8,4)) LOG("[bex]   result field (impl+0x10d8) = %u\n",gr32(im+0x10d8)); } } } }
       return; } }
   static int mx=-1; if(mx<0){ const char* e=getenv("SWR_TRACE_DYN_MAX"); mx= e? atoi(e) : 4; if(mx>250) mx=250; }
   static int dg=-1; if(dg<0) dg=getenv("SWR_DUMP_GRPC")!=NULL;

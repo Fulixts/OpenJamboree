@@ -49,12 +49,22 @@ static void pb_getstr(const u8* p, size_t n, u32 f, char* out, size_t cap){ cons
 /* a player is identified by the NSA id token their PC sends (acc's placeholder JWT carries a per-PC subject);
    the hash of the token's payload names the user, so the same PC always gets the same user */
 static u64 fnv(const void* d, size_t n){ const u8* p=d; u64 h=1469598103934665603ull; for(size_t i=0;i<n;i++){ h^=p[i]; h*=1099511628211ull; } return h; }
-static u64 token_user(const u8* req, size_t n, u32 tokfield){
+static int b64v(char c){ return c>='A'&&c<='Z'? c-'A' : c>='a'&&c<='z'? c-'a'+26 : c>='0'&&c<='9'? c-'0'+52 : c=='-'||c=='+'? 62 : c=='_'||c=='/'? 63 : -1; }
+/* "sub" of a JWT payload (the base64url part between the two dots), read as hex: the user of an access token, the
+   network service account (NSA) id of an id token */
+static u64 jwt_sub(const u8* p, size_t n){
+  char js[1000]; size_t k=0; u32 acc=0; int bits=0;
+  for(size_t i=0;i<n && k<sizeof js-1;i++){ int v=b64v((char)p[i]); if(v<0) break; acc=acc<<6|(u32)v; bits+=6; if(bits>=8){ bits-=8; js[k++]=(char)(acc>>bits); } }
+  js[k]=0; const char* sb=strstr(js,"\"sub\":\""); return sb? strtoull(sb+7,NULL,16) : 0; }
+/* the request's ExternalIdToken {nsa_id_token 1} at field f: the JWT's payload (or the whole token if it is not one) */
+static const u8* token_payload(const u8* req, size_t n, u32 f, size_t* pn){
   const u8* t; size_t tn; const u8* s; size_t sn;
-  if(pb_get(req,n,tokfield,&t,&tn,NULL) && pb_get(t,tn,1,&s,&sn,NULL)){
-    const u8* dot=memchr(s,'.',sn); if(dot){ const u8* p=dot+1; const u8* e=memchr(p,'.',sn-(p-s)); if(e) return fnv(p,e-p) | 1; }
-    return fnv(s,sn) | 1; }
-  return 1; }
+  if(!pb_get(req,n,f,&t,&tn,NULL) || !pb_get(t,tn,1,&s,&sn,NULL)) return NULL;
+  const u8* dot=memchr(s,'.',sn); if(dot){ const u8* p=dot+1; const u8* e=memchr(p,'.',sn-(p-s)); if(e){ *pn=(size_t)(e-p); return p; } }
+  *pn=sn; return s; }
+static u64 token_user(const u8* req, size_t n, u32 f){ size_t pn; const u8* p=token_payload(req,n,f,&pn); return p? fnv(p,pn) | 1 : 1; }
+static u64 token_nsa(const u8* req, size_t n, u32 f){ size_t pn; const u8* p=token_payload(req,n,f,&pn); return p? jwt_sub(p,pn) : 0; }
+static void nu_note(u64 id, u64 nsa);   /* the friends service's list of users (below) */
 
 static void user_msg(PB* out, const char* tenant, u64 id){
   char name[200], acct[64]; time_t now=time(NULL);
@@ -88,16 +98,16 @@ static u64 user_from_name(const char* s){ const char* u=strstr(s,"/users/"); ret
 /* ============================================================ nn.npln.auth.v1.Auth */
 static int auth(const char* m, const u8* q, size_t n, PB* out){
   char tenant[160];
-  if(!strcmp(m,"CreateUser")){ pb_getstr(q,n,1,tenant,sizeof tenant); u64 id=token_user(q,n,3); user_msg(out,tenant,id);
+  if(!strcmp(m,"CreateUser")){ pb_getstr(q,n,1,tenant,sizeof tenant); u64 id=token_user(q,n,3); nu_note(id,token_nsa(q,n,3)); user_msg(out,tenant,id);
     LOG("online: auth CreateUser -> user %016llx\n",(unsigned long long)id); return 0; }
   if(!strcmp(m,"ListUsers")){ pb_getstr(q,n,1,tenant,sizeof tenant); PB u={0}; user_msg(&u,tenant,1); /* no token here: answered by CreateUser */
     (void)u; free(u.p); return 0; }                                                       /* empty list: the game then creates its user */
-  if(!strcmp(m,"IssueToken")){ char user[200]; pb_getstr(q,n,1,user,sizeof user); u64 id= *user? user_from_name(user) : token_user(q,n,2);
+  if(!strcmp(m,"IssueToken")){ char user[200]; pb_getstr(q,n,1,user,sizeof user); u64 id= *user? user_from_name(user) : token_user(q,n,2); nu_note(id,token_nsa(q,n,2));
     if(!*user) snprintf(user,sizeof user,"tenants/t-adf89f68-lp1/users/%016llx",(unsigned long long)id);
     PB t={0}; token_msg(&t,user,id); pb_msg(out,1,&t); LOG("online: auth IssueToken for %s\n",user); return 0; }
   if(!strcmp(m,"RefreshToken")){ char user[200]; pb_getstr(q,n,1,user,sizeof user); PB t={0}; token_msg(&t,user,user_from_name(user)); pb_msg(out,1,&t); return 0; }
   if(!strcmp(m,"IssuePrearrangedUserToken")){ pb_getstr(q,n,1,tenant,sizeof tenant); u64 v=0; const u8* d; size_t dn; pb_get(q,n,2,&d,&dn,&v);
-    u64 id=token_user(q,n,3) ^ (v*0x9E3779B97F4A7C15ull); PB u={0}; user_msg(&u,tenant,id); pb_msg(out,1,&u);
+    u64 id=token_user(q,n,3) ^ (v*0x9E3779B97F4A7C15ull); nu_note(id,token_nsa(q,n,3)); PB u={0}; user_msg(&u,tenant,id); pb_msg(out,1,&u);
     char user[200]; snprintf(user,sizeof user,"%s/users/%016llx",*tenant? tenant : "tenants/t-adf89f68-lp1",(unsigned long long)id);
     PB t={0}; token_msg(&t,user,id); pb_msg(out,2,&t); return 0; }
   if(!strcmp(m,"ValidateToken") || !strcmp(m,"DeleteUser")) return 0;
@@ -142,16 +152,13 @@ static __declspec(thread) u64 t_caller;
 #else
 static __thread u64 t_caller;
 #endif
-/* the user id: "sub" in the access token's payload (base64url between the two dots) */
-static int b64v(char c){ return c>='A'&&c<='Z'? c-'A' : c>='a'&&c<='z'? c-'a'+26 : c>='0'&&c<='9'? c-'0'+52 : c=='-'||c=='+'? 62 : c=='_'||c=='/'? 63 : -1; }
+/* the user id: "sub" in the access token's payload */
 static char t_gs[48];   /* the Gamesync user session of the call ("userSessions/00"), from its token */
 void npln_set_caller(const char* a){
   t_caller=0; t_gs[0]=0; if(!a) return;
   { const char* g=strstr(a,"ojam-gs-"); if(g){ snprintf(t_gs,sizeof t_gs,"%s",g+8); return; } }
   const char* p=strchr(a,'.'); if(!p) return; p++; const char* e=strchr(p,'.'); if(!e) return;
-  char js[1000]; size_t k=0; u32 acc=0; int bits=0;
-  for(const char* q=p;q<e && k<sizeof js-1;q++){ int v=b64v(*q); if(v<0) break; acc=acc<<6|(u32)v; bits+=6; if(bits>=8){ bits-=8; js[k++]=(char)(acc>>bits); } }
-  js[k]=0; const char* sb=strstr(js,"\"sub\":\""); if(sb) t_caller=strtoull(sb+7,NULL,16); }
+  t_caller=jwt_sub((const u8*)p,(size_t)(e-p)); }
 static void real_user(char* u, size_t cap){
   if(t_caller && (!*u || strstr(u,"/users/current"))) snprintf(u,cap,"tenants/t-adf89f68-lp1/users/%016llx",(unsigned long long)t_caller); }
 
@@ -165,16 +172,26 @@ static void real_user(char* u, size_t cap){
 #define MM_USERS 8
 typedef struct Ticket {
   int kind;                                                                    /* 0 creation, 1 matchmaking */
-  char name[96], config[160], parent[96], backfill[96];
-  u8* props; size_t propn;                                                     /* creation: game_session.properties, raw */
+  char name[96], config[160], parent[96], backfill[96], pw[64];
+  u8* props; size_t propn;                                                     /* creation: game_session.properties, raw; pw its password */
   u8* defs[MM_USERS]; size_t defn[MM_USERS]; char user[MM_USERS][120]; int nu;   /* user_definitions, raw */
   int state; i64 born; int session;   /* creation: 1 pending 2 succeeded 3 cancelled; matchmaking: 1 searching 3 succeeded 4 timed out 6 cancelled */
   struct Ticket* next; } Ticket;
-typedef struct Session { int id; char name[96], config[160]; u8* props; size_t propn; char user[MM_USERS][120]; u8* defs[MM_USERS]; size_t defn[MM_USERS]; int nu; i64 born; struct Session* next; } Session;
+typedef struct Session { int id; char name[96], config[160], pw[64]; u8* props; size_t propn; char user[MM_USERS][120]; u8* defs[MM_USERS]; size_t defn[MM_USERS]; int nu; i64 born; struct Session* next; } Session;
 static Ticket* g_tk; static Session* g_ss; static int g_tkid=0x100, g_ssid=0x100; static PMutex g_mmlk; static int g_mmlk_init;
 static void mmlk(void){ if(!g_mmlk_init){ pm_init(&g_mmlk); g_mmlk_init=1; } pm_lock(&g_mmlk); }
 static int mm_size(void){ int k=atoi(ini_value("online_match_size","4")); return k<1? 1 : k>MM_USERS? MM_USERS : k; }
 static int mm_wait(void){ return atoi(ini_value("online_search_wait","120")); }
+
+/* every user the host has seen (g_mmlk): id, NSA id from its id token, and whether it called Friends/ActivateUser.
+   g_nu_gen changes whenever the active set does, so friend streams know to resend */
+typedef struct { u64 id, nsa; int active; } NUser;
+static NUser g_nu[64]; static int g_nnu, g_nu_gen;
+static NUser* nu_get(u64 id, int make){
+  for(int i=0;i<g_nnu;i++) if(g_nu[i].id==id) return &g_nu[i];
+  if(!make || !id || g_nnu>=64) return NULL;
+  g_nu[g_nnu].id=id; g_nu[g_nnu].nsa=0; g_nu[g_nnu].active=0; return &g_nu[g_nnu++]; }
+static void nu_note(u64 id, u64 nsa){ mmlk(); NUser* u=nu_get(id,1); if(u && nsa) u->nsa=nsa; pm_unlock(&g_mmlk); }
 
 static Ticket* tk_find(const char* name){ for(Ticket* t=g_tk;t;t=t->next) if(!strcmp(t->name,name)) return t; return NULL; }
 static Session* ss_find(const char* name){ for(Session* s=g_ss;s;s=s->next) if(!strcmp(s->name,name)) return s; return NULL; }
@@ -211,7 +228,7 @@ static void mm_tick(void){
       Session* s=calloc(1,sizeof *s); s->id=g_ssid++; s->born=now; snprintf(s->config,sizeof s->config,"%s",t->config);
       snprintf(s->name,sizeof s->name,"%s/gameSessions/%08x",*t->parent? t->parent : "tenants/current",s->id);
       if(t->propn){ s->props=malloc(t->propn); memcpy(s->props,t->props,t->propn); s->propn=t->propn; }
-      ss_add(s,t); s->next=g_ss; g_ss=s; t->state=2; t->session=s->id; gs_room_docs(s);
+      snprintf(s->pw,sizeof s->pw,"%s",t->pw); ss_add(s,t); s->next=g_ss; g_ss=s; t->state=2; t->session=s->id; gs_room_docs(s);
       LOG("online: matchmaking opened room %s for %s\n",s->name,t->user[0]); continue; }
   }
   /* matchmaking tickets searching with the same config are grouped: at once when they fill a room, or when two or
@@ -254,7 +271,9 @@ static void mm_token(char* o, size_t cap, const Session* s, const char* us, cons
 
 static void user_session_name(char* o, size_t cap, const Session* s, int i){ snprintf(o,cap,"%s/userSessions/%02x",s->name,i); }
 static void user_session_msg(PB* u, const Session* s, int i){ char nm[140]; user_session_name(nm,sizeof nm,s,i);
-  pb_str(u,1,nm); pb_str(u,2,s->user[i]); pb_seconds(u,4,s->born); pb_int(u,5,2); }
+  pb_str(u,1,nm); pb_str(u,2,s->user[i]); pb_seconds(u,4,s->born); pb_int(u,5,2);
+  /* the player's own attributes (_Bex_PlayerNames, _Bex_PlayerNsaIds...): the group list needs them to show the group */
+  const u8* at; size_t an; if(s->defs[i] && pb_get(s->defs[i],s->defn[i],2,&at,&an,NULL)) pb_bytes(u,7,at,an); }
 /* nn.npln.matchmaking.v1.GameSession */
 static void session_msg(PB* out, const Session* s){
   pb_str(out,1,s->name); pb_int(out,2,(u64)mm_size()); pb_int(out,3,(u64)s->nu); pb_int(out,4,s->nu<mm_size());
@@ -279,20 +298,24 @@ static void ticket_msg(PB* out, const Ticket* t){
   Session* s= (t->state==2 && !k) || (t->state==3 && k)? ss_id(t->session) : NULL;
   if(s){ matched_msgs(out,k? 6 : 5,s,t); PB g={0}; session_msg(&g,s); pb_msg(out,k? 7 : 6,&g); } }
 
+/* the UserDefinitions at field `field` of m into t (users, raw definitions) */
+static void defs_parse(Ticket* t, const u8* m, size_t n, u32 field){
+  size_t o=0; const u8* d; size_t dn;
+  while(t->nu<MM_USERS && pb_next(m,n,field,&o,&d,&dn)){
+    pb_getstr(d,dn,1,t->user[t->nu],sizeof t->user[0]); real_user(t->user[t->nu],sizeof t->user[0]);
+    /* the stored definition names the real user instead of users/current (field 1 comes first) */
+    PB nd={0}; pb_str(&nd,1,t->user[t->nu]); size_t skip=0; const u8* f1; size_t f1n;
+    if(dn && d[0]==0x0a && pb_get(d,dn,1,&f1,&f1n,NULL)) skip=(size_t)(f1+f1n-d);
+    pb_need(&nd,dn-skip); memcpy(nd.p+nd.n,d+skip,dn-skip); nd.n+=dn-skip;
+    t->defs[t->nu]=nd.p; t->defn[t->nu]=nd.n; t->nu++; } }
 static int ticket_new(int kind, const u8* q, size_t n, PB* out){
   const u8* tk; size_t tn; Ticket* t=calloc(1,sizeof *t); t->kind=kind; pb_getstr(q,n,1,t->parent,sizeof t->parent);
   if(pb_get(q,n,2,&tk,&tn,NULL)){ pb_getstr(tk,tn,2,t->config,sizeof t->config);
     const u8* bf; size_t bn; if(kind && pb_get(tk,tn,3,&bf,&bn,NULL)) pb_getstr(bf,bn,1,t->backfill,sizeof t->backfill);
     const u8* gs; size_t gn; const u8* pr; size_t pn;
-    if(!kind && pb_get(tk,tn,6,&gs,&gn,NULL) && pb_get(gs,gn,11,&pr,&pn,NULL)){ t->props=malloc(pn+1); memcpy(t->props,pr,pn); t->propn=pn; }
-    size_t o=0; const u8* d; size_t dn;
-    while(t->nu<MM_USERS && pb_next(tk,tn,kind? 4 : 3,&o,&d,&dn)){
-      pb_getstr(d,dn,1,t->user[t->nu],sizeof t->user[0]); real_user(t->user[t->nu],sizeof t->user[0]);
-      /* the stored definition names the real user instead of users/current (field 1 comes first) */
-      PB nd={0}; pb_str(&nd,1,t->user[t->nu]); size_t skip=0; const u8* f1; size_t f1n;
-      if(dn && d[0]==0x0a && pb_get(d,dn,1,&f1,&f1n,NULL)) skip=(size_t)(f1+f1n-d);
-      pb_need(&nd,dn-skip); memcpy(nd.p+nd.n,d+skip,dn-skip); nd.n+=dn-skip;
-      t->defs[t->nu]=nd.p; t->defn[t->nu]=nd.n; t->nu++; } }
+    if(!kind && pb_get(tk,tn,6,&gs,&gn,NULL)){ pb_getstr(gs,gn,6,t->pw,sizeof t->pw);   /* game_session.password */
+      if(pb_get(gs,gn,11,&pr,&pn,NULL)){ t->props=malloc(pn+1); memcpy(t->props,pr,pn); t->propn=pn; } }
+    defs_parse(t,tk,tn,kind? 4 : 3); }
   { static int said; if(said<4){ said++; char hx[3*400+1]={0}; size_t sh= n>400? 400 : n; for(size_t i=0;i<sh;i++) sprintf(hx+i*3,"%02x ",q[i]);
       LOG("online: %s ticket request (%u bytes): %s\n",kind? "matchmaking" : "room",(unsigned)n,hx); } }
   t->state=1; t->born=(i64)time(NULL);
@@ -301,16 +324,44 @@ static int ticket_new(int kind, const u8* q, size_t n, PB* out){
   LOG("online: %s ticket %s for %s, config %s\n",kind? "matchmaking" : "room",t->name,t->nu? t->user[0] : "?",t->config);
   return 0; }
 
+/* the room fits the search properties (MapValue q): an empty string asks nothing (searchWord ""), an integer is a
+   mask the room's value must lie in (gameMode: the search sends 0x104ff, a 4-player group has 0x4ff), anything else
+   must be equal */
+static int props_match(const Session* s, const u8* q, size_t qn){
+  size_t o=0; const u8* kv; size_t kn; char key[64];
+  while(q && pb_next(q,qn,1,&o,&kv,&kn)){ if(!kv_key(kv,kn,key,sizeof key)) continue;
+    const u8* v; size_t vn; u64 qi=0; const u8* sv; size_t svn;
+    if(!pb_get(kv,kn,2,&v,&vn,NULL)) continue;
+    if(pb_get(v,vn,7,&sv,&svn,NULL) && !svn) continue;
+    int hit=0, isint=pb_get(v,vn,3,NULL,NULL,&qi); size_t o2=0; const u8* kv2; size_t kn2; char k2[64];
+    while(!hit && s->propn && pb_next(s->props,s->propn,1,&o2,&kv2,&kn2)){
+      if(!kv_key(kv2,kn2,k2,sizeof k2) || strcmp(k2,key)) continue;
+      const u8* v2; size_t vn2; u64 ri=0;
+      if(isint) hit= pb_get(kv2,kn2,2,&v2,&vn2,NULL) && pb_get(v2,vn2,3,NULL,NULL,&ri) && (ri&qi)==ri;
+      else hit= kn2==kn && !memcmp(kv2,kv,kn); }
+    if(!hit) return 0; }
+  return 1; }
+/* the alias is the room's own id: the joiner asks GetGameSessionShortAlias for ".../GameSessionShortAliases/<room id>".
+   the game parses the capital G collection name; "gameSessionShortAliases" made the host abort */
+static void alias_name(const char* gs, char* nm, size_t cap){ const char* id=strrchr(gs,'/'); snprintf(nm,cap,"tenants/current/GameSessionShortAliases/%s",id? id+1 : gs); }
+static void hexlog(const char* what, const u8* q, size_t n);
 static int gamesession(const char* m, const u8* q, size_t n, PB* out){
   if(!strcmp(m,"ListLatencyMeasurementServers")) return 0;                 /* none: latencies stay empty */
-  /* online_short_alias=0 (default, the only path verified to reach a party): answer UNIMPLEMENTED, the game goes on without a room code */
-  if(!strcmp(m,"CreateGameSessionShortAlias") && !atoi(ini_value("online_short_alias","0"))) return -1;
+  /* short aliases (the group ID): plaza groups (config BqP4) need one, as the group list asks for each group's and
+     shows nothing without it. random-match rooms (BqP1) get none unless online_short_alias=1: answering there stopped
+     both players before Pia (problem 14), and without one the game goes on without a room code */
   if(!strcmp(m,"CreateGameSessionShortAlias")){ const u8* a; size_t an; char gs[96]="", nm[128];
     /* {parent 1, game_session_short_alias 2 {game_session 2}} -> GameSessionShortAlias {name 1, game_session 2, expire_time 3} */
     if(pb_get(q,n,2,&a,&an,NULL)) pb_getstr(a,an,2,gs,sizeof gs);
-    u32 h=(u32)fnv(gs,strlen(gs)); snprintf(nm,sizeof nm,"tenants/current/gameSessionShortAliases/%08u",h%100000000u);
+    mmlk(); Session* s=ss_find(gs); int group= s && strstr(s->config,"BqP4"); pm_unlock(&g_mmlk);
+    if(!group && !atoi(ini_value("online_short_alias","0"))) return -1;
+    alias_name(gs,nm,sizeof nm);
     pb_str(out,1,nm); pb_str(out,2,gs); pb_seconds(out,3,(i64)time(NULL)+3600); LOG("online: short alias %s for %s\n",nm,gs); return 0; }
-  if(!strcmp(m,"GetGameSessionShortAlias")){ return 5; }
+  if(!strcmp(m,"GetGameSessionShortAlias")){ char want[128], nm[128], gs[96]=""; pb_getstr(q,n,1,want,sizeof want);   /* {name 1} */
+    mmlk(); for(Session* s=g_ss;s && !*gs;s=s->next){ alias_name(s->name,nm,sizeof nm); if(!strcmp(nm,want)) snprintf(gs,sizeof gs,"%s",s->name); } pm_unlock(&g_mmlk);
+    LOG("online: short alias %s -> %s\n",want,*gs? gs : "no such group");
+    if(!*gs) return 5;
+    pb_str(out,1,want); pb_str(out,2,gs); pb_seconds(out,3,(i64)time(NULL)+3600); return 0; }
   if(!strcmp(m,"AllocateIceServerSet")){
     /* IceServerSet {name 1, stun_server 2 {host 1, port 2, protocol 3 (1 udp)}, turn_servers 3, ttl 4, update_time 5,
        client_cache_duration 6}: STUN on the host itself (online.c answers Binding requests on online_stun_port) */
@@ -332,6 +383,37 @@ static int gamesession(const char* m, const u8* q, size_t n, PB* out){
     pm_unlock(&g_mmlk); return 0; }
   if(!strcmp(m,"IssueMatchmakingIdToken")){ char nm[96]; pb_getstr(q,n,1,nm,sizeof nm);
     mmlk(); Session* s=ss_find(nm); if(s){ matched_msgs(out,1,s,NULL); PB g={0}; session_msg(&g,s); pb_msg(out,2,&g); } pm_unlock(&g_mmlk); return s? 0 : 5; }
+  /* the plaza's online groups (Partida online > Entrar em um grupo): the list is every open room on this host, each
+     creator's newest only, that has every property the search names; the friend filter (users) is not needed, as
+     everyone here is everyone's friend. QueryGameSessionsRequest {tenant 1, view 2, search config 3, min vacancy 4,
+     properties 6, users 7} -> {game_sessions 1} */
+  if(!strcmp(m,"QueryGameSessions")){ hexlog("QueryGameSessions request",q,n);
+    char me[120]=""; real_user(me,sizeof me); const u8* qp=NULL; size_t qpn=0; pb_get(q,n,6,&qp,&qpn,NULL); int k=0;
+    mmlk();
+    for(Session* s=g_ss;s;s=s->next){
+      if(!s->nu || s->nu>=mm_size() || ss_has(s,me) || !props_match(s,qp,qpn)) continue;
+      int older=0; for(Session* r=g_ss;r!=s;r=r->next) if(r->nu && !strcmp(r->user[0],s->user[0])) older=1;   /* newest first */
+      if(older) continue;
+      PB g={0}; session_msg(&g,s); pb_msg(out,1,&g); k++; }
+    pm_unlock(&g_mmlk); LOG("online: group search by %s: %d open group(s)\n",me,k); return 0; }
+  /* JoinGameSessionRequest {name 1, password 2, user_definitions 3} -> {matched_user_sessions 1, game_session 2}: the
+     players join the room the way grouped searchers do, and the room's Gamesync documents tell the others */
+  if(!strcmp(m,"JoinGameSession")){ hexlog("JoinGameSession request",q,n);
+    char nm[96], pw[64]; pb_getstr(q,n,1,nm,sizeof nm); pb_getstr(q,n,2,pw,sizeof pw);
+    Ticket t; memset(&t,0,sizeof t); t.kind=1; defs_parse(&t,q,n,3);
+    int st=0; mmlk(); Session* s=ss_find(nm);
+    if(!s) st=5;                                                            /* NOT_FOUND */
+    else if(*s->pw && strcmp(pw,s->pw)) st=7;                               /* PERMISSION_DENIED: wrong password */
+    else if(s->nu+t.nu>mm_size()) st=9;                                     /* FAILED_PRECONDITION: full */
+    else { ss_add(s,&t); matched_msgs(out,1,s,&t); PB g={0}; session_msg(&g,s); pb_msg(out,2,&g); gs_room_docs(s); }
+    pm_unlock(&g_mmlk);
+    LOG("online: %s joins group %s -> %s\n",t.nu? t.user[0] : "?",nm,st==5? "no such group" : st==7? "wrong password" : st==9? "full" : "joined");
+    for(int i=0;i<t.nu;i++) free(t.defs[i]);
+    return st; }
+  if(!strcmp(m,"BatchGetGameSessions")){ size_t o=0; const u8* e; size_t en; mmlk();   /* {parent 1, names 2} -> {game_sessions 1} */
+    while(pb_next(q,n,2,&o,&e,&en)){ char nm[96]; size_t l= en<95? en : 95; memcpy(nm,e,l); nm[l]=0; Session* s=ss_find(nm);
+      if(s){ PB g={0}; session_msg(&g,s); pb_msg(out,1,&g); } }
+    pm_unlock(&g_mmlk); return 0; }
   return -1; }
 static int matchmaker(const char* m, const u8* q, size_t n, PB* out){
   if(!strcmp(m,"CreateMatchmakingTicket")) return ticket_new(1,q,n,out);
@@ -339,8 +421,45 @@ static int matchmaker(const char* m, const u8* q, size_t n, PB* out){
     mmlk(); Ticket* t=tk_find(nm); if(t && t->state==1) t->state=6; pm_unlock(&g_mmlk); LOG("online: matchmaking ticket %s cancelled\n",nm); return 0; }
   return -1; }
 
+/* ============================================================ nn.npln.friends.v1.Friends
+   on this host everyone is everyone's friend (docs/ONLINE_SPEC.md 3.3): ActivateUser adds the caller, and a user's
+   friends are all the other active users except those of its own PC (same NSA id). The plaza's group list asks for
+   this before it searches */
+static int nu_friend(const NUser* me, const NUser* f){ return f->active && f!=me && !(me && f->nsa && f->nsa==me->nsa); }
+/* FriendUser {name 1, friend_user 2, nsa_id 3, relationship 4 {favorite 1, presence_deliverable 2, presence_receivable 3}} */
+static void friend_msg(PB* out, u32 field, u64 me, const NUser* f){
+  char nm[160], fu[96], ns[20];
+  snprintf(nm,sizeof nm,"tenants/t-adf89f68-lp1/users/%016llx/friendUsers/%016llx",(unsigned long long)me,(unsigned long long)f->id);
+  snprintf(fu,sizeof fu,"tenants/t-adf89f68-lp1/users/%016llx",(unsigned long long)f->id); snprintf(ns,sizeof ns,"%016llx",(unsigned long long)f->nsa);
+  PB m={0}; pb_str(&m,1,nm); pb_str(&m,2,fu); pb_str(&m,3,ns);
+  PB r={0}; pb_int(&r,2,1); pb_int(&r,3,1); pb_msg(&m,4,&r); pb_msg(out,field,&m); }
+/* SubscribeFriendUsersResponse {friend_accounts 1 {nsa_id 1, users 2}, blocking_accounts 2, keep_alive_interval 3} (g_mmlk held)
+   shortcut: one account per friend user; two active users of one PC would be two accounts with the same nsa_id */
+static void friend_accounts(PB* out, u64 me){
+  NUser* mu=nu_get(me,0);
+  for(int i=0;i<g_nnu;i++) if(nu_friend(mu,&g_nu[i])){ PB a={0}; char ns[20]; snprintf(ns,sizeof ns,"%016llx",(unsigned long long)g_nu[i].nsa);
+    pb_str(&a,1,ns); friend_msg(&a,2,me,&g_nu[i]); pb_msg(out,1,&a); }
+  pb_seconds(out,3,30); }
+static int friends(const char* m, const u8* q, size_t n, PB* out){ (void)q; (void)n;
+  if(!strcmp(m,"ActivateUser")){ mmlk(); NUser* u=nu_get(t_caller,1); if(u && !u->active){ u->active=1; g_nu_gen++; } pm_unlock(&g_mmlk);
+    LOG("online: friends: user %016llx is online\n",(unsigned long long)t_caller); return 0; }
+  if(!strcmp(m,"ListFriendUsers")){ int k=0; mmlk(); NUser* me=nu_get(t_caller,0);   /* {parent 1, page_size 2, page_token 3} -> {friend_users 1} */
+    for(int i=0;i<g_nnu;i++) if(nu_friend(me,&g_nu[i])){ friend_msg(out,1,t_caller,&g_nu[i]); k++; }
+    pm_unlock(&g_mmlk); LOG("online: friends: %d friend(s) for %016llx\n",k,(unsigned long long)t_caller); return 0; }
+  if(!strcmp(m,"ListBlockingUsers")) return 0;   /* nobody is blocked */
+  return -1; }
+/* the NSA ids of the active users but those of console `me`, once each: the console friend list (online.c) */
+int npln_friend_nsas(u64 me, u64* out, int max){
+  int k=0; mmlk();
+  for(int i=0;i<g_nnu && k<max;i++){ u64 a=g_nu[i].nsa; int dup=0;
+    if(!g_nu[i].active || !a || a==me) continue;
+    for(int j=0;j<k;j++) if(out[j]==a) dup=1;
+    if(!dup) out[k++]=a; }
+  pm_unlock(&g_mmlk); return k; }
+
 /* server streams (Track*Ticket): the ticket now, then again whenever its state changes; the stream ends after a
-   final state. npln_stream_poll is called by online.c a few times a second */
+   final state. SubscribeFriendUsers: the friends now, again whenever they change and every 30 s (its keep-alive
+   interval), until the game closes it. npln_stream_poll is called by online.c a few times a second */
 /* ============================================================ Gamesync documents
    one store on the host for the room being played: documents by name ("docs/__us/01"), each a MapValue of fields.
    the "__us/<user session>" documents are the server's own (one per player: uid, ussid, ucsid, st, att, ltc, tn, the
@@ -404,6 +523,12 @@ static void gd_put(const char* nm, const u8* f, size_t fn){   /* lock held */
   if(!d){ d=calloc(1,sizeof *d); snprintf(d->name,sizeof d->name,"%s",nm); d->ct=now; d->cn=ns; d->next=g_gd; g_gd=d; }
   free(d->f); d->f=malloc(fn+1); memcpy(d->f,f,fn); d->fn=fn; d->ut=now; d->un=ns;
   (void)isnew; gd_changed(nm); }
+static void gd_merge(const char* nm, const u8* f, size_t fn){   /* lock held: f's fields over the document's */
+  GDoc* d=gd_find(nm); PB nf={0}; size_t a=0; const u8* kv; size_t kn;
+  while(d && pb_next(d->f,d->fn,1,&a,&kv,&kn)){ char key[64]; pb_getstr(kv,kn,1,key,sizeof key); size_t b=0; const u8* kv2; size_t kn2; int dup=0;
+    while(pb_next(f,fn,1,&b,&kv2,&kn2)){ char k2[64]; pb_getstr(kv2,kn2,1,k2,sizeof k2); if(!strcmp(k2,key)) dup=1; }
+    if(!dup) pb_bytes(&nf,1,kv,kn); }
+  pb_need(&nf,fn); memcpy(nf.p+nf.n,f,fn); nf.n+=fn; gd_put(nm,nf.p? nf.p : (const u8*)"",nf.n); free(nf.p); }
 static void gd_del(const char* nm){
   for(GDoc** pp=&g_gd;*pp;pp=&(*pp)->next) if(!strcmp((*pp)->name,nm)){ GDoc* d=*pp; *pp=d->next; gd_changed(nm); free(d->f); free(d); return; } }
 static void gs_room_docs(const Session* s){
@@ -418,7 +543,7 @@ static void gs_room_docs(const Session* s){
   { extern u32 online_host_ip(void); u32 ip=online_host_ip(); char host[32]; snprintf(host,sizeof host,"%u.%u.%u.%u",ip>>24,(ip>>16)&255,(ip>>8)&255,ip&255);
     PB f={0}; kv_str(&f,"gsid",s->name); kv_str(&f,"addr",ini_value("online_relay_addr","")); kv_int(&f,"p",atoi(ini_value("online_relay_port","0")));   /* Pia relay server: none, players connect directly */ kv_str(&f,"mcn",s->config); kv_int(&f,"maxu",mm_size()); kv_arr(&f,"rs");
     gd_put("docs/__gs/f",f.p? f.p : (const u8*)"",f.n); free(f.p);
-    PB m={0}; kv_bool(&m,"cp",s->nu<mm_size()); kv_bool(&m,"ip",0); kv_str(&m,"pw",""); kv_bool(&m,"ebf",1); kv_int(&m,"bfmin",2); kv_int(&m,"bfmax",mm_size());
+    PB m={0}; kv_bool(&m,"cp",s->nu<mm_size()); kv_bool(&m,"ip",1);   /* public: bex lets a joiner stay only when cp and ip are both set (IsSessionEntry); 0 made the plaza PC group guest leave right after Join End */ kv_str(&m,"pw",""); kv_bool(&m,"ebf",1); kv_int(&m,"bfmin",2); kv_int(&m,"bfmax",mm_size());
     kv_mapraw(&m,"prp",s->props,s->propn);
     gd_put("docs/__gs/s",m.p? m.p : (const u8*)"",m.n); free(m.p); }
   gd_publish(); pm_unlock(&g_gslk);
@@ -428,10 +553,12 @@ static void gs_room_docs(const Session* s){
    npln_bidi_msg, the answers wait in the outbox until npln_stream_poll hands them over */
 typedef struct Outmsg { u8* p; size_t n; struct Outmsg* next; } Outmsg;
 typedef struct GTarget { char id[160]; int coll; char docs[8][160]; int nd; } GTarget;   /* coll: docs[0] is a collection */
-typedef struct Track { int kind; char name[96]; int sent; Outmsg* out; Outmsg** tail; int ended;
+typedef struct Track { int kind; char name[96]; int sent; Outmsg* out; Outmsg** tail; int ended; u64 caller; i64 last;
   GTarget tg[16]; int ntg; struct Track* next; } Track;
 static Track* g_watch;   /* every open KeepUserSession (g_gslk) */
 void* npln_stream_open(const char* path, const u8* req, size_t n){
+  if(strstr(path,"/SubscribeFriendUsers")){ Track* k=calloc(1,sizeof *k); k->kind=2; k->caller=t_caller; k->sent=-1;
+    LOG("online: friends: %016llx follows its friend list\n",(unsigned long long)t_caller); return k; }
   if(!strstr(path,"/TrackGameSessionCreationTicket") && !strstr(path,"/TrackMatchmakingTicket")) return NULL;
   Track* k=calloc(1,sizeof *k); pb_getstr(req,n,1,k->name,sizeof k->name); k->sent=-1;
   LOG("online: tracking %s\n",k->name); return k; }
@@ -489,6 +616,9 @@ int npln_stream_poll(void* h, u8** out, size_t* outn, int* fin){
   Track* k=h; *fin=0;
   if(k->kind==1){ gslk(); if(k->out){ Outmsg* o=k->out; k->out=o->next; if(!k->out) k->tail=&k->out; *out=o->p; *outn=o->n; free(o); pm_unlock(&g_gslk); return 1; }
     pm_unlock(&g_gslk); if(k->ended) *fin=1; return 0; }
+  if(k->kind==2){ i64 now=(i64)time(NULL); int r=0; mmlk();
+    if(k->sent!=g_nu_gen || now-k->last>=30){ PB b={0}; friend_accounts(&b,k->caller); *out=b.p; *outn=b.n; k->sent=g_nu_gen; k->last=now; r=1; }
+    pm_unlock(&g_mmlk); return r; }
   mmlk(); mm_tick(); Ticket* t=tk_find(k->name); int r=0;
   if(!t){ *fin=1; pm_unlock(&g_mmlk); return 0; }
   if(t->state!=k->sent){ PB b={0}; ticket_msg(&b,t); *out=b.p; *outn=b.n; k->sent=t->state; r=1;
@@ -531,12 +661,8 @@ static int gamesync(const char* m, const u8* q, size_t n, PB* out){
       if(upd || mrg){ if(upd) pb_get(op,on,1,&r,&rn,NULL);
         if(pb_get(r,rn,1,&doc,&dn,NULL)){ const u8* f; size_t fn; pb_getstr(doc,dn,1,nm,sizeof nm);
           if(!pb_get(doc,dn,2,&f,&fn,NULL)){ f=(const u8*)""; fn=0; }
-          if(mrg){ GDoc* d=gd_find(nm); PB nf={0}; size_t a=0; const u8* kv; size_t kn;
-            while(d && pb_next(d->f,d->fn,1,&a,&kv,&kn)){ char key[64]; pb_getstr(kv,kn,1,key,sizeof key); size_t b=0; const u8* kv2; size_t kn2; int dup=0;
-              while(pb_next(f,fn,1,&b,&kv2,&kn2)){ char k2[64]; pb_getstr(kv2,kn2,1,k2,sizeof k2); if(!strcmp(k2,key)) dup=1; }
-              if(!dup) pb_bytes(&nf,1,kv,kn); }
-            pb_need(&nf,fn); memcpy(nf.p+nf.n,f,fn); nf.n+=fn; gd_put(nm,nf.p? nf.p : (const u8*)"",nf.n); free(nf.p); }
-          else gd_put(nm,f,fn);
+          if(mrg) gd_merge(nm,f,fn); else gd_put(nm,f,fn);
+          if(!strcmp(nm,"docs/__gs/m")) gd_merge("docs/__gs/s",f,fn);   /* the owner's change (cp, ip, prp) is what the others read in the room's state */
           { char fs[2600]; fields_str(f,fn,fs,sizeof fs); LOG("online: gamesync %s %s by %s: %s\n",mrg? "merge" : "write",nm,*t_gs? t_gs : "?",fs); } }
         PB e={0}; pb_msg(&wr,1,&e); }
       else if(pb_get(op,on,lazy? 2 : 3,&r,&rn,NULL)){ pb_getstr(r,rn,1,nm,sizeof nm);
@@ -582,5 +708,6 @@ int npln_call(const char* path, const u8* req, size_t n, int* status, u8** out, 
   else if(strstr(path,".matchmaking.v1.GameSessionService/")) r=gamesession(m,req,n,&b);
   else if(strstr(path,".matchmaking.v1.Matchmaker/")) r=matchmaker(m,req,n,&b);
   else if(strstr(path,".gamesync.v1.Gamesync/")) r=gamesync(m,req,n,&b);
+  else if(strstr(path,".friends.v1.Friends/")) r=friends(m,req,n,&b);
   if(r<0){ free(b.p); return -1; }
   *status=r; *out=b.p; *outn=b.n; return 0; }
