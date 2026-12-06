@@ -24,6 +24,7 @@ static struct {
   bool (*connected)(SDL_Gamepad*);
   bool (*button)(SDL_Gamepad*,int);
   i16 (*axis)(SDL_Gamepad*,int);
+  const char* (*name)(u32);   /* optional, for the log */
 } sdl;
 
 static HMODULE sdl_gamepad_library(void){
@@ -58,6 +59,7 @@ void win_gamepads_init(void){
   SDL_LOAD(button,"SDL_GetGamepadButton");
   SDL_LOAD(axis,"SDL_GetGamepadAxis");
 #undef SDL_LOAD
+  sdl.name=(void*)GetProcAddress(dll,"SDL_GetGamepadNameForID");
   /* Win32 owns the window, so SDL has no window focus of its own. Polling is
      gated by the Win32 window's focus and is disabled for background tests. */
   sdl.hint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS","1");
@@ -71,9 +73,13 @@ failed:
   WARN("input: SDL3 gamepads unavailable, using XInput\n");
 }
 
+/* Local multiplayer (multi_controller=1, the default), after mkw-recomp's runtime/input/input.c (MIT, see
+   NOTICE.txt): one gamepad per player. A new gamepad takes the first player without one, in connection order, and
+   keeps that player while it stays connected; player 1 also has the keyboard. With multi_controller=0 every gamepad
+   drives player 1 and the one used last counts (a Nintendo pad wins a tie), as before. */
 typedef struct { i32 sticks[4]; u64 buttons; } PadSample;
 typedef struct { SDL_Gamepad* pad; u32 id; int nintendo; PadSample previous; } WinPad;
-static WinPad pads[8];
+static WinPad pads[WIN_PAD_PLAYERS];
 static int active_pad=-1;
 
 static void scan_gamepads(void){
@@ -82,8 +88,8 @@ static void scan_gamepads(void){
   if(!ids) return;
   for(int i=0;i<count;i++){
     int existing=0, free_slot=-1;
-    for(int slot=0;slot<8;slot++){
-      if(pads[slot].id==ids[i]) existing=1;
+    for(int slot=0;slot<WIN_PAD_PLAYERS;slot++){
+      if(pads[slot].pad && pads[slot].id==ids[i]) existing=1;
       if(!pads[slot].pad && free_slot<0) free_slot=slot;
     }
     if(existing || free_slot<0) continue;
@@ -91,6 +97,8 @@ static void scan_gamepads(void){
     if(!gamepad) continue;
     int type=sdl.type(ids[i]);
     pads[free_slot]=(WinPad){.pad=gamepad,.id=ids[i],.nintendo=type>=SWITCH_PRO && type<=SWITCH_JOYCON_PAIR};
+    const char* nm= sdl.name? sdl.name(ids[i]) : NULL;
+    LOG("input: gamepad \"%s\" connected: player %d\n",nm? nm : "?",free_slot+1);
   }
   sdl.free(ids);
 }
@@ -120,20 +128,42 @@ static u64 face_positions(u64 b){
 
 static i32 y_axis(i32 v){ return v==-32768? 32767 : -v; }
 
-int win_gamepads_poll(int by_position, PadState* out, int* xbox_layout){
+static void pad_out(const WinPad* pad, int by_position, PadState* out, int* xbox_layout){
+  *xbox_layout=!by_position && !pad->nintendo;
+  const PadSample* sample=&pad->previous;
+  out->buttons=*xbox_layout? sample->buttons : face_positions(sample->buttons);
+  out->lx=sample->sticks[0]; out->ly=y_axis(sample->sticks[1]);
+  out->rx=sample->sticks[2]; out->ry=y_axis(sample->sticks[3]);
+}
+
+/* out[p]: player p+1's gamepad. Returns the players that have one (bit p), 0 without SDL3. multi=0 puts the active
+   gamepad in out[0]. *xbox_layout follows player 1's gamepad, for the button icons */
+u32 win_gamepads_poll(int by_position, int multi, PadState out[WIN_PAD_PLAYERS], int* xbox_layout){
   if(!sdl.pump) return 0;
   sdl.pump();
   sdl.flush(0,0xFFFF);
-  for(int i=0;i<8;i++) if(pads[i].pad && !sdl.connected(pads[i].pad)){
+  for(int i=0;i<WIN_PAD_PLAYERS;i++) if(pads[i].pad && !sdl.connected(pads[i].pad)){
     sdl.close(pads[i].pad);
     pads[i]=(WinPad){0};
     if(active_pad==i) active_pad=-1;
+    LOG("input: gamepad of player %d disconnected\n",i+1);
   }
   static u64 next_scan;
   u64 now=plat_ns();
   if(now>=next_scan){ scan_gamepads(); next_scan=now+500000000ull; }
+  if(multi){
+    u32 mask=0;
+    *xbox_layout=!by_position;
+    for(int i=0;i<WIN_PAD_PLAYERS;i++) if(pads[i].pad){
+      pads[i].previous=gamepad_sample(pads[i].pad);
+      int layout; pad_out(&pads[i],by_position,&out[i],&layout);
+      if(!i) *xbox_layout=layout;
+      mask|=1u<<i;
+    }
+    return mask;
+  }
   int first=-1, used=-1;
-  for(int i=0;i<8;i++) if(pads[i].pad){
+  for(int i=0;i<WIN_PAD_PLAYERS;i++) if(pads[i].pad){
     if(first<0) first=i;
     PadSample sample=gamepad_sample(pads[i].pad);
     if(gamepad_activity(&sample,&pads[i].previous) &&
@@ -147,11 +177,6 @@ int win_gamepads_poll(int by_position, PadState* out, int* xbox_layout){
     *xbox_layout=!by_position;
     return 0;
   }
-  WinPad* pad=&pads[active_pad];
-  *xbox_layout=!by_position && !pad->nintendo;
-  const PadSample* sample=&pad->previous;
-  out->buttons=*xbox_layout? sample->buttons : face_positions(sample->buttons);
-  out->lx=sample->sticks[0]; out->ly=y_axis(sample->sticks[1]);
-  out->rx=sample->sticks[2]; out->ry=y_axis(sample->sticks[3]);
+  pad_out(&pads[active_pad],by_position,&out[0],xbox_layout);
   return 1;
 }

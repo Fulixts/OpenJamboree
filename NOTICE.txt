@@ -51,6 +51,10 @@ offset and words from Lichii's built-in patch list. fix37's geometry stage handl
 handler) follows the same notes. The ARMv8.2/8.3 instructions follow the ARM Architecture Reference Manual; qemu was
 only used as a test oracle, none of its code is included.
 
+Local multiplayer (runtime/pad_win32.c, svc_hid.c): one gamepad per player, given in connection order and kept while
+connected, follows the design of mkw-recomp's runtime/input/input.c (https://github.com/adriadam10/mkw-recomp, MIT,
+(c) 2026 Adrià). The code here was written for this runtime from that design.
+
 Vulkan renderer (renderer=vulkan): runtime/nvn draws the game's NVN calls with Vulkan, on Windows and Linux. It is based
 on nxnative (https://github.com/seedds/nxnative, MIT, (c) seedds) and pokopia-native
 (https://github.com/xFractals/pokopia-native, MIT, (c) the pokopia-native contributors), by way of a Switch2Recomp fork

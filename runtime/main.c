@@ -332,6 +332,7 @@ static const IniOpt INI_INPUT[]={
   {"mouse_sensitivity","1.00","Mouse sensitivity: 10%..500% (Esc menu) goes from 5x to 1250x speed, on a curve so 100% stays close to before"},
   {"mouse_invert","0","Mouse inversion: 0 = normal, 1 = horizontal, 2 = vertical, 3 = both"},
   {"pad_buttons","0","Face button layout: 0 = follow the active controller (Xbox A or Nintendo A confirms),\n;   1 = use Switch positions on any controller (the right button confirms)"},
+  {"multi_controller","1","Controllers: 1 = one player per controller (local multiplayer: the first is player 1, with the\n;   keyboard, the next player 2...), 0 = every controller plays as player 1"},
   {NULL,NULL,NULL}};
 
 /* keyboard -> Switch buttons, read on every key press (keybind_bits) so a change applies at once. KEY_BITS has the

@@ -11,6 +11,9 @@ KShmem* kshmem_new(u64 size, const char* name);
 u8* kshmem_ptr(KShmem* s);
 static KShmem* g_hid_shm;
 PadState g_pad;
+PadState g_pad_player[WIN_PAD_PLAYERS];
+u32 g_pad_players=1;
+static u32 g_npad_on;   /* bit i: npad No(i+1), i = 1..7, is set up as a connected controller */
 static u64 g_samp;
 static u32 g_style_supported=0x7F;
 static KEvent* g_style_ev[10];
@@ -50,19 +53,39 @@ static void npad_setup(u8* base, int idx, u32 style, u32 devtype){
   u8 ftype= idx==8? 4 : 3; e[HO_HidNpadInternalState_applet_footer_ui_type]=ftype;   /* handheld / pro controller */
 }
 
+/* a connected controller's NpadCommonState; returns its buttons with the stick directions */
+static u64 pad_common_state(const PadState* p, u8 st[0x28]){
+  memset(st,0,0x28);
+  u64 btn=p->buttons;
+  /* sticks also set the stick-direction button bits, like hw */
+  if(p->lx<-16000) btn|=1ull<<16; if(p->ly>16000) btn|=1ull<<17; if(p->lx>16000) btn|=1ull<<18; if(p->ly<-16000) btn|=1ull<<19;
+  if(p->rx<-16000) btn|=1ull<<20; if(p->ry>16000) btn|=1ull<<21; if(p->rx>16000) btn|=1ull<<22; if(p->ry<-16000) btn|=1ull<<23;
+  memcpy(st+HO_HidNpadCommonState_sampling_number,&g_samp,8);
+  memcpy(st+HO_HidNpadCommonState_buttons,&btn,8);
+  i32 s4[4]={p->lx,p->ly,p->rx,p->ry}; memcpy(st+HO_HidNpadCommonState_analog_stick_l,s4,16);
+  u32 attr=1; memcpy(st+HO_HidNpadCommonState_attributes,&attr,4);   /* IsConnected */
+  return btn;
+}
+
+/* players 2-8 (local multiplayer): npad No(i+1) is a Pro Controller when the game takes one, else a Joy-Con pair,
+   like No1; on=0 disconnects it (no style, no device) */
+static void extra_setup(u8* b, int i, int on){
+  if(on){
+    if((g_style_supported&1) || !(g_style_supported&(1u<<2))) npad_setup(b,i,1u<<0,1u<<0);
+    else npad_setup(b,i,1u<<2,(1u<<4)|(1u<<5));
+  } else {
+    u8* e=b+HO_HidSharedMemory_npad+i*HS_HidNpadSharedMemoryEntry; u32 z=0;
+    memcpy(e+HO_HidNpadInternalState_style_set,&z,4); memcpy(e+HO_HidNpadInternalState_device_type,&z,4);
+  }
+  if(g_style_ev[i]) kevent_signal(g_style_ev[i]);
+}
+
 void hid_update(void){
   if(!g_hid_shm) return;
   u8* b=kshmem_ptr(g_hid_shm);
   g_samp++;
-  u8 st[0x28]; memset(st,0,sizeof st);
-  u64 btn=g_pad.buttons;
-  /* sticks also set the stick-direction button bits, like hw */
-  if(g_pad.lx<-16000) btn|=1ull<<16; if(g_pad.ly>16000) btn|=1ull<<17; if(g_pad.lx>16000) btn|=1ull<<18; if(g_pad.ly<-16000) btn|=1ull<<19;
-  if(g_pad.rx<-16000) btn|=1ull<<20; if(g_pad.ry>16000) btn|=1ull<<21; if(g_pad.rx>16000) btn|=1ull<<22; if(g_pad.ry<-16000) btn|=1ull<<23;
-  memcpy(st+HO_HidNpadCommonState_sampling_number,&g_samp,8);
-  memcpy(st+HO_HidNpadCommonState_buttons,&btn,8);
-  i32 s4[4]={g_pad.lx,g_pad.ly,g_pad.rx,g_pad.ry}; memcpy(st+HO_HidNpadCommonState_analog_stick_l,s4,16);
-  u32 attr=1; memcpy(st+HO_HidNpadCommonState_attributes,&attr,4);   /* IsConnected */
+  u8 st[0x28];
+  u64 btn=pad_common_state(&g_pad,st);
   /* No1 = pro / dual joycon, Handheld = attached */
   u8* e0=b+HO_HidSharedMemory_npad;
   lifo_push(e0+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,st,0x28,g_samp);
@@ -71,10 +94,20 @@ void hid_update(void){
   u8* eh=b+HO_HidSharedMemory_npad+8*HS_HidNpadSharedMemoryEntry;
   lifo_push(eh+HO_HidNpadInternalState_handheld_lifo,HS_HidNpadCommonStateAtomicStorage,st,0x28,g_samp);
   lifo_push(eh+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,st,0x28,g_samp);
-  /* unused npads still need a sampling number, the SDK looks at it */
+  /* unused npads still need a sampling number, the SDK looks at it. No2..No8 are players 2-8 when they have a
+     controller (g_pad_players, filled by the Windows backend) */
   u8 z[0x28]; memset(z,0,sizeof z); memcpy(z,&g_samp,8);
+  u32 players=__atomic_load_n(&g_pad_players,__ATOMIC_RELAXED);
   for(int i=1;i<10;i++){ if(i==8) continue; u8* e=b+HO_HidSharedMemory_npad+i*HS_HidNpadSharedMemoryEntry;
-    lifo_push(e+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,z,0x28,g_samp); }
+    int on= i<WIN_PAD_PLAYERS && (players>>i&1);
+    if(i<WIN_PAD_PLAYERS && on!=(int)(g_npad_on>>i&1)){
+      g_npad_on^=1u<<i; extra_setup(b,i,on);
+      LOG("hid: controller %d %s\n",i+1,on? "connected (player's own controller)" : "disconnected"); }
+    if(on){ u8 sp[0x28]; pad_common_state(&g_pad_player[i],sp);
+      lifo_push(e+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,sp,0x28,g_samp);
+      lifo_push(e+HO_HidNpadInternalState_joy_dual_lifo,HS_HidNpadCommonStateAtomicStorage,sp,0x28,g_samp); }
+    else { lifo_push(e+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,z,0x28,g_samp);
+      if(i<WIN_PAD_PLAYERS) lifo_push(e+HO_HidNpadInternalState_joy_dual_lifo,HS_HidNpadCommonStateAtomicStorage,z,0x28,g_samp); } }
   if(g_no1_style&((1u<<3)|(1u<<4))){ /* single Joy-Con: its own button LIFO */
     int right=(g_no1_style>>4)&1; u8 sj[0x28]; memcpy(sj,st,sizeof sj); i32 z4[4]={0,0,0,0};
     i32 x=g_pad.lx, y=g_pad.ly; u64 jb=btn&~(0xFull|(0xFull<<12)|(0xFFull<<16));
@@ -104,6 +137,10 @@ void hid_update(void){
   lifo_push(e0+HO_HidNpadInternalState_full_key_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp);
   lifo_push(e0+HO_HidNpadInternalState_joy_dual_left_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp);
   lifo_push(e0+HO_HidNpadInternalState_joy_dual_right_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp);
+  for(int i=1;i<WIN_PAD_PLAYERS;i++) if(g_npad_on>>i&1){ u8* e=b+HO_HidSharedMemory_npad+i*HS_HidNpadSharedMemoryEntry;   /* players 2-8: at rest */
+    lifo_push(e+HO_HidNpadInternalState_full_key_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp);
+    lifo_push(e+HO_HidNpadInternalState_joy_dual_left_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp);
+    lifo_push(e+HO_HidNpadInternalState_joy_dual_right_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp); }
   if(!(g_no1_style&((1u<<3)|(1u<<4)))) lifo_push(eh+HO_HidNpadInternalState_handheld_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp);   /* one entry per sample: single mode pushes the moving one below */
   if(g_no1_style&((1u<<3)|(1u<<4))){
     u64 now=plat_ns(); float dt= g_mo_t? (float)((double)(now-g_mo_t)/1e9) : 1.f/60.f; g_mo_t=now; if(dt<1e-4f) dt=1e-4f; if(dt>.1f) dt=.1f;
@@ -201,7 +238,8 @@ static void no1_setup(void){ if(!g_hid_shm) return; u8* b=kshmem_ptr(g_hid_shm);
     u32 single=1; memcpy(b+HO_HidSharedMemory_npad+HO_HidNpadInternalState_joy_assignment_mode,&single,4); }
   else if((g_style_supported&1) || !(g_style_supported&(1u<<2))){ npad_setup(b,0,1u<<0,1u<<0); g_no1_style=1; }   /* FullKey, device: Pro Controller */
   else { npad_setup(b,0,1u<<2,(1u<<4)|(1u<<5)); g_no1_style=1u<<2; }                                              /* JoyDual, devices: left + right Joy-Con */
-  if(g_style_ev[0]) kevent_signal(g_style_ev[0]); }
+  if(g_style_ev[0]) kevent_signal(g_style_ev[0]);
+  for(int i=1;i<WIN_PAD_PLAYERS;i++) if(g_npad_on>>i&1) extra_setup(b,i,1); }   /* players 2-8 follow the supported styles */
 
 int hid_get_single(void){ return g_single; }
 void hid_set_single(int on){
