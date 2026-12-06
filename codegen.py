@@ -10,6 +10,7 @@ codegen: analysis -> C.
 """
 import array, bisect, sys
 import a64
+import nxloader
 from a64 import lit, TABLE
 
 UNCOND = ('b', 'br', 'ret', 'brk')
@@ -40,6 +41,8 @@ class Program:
             o = m.text[0]; n = m.text[1] // 4
             m._words = array.array('I', bytes(m.image[o:o + n * 4]))
             if sys.byteorder != 'little': m._words.byteswap()
+            m._tune = {m.base + o: c for o, c in nxloader.tune_sites(m).items()} if hasattr(m, 'build_id') else {}
+            if m._tune: print('%s: %d live settings in the code' % (m.name, len(m._tune)))
         # keep only control flow per instruction (1 byte state each); storing the C for everything
         # doesn't fit in RAM for ~100 MB of code
         self.cf = {}              # addr -> (w, branch tuple or None)
@@ -69,6 +72,9 @@ class Program:
             res = a64.emit_static(w, a)
         except Exception as e:
             raise RuntimeError('error translating %08X at %X: %s' % (w, a, e))
+        t = m._tune.get(a)
+        if t is not None:   # nxloader TUNE_SITES: '+C' runs C before the instruction, otherwise C replaces it
+            res = (t[1:] + ' ' + res) if t.startswith('+') and isinstance(res, str) else t
         return (w, res)
 
     def decode_cf(self, a):

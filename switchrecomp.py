@@ -31,7 +31,7 @@ import nxloader, codegen
 RT = os.path.join(HERE, 'runtime')
 RUNTIME_SRC = ['plat', 'mem', 'kernel', 'ipc', 'svc_core', 'audio', 'svc_hid', 'svc_fs', 'svc_vi', 'nvdrv', 'svc_ns2', 'sm86', 'gpu', 'gpu_engines',
                'gpu_3d', 'loader', 'main', 'nvn_hook', 'nvn_glue', 'lan']
-ABI = 1
+ABI = 2   # 2: RtAPI.tune (live settings in the code)
 MAC = sys.platform == 'darwin'   # macOS builds only for itself: no cross target
 # portable compilers next to us: tcc\, the GCC package (gcc\), w64devkit
 CC_DIRS = [os.path.join(HERE, *d) for d in (('tcc',), ('tools', 'tcc'), ('gcc', 'bin'), ('gcc', 'Library', 'bin'),

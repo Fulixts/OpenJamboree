@@ -3810,7 +3810,10 @@ static void screen_quad(GLuint tex, const float* xf, int tw, int th){
   glBindTexture(GL_TEXTURE_2D,tex); glTexParameteri(GL_TEXTURE_2D,0x8A48,0x8A4A);   /* TEXTURE_SRGB_DECODE = SKIP_DECODE */
   glColorMaski(0,1,1,1,1);
   glViewport(0,0,ww,wh); glClearColor(0,0,0,1); glClear(GL_COLOR_BUFFER_BIT);
-  int dw=ww, dh=ww*th/(tw?tw:1); if(dh>wh){ dh=wh; dw=wh*tw/(th?th:1); }
+  /* aspect_ratio (main.c): the game's 16:9 image, drawn with a wider camera, is stretched to the chosen shape */
+  extern float swr_aspect_frame(int ww, int wh); float ar=swr_aspect_frame(ww,wh);
+  if(ar<=0 || !th || fabsf((float)tw/th-16.0f/9.0f)>0.02f) ar= th? (float)tw/th : 16.0f/9.0f;
+  int dw=ww, dh=(int)(ww/ar+0.5f); if(dh>wh){ dh=wh; dw=(int)(wh*ar+0.5f); }
   glViewport((ww-dw)/2,(wh-dh)/2,dw,dh);
   glUseProgram(g_blit_prog); g_pipe_on=0; glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,tex); glBindSampler(0,0);
   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);

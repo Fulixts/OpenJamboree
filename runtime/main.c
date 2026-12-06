@@ -14,6 +14,7 @@ const char* g_runtime_version=SWR_RUNTIME_VERSION;
 #include "audio.h"
 #include <sys/stat.h>
 #include <time.h>
+#include <math.h>
 static int g_opt_null_trap;   /* null_trap= in the ini */
 
 const SwrModule* g_mod;
@@ -205,7 +206,51 @@ static void rt_sev(void){}
 
 static void rt_wfe(CPU* c){ (void)c; plat_yield(); }
 
-const RtAPI g_rtapi={swr_svc,rt_undef,rt_note_hint,rt_ticks,rt_brk,rt_fpcr,rt_sev,rt_wfe};
+/* values the recompiled code reads or fills in (nxloader TUNE_SITES): [0] aspect ratio (float bits, tagged, see
+   swr_aspect_frame), [2..3] address of the HUD camera */
+volatile u32 g_swr_tune[32]={0x3FE38E3Au};
+/* aspect_ratio= / Esc menu: 0 = follow the window. The game draws its usual 16:9 image with a wider camera (the tune sites
+   above) and the image is stretched to this shape when it's shown, like the emulator mod with "stretch to window".
+   swr_aspect_frame() runs at every present and returns the shape to show (0 = the image's own) */
+float g_opt_aspect=16.0f/9.0f; int g_opt_wide_hud=1;
+/* The HUD and menus are drawn with one orthographic camera the game makes at boot (address in tune[2..3], see
+   nxloader TUNE_SITES): +-960 x +-540 for its 1920x1080 layouts. Widening it to +-h makes the 16:9 image hold a
+   wider 2D space, so after the stretch to the aspect ratio the HUD has its own shape, centred. Camera (same class as
+   the 3D ones): projection +192, inverse +256 and +384 (4x4 each), view x projection +320, left/right/bottom/top
+   +448..+460, aspect +472, kind +480 (3 = orthographic). Only values that are the current half-width (or its
+   inverse) are changed, and only while the camera still looks like that, so anything unexpected is left alone. */
+static void swr_hud_camera(float h){
+  u64 ga=(u64)g_swr_tune[2]|(u64)g_swr_tune[3]<<32;
+  if(!ga || !g_mem) return;
+  volatile float* f=(volatile float*)(g_mem+ga); volatile u32* u=(volatile u32*)(g_mem+ga);
+  float m=f[48];   /* projection x scale = 1/half-width (read from it, not the rect, so a half-written camera is caught) */
+  if(!(m>0) || u[120]!=3 || f[112]!=-f[113] || f[114]!=-540.0f || f[115]!=540.0f) return;
+  float r=1.0f/m;
+  if(r<500.0f || r>2400.0f || (fabsf(r-h)<0.01f && fabsf(f[113]-h)<0.01f)) return;
+  for(int i=48;i<112;i++){ float v=f[i], a=fabsf(v); if(a==0) continue;
+    if(fabsf(a/r-1.0f)<1e-4f) f[i]= v<0? -h : h;
+    else if(fabsf(a*r-1.0f)<1e-4f) f[i]= v<0? -1.0f/h : 1.0f/h; }
+  f[112]=-h; f[113]=h; f[118]=h/540.0f;
+  LOG("HUD camera: %g -> %g wide\n",2*r,2*h); }
+void swr_aspect_ini(const char* v){
+  int a=0, b=0; float f=0;
+  if(!strcmp(v,"window") || !strcmp(v,"0")) f=0;
+  else if(sscanf(v,"%d:%d",&a,&b)==2 && a>0 && b>0) f=(float)a/b;
+  else { f=(float)atof(v); if(f<=0) f=16.0f/9.0f; }
+  if(f && f<1.25f) f=1.25f;
+  if(f>4) f=4;
+  g_opt_aspect=f; }
+float swr_aspect_frame(int ww, int wh){
+  float ar= g_opt_aspect>0? g_opt_aspect : (ww>0 && wh>0? (float)ww/wh : 16.0f/9.0f);
+  if(ar<1.25f) ar=1.25f;
+  if(ar>4) ar=4;
+  int native= ar>1.7728f && ar<1.7828f;
+  u32 bits; memcpy(&bits,&ar,4);
+  if(native) bits=0x3FE38E39u;
+  g_swr_tune[0]= (bits&~3u)|2u;   /* tag (under 1e-7 off): cameras built from it get rebuilt when it changes (nxloader) */
+  swr_hud_camera(native || !g_opt_wide_hud? 960.0f : 540.0f*ar);
+  return native? 0 : ar; }
+const RtAPI g_rtapi={swr_svc,rt_undef,rt_note_hint,rt_ticks,rt_brk,rt_fpcr,rt_sev,rt_wfe,g_swr_tune};
 
 /* ============================================================ system errors */
 void crash_report(void* host_pc, void* fault, int sig){
@@ -280,6 +325,8 @@ static void ini_apply(const char* k, const char* v){
     else if(!strcmp(k,"crash_dump")) g_opt_crash_dump=atoi(v)!=0;
     else if(!strcmp(k,"anisotropic_filtering")){ int a=atoi(v); g_opt_aniso= a>=16? 16 : a>=8? 8 : a>=4? 4 : a>=2? 2 : 0; }
     else if(!strcmp(k,"show_fps")) g_opt_show_fps=atoi(v)!=0;
+    else if(!strcmp(k,"aspect_ratio")){ swr_aspect_ini(v); swr_aspect_frame(0,0); }   /* before the game reads it */
+    else if(!strcmp(k,"wide_hud")){ g_opt_wide_hud=atoi(v)!=0; swr_aspect_frame(0,0); }
     else if(!strcmp(k,"fps_target")){ /* 30/20: draw every 2nd/3rd frame at normal game speed, 120: frame generation x2 */
       extern int g_opt_frame_skip; extern void lsfg_ini(const char*, const char*); int t=atoi(v);
       g_opt_frame_skip= t==30? 1 : t==20? 2 : 0;
@@ -365,6 +412,8 @@ static const IniOpt INI_GRAPHICS[]={
   {"shadows","1","0 = disable shadow maps (more FPS)"},
   {"anisotropic_filtering","0","Texture sharpness at an angle: 0 = the game's own setting, 2 / 4 / 8 / 16 = force that level"},
   {"show_fps","0","1 = FPS counter in the top-left corner"},
+  {"aspect_ratio","16:9","Picture shape: 16:9 (the console's), 16:10, 21:9, 32:9 or window (fills the window). Wider shows more\n;   of the scene at the sides (Esc menu > Graphics)"},
+  {"wide_hud","1","With a wide aspect_ratio: 1 = HUD and menus at their normal shape, centred, 0 = stretched to the screen (Esc menu > Graphics)"},
   {NULL,NULL,NULL}};
 
 static const IniOpt INI_PERF[]={
@@ -763,7 +812,7 @@ int swr_main(int argc, char** argv){
     } else WARN("fast-forward: SWR_SPEED requires the OpenGL renderer; using 1x\n");
   } else if(speed_option && strcmp(speed_option,"1")) WARN("fast-forward: SWR_SPEED must be 1, 2, or 4; using 1x\n");
   if(load_code()) fatal("Could not load the game's recompiled code.");
-  if(g_mod->abi!=1) fatal("The recompiled code is from another SwitchRecomp version.");
+  if(g_mod->abi!=2) fatal("The recompiled code is from another SwitchRecomp version.");
   g_title_id=g_mod->title_id;
   resolve_dump();
   { /* npdm MMU flags: bits 1-3 = address space type, 1 = the old 36-bit one */
