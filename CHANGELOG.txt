@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: a party started from a plaza PC group no longer freezes after "Open End" (the server never showed the
+  others that the owner had closed the room). Bug 40.
 - Fork: a friend who joins a plaza PC group now stays in it (the host published its group as not public, so the
   joining game left half a second later). Bug 40.
 - Fork: the online backtrace diagnostic checks guest memory before reading stack frames and the join result. Bug 40.

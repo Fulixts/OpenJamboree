@@ -523,6 +523,12 @@ static void gd_put(const char* nm, const u8* f, size_t fn){   /* lock held */
   if(!d){ d=calloc(1,sizeof *d); snprintf(d->name,sizeof d->name,"%s",nm); d->ct=now; d->cn=ns; d->next=g_gd; g_gd=d; }
   free(d->f); d->f=malloc(fn+1); memcpy(d->f,f,fn); d->fn=fn; d->ut=now; d->un=ns;
   (void)isnew; gd_changed(nm); }
+static void gd_merge(const char* nm, const u8* f, size_t fn){   /* lock held: f's fields over the document's */
+  GDoc* d=gd_find(nm); PB nf={0}; size_t a=0; const u8* kv; size_t kn;
+  while(d && pb_next(d->f,d->fn,1,&a,&kv,&kn)){ char key[64]; pb_getstr(kv,kn,1,key,sizeof key); size_t b=0; const u8* kv2; size_t kn2; int dup=0;
+    while(pb_next(f,fn,1,&b,&kv2,&kn2)){ char k2[64]; pb_getstr(kv2,kn2,1,k2,sizeof k2); if(!strcmp(k2,key)) dup=1; }
+    if(!dup) pb_bytes(&nf,1,kv,kn); }
+  pb_need(&nf,fn); memcpy(nf.p+nf.n,f,fn); nf.n+=fn; gd_put(nm,nf.p? nf.p : (const u8*)"",nf.n); free(nf.p); }
 static void gd_del(const char* nm){
   for(GDoc** pp=&g_gd;*pp;pp=&(*pp)->next) if(!strcmp((*pp)->name,nm)){ GDoc* d=*pp; *pp=d->next; gd_changed(nm); free(d->f); free(d); return; } }
 static void gs_room_docs(const Session* s){
@@ -655,12 +661,8 @@ static int gamesync(const char* m, const u8* q, size_t n, PB* out){
       if(upd || mrg){ if(upd) pb_get(op,on,1,&r,&rn,NULL);
         if(pb_get(r,rn,1,&doc,&dn,NULL)){ const u8* f; size_t fn; pb_getstr(doc,dn,1,nm,sizeof nm);
           if(!pb_get(doc,dn,2,&f,&fn,NULL)){ f=(const u8*)""; fn=0; }
-          if(mrg){ GDoc* d=gd_find(nm); PB nf={0}; size_t a=0; const u8* kv; size_t kn;
-            while(d && pb_next(d->f,d->fn,1,&a,&kv,&kn)){ char key[64]; pb_getstr(kv,kn,1,key,sizeof key); size_t b=0; const u8* kv2; size_t kn2; int dup=0;
-              while(pb_next(f,fn,1,&b,&kv2,&kn2)){ char k2[64]; pb_getstr(kv2,kn2,1,k2,sizeof k2); if(!strcmp(k2,key)) dup=1; }
-              if(!dup) pb_bytes(&nf,1,kv,kn); }
-            pb_need(&nf,fn); memcpy(nf.p+nf.n,f,fn); nf.n+=fn; gd_put(nm,nf.p? nf.p : (const u8*)"",nf.n); free(nf.p); }
-          else gd_put(nm,f,fn);
+          if(mrg) gd_merge(nm,f,fn); else gd_put(nm,f,fn);
+          if(!strcmp(nm,"docs/__gs/m")) gd_merge("docs/__gs/s",f,fn);   /* the owner's change (cp, ip, prp) is what the others read in the room's state */
           { char fs[2600]; fields_str(f,fn,fs,sizeof fs); LOG("online: gamesync %s %s by %s: %s\n",mrg? "merge" : "write",nm,*t_gs? t_gs : "?",fs); } }
         PB e={0}; pb_msg(&wr,1,&e); }
       else if(pb_get(op,on,lazy? 2 : 3,&r,&rn,NULL)){ pb_getstr(r,rn,1,nm,sizeof nm);
