@@ -78,9 +78,10 @@ failed:
    keeps that player while it stays connected; player 1 also has the keyboard. With multi_controller=0 every gamepad
    drives player 1 and the one used last counts (a Nintendo pad wins a tie), as before. */
 typedef struct { i32 sticks[4]; u64 buttons; } PadSample;
-typedef struct { SDL_Gamepad* pad; u32 id; int nintendo; PadSample previous; } WinPad;
+typedef struct { SDL_Gamepad* pad; u32 id; int nintendo; PadSample previous; u64 used; } WinPad;
 static WinPad pads[WIN_PAD_PLAYERS];
-static int active_pad=-1;
+static int active_pad=-1;   /* multi_controller=0: the pad that drives player 1. multi_controller=1: the pad whose
+                               layout the button icons show (bug 37) */
 
 static void scan_gamepads(void){
   int count=0;
@@ -137,7 +138,11 @@ static void pad_out(const WinPad* pad, int by_position, PadState* out, int* xbox
 }
 
 /* out[p]: player p+1's gamepad. Returns the players that have one (bit p), 0 without SDL3. multi=0 puts the active
-   gamepad in out[0]. *xbox_layout follows player 1's gamepad, for the button icons */
+   gamepad in out[0]. *xbox_layout is the layout of the gamepad used last, for the button icons.
+   The game draws every player's prompts from one shared icon font, so the icons can show only one layout at a time.
+   With one controller per player they follow the player who pressed something last: on the board that is the
+   player whose turn it is. They pass to another player only after the one who has them has been idle for a second,
+   so players pressing at the same time (minigames) don't make the icon sheet flip back and forth (bug 37). */
 u32 win_gamepads_poll(int by_position, int multi, PadState out[WIN_PAD_PLAYERS], int* xbox_layout){
   if(!sdl.pump) return 0;
   sdl.pump();
@@ -152,14 +157,22 @@ u32 win_gamepads_poll(int by_position, int multi, PadState out[WIN_PAD_PLAYERS],
   u64 now=plat_ns();
   if(now>=next_scan){ scan_gamepads(); next_scan=now+500000000ull; }
   if(multi){
-    u32 mask=0;
-    *xbox_layout=!by_position;
+    u32 mask=0; int pressed=-1;
     for(int i=0;i<WIN_PAD_PLAYERS;i++) if(pads[i].pad){
-      pads[i].previous=gamepad_sample(pads[i].pad);
+      PadSample sample=gamepad_sample(pads[i].pad);
+      if(gamepad_activity(&sample,&pads[i].previous)){ pads[i].used=now; if(pressed<0) pressed=i; }
+      pads[i].previous=sample;
       int layout; pad_out(&pads[i],by_position,&out[i],&layout);
-      if(!i) *xbox_layout=layout;
       mask|=1u<<i;
     }
+    int icons=active_pad;
+    if(icons<0 || !pads[icons].pad) icons=-1;
+    if(pressed>=0 && (icons<0 || now-pads[icons].used>=1000000000ull)) icons=pressed;
+    if(icons<0) for(int i=0;i<WIN_PAD_PLAYERS && icons<0;i++) if(pads[i].pad) icons=i;
+    if(icons!=active_pad && icons>=0){ static int said;
+      if(said<sw2_cap(64)){ said++; LOG("input: button icons follow player %d (%s layout)\n",icons+1,pads[icons].nintendo? "Nintendo" : "Xbox"); } }
+    active_pad=icons;
+    *xbox_layout= icons>=0? !by_position && !pads[icons].nintendo : !by_position;
     return mask;
   }
   int first=-1, used=-1;
