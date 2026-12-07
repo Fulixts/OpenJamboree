@@ -912,6 +912,7 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 | `SWR_VA_CHECK=1` / `=0` | check the bound vertex and index buffers before every draw (default: the first 20000 outside NVIDIA) |
 | `SWR_GL_DEBUG=0` | turns off logging the video driver's own error and warning messages (on by default; the crash report shows the last one) |
 | `SWR_CRASH_TEST=driver` | crashes inside the video driver on purpose, to check the crash report names it |
+| `SWR_TEST_VRAM_FREE_MB=<MB>` | tests: pretend the graphics card reports this many MB of free video memory (needs `NVX_gpu_memory_info` or `ATI_meminfo`), so the video memory guard caps `resolution=` above 1 to what would fit; checked once a second |
 | `SWR_TEST_FPS_DUMP=1` | with `show_fps=1`, writes the window's top-left corner to `captures/fps_overlay.ppm` |
 | `SWR_DRAW_SYNC=1` (with `SWR_NO_GLQ=1`) | `glFinish` after every draw, logs each draw and the slow ones |
 | `SWR_CMP_LOG=1` | logs shader worker jobs. `try binary` is a cache attempt. Completion labels distinguish binary loads from source compiles |
