@@ -121,6 +121,12 @@ host and a friend on Linux played a whole party over ZeroTier.
 Problems: send the host `games/SuperMarioPartyJamboree.log` and `SuperMarioPartyJamboree.prev.log` (the run before)
 from the PC that had them.
 
+## Reporting a problem
+
+Something wrong with the Recomp Launcher (Easy Setup, update, launch) or the game? Open an issue with the
+**Recomp Launcher problem** form: https://github.com/Fulixts/OpenJamboree/issues/new/choose. Never attach
+`prod.keys`, `.nsp` or game files.
+
 ## Never commit or share
 
 The `.gitignore` blocks these, but check `git status` before every push:
