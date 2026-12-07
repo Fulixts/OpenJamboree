@@ -3,6 +3,7 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- GitHub: Issues are open, with a "Recomp Launcher problem" form (system, versions, step, error, logs).
 - Recomp Launcher: an update now runs the setup step again, so the new runtime and menu really arrive (before,
   only uninstalling and installing again did). Bug 45.
 - Esc menu: everything from upstream's F1 panel: texture filtering, FPS limit 30/60/90/120/unlimited, FPS counter,

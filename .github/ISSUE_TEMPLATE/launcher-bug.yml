@@ -1,0 +1,53 @@
+name: Recomp Launcher problem
+description: Easy Setup, install, update or launch through the Recomp Launcher failed or did something wrong.
+title: "[Launcher] "
+labels: ["launcher", "bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Never attach `prod.keys`, `.nsp` files, game files or anything extracted from them**:
+        this is a public repo and they will be deleted.
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, Linux, macOS]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: OpenJamboree version shown in the launcher, and the Recomp Launcher's own version.
+      placeholder: "OpenJamboree v0.4.0, Recomp Launcher 1.2.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where did it go wrong?
+      options:
+        - Easy Setup (picking the .nsp files / prod.keys)
+        - Unpacking or building the game
+        - Updating to a new version
+        - Starting the game
+        - In game (after it started)
+        - Online play
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Paste the exact error message.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and screenshots
+      description: |
+        Drag in a screenshot of the error. If the game started, also attach `games/SuperMarioPartyJamboree.log`
+        and `SuperMarioPartyJamboree.prev.log` (the run before) from the install folder.
