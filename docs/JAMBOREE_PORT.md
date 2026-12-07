@@ -583,6 +583,24 @@ programs from the runtime cache.
   boot, the first Conectar after the switch was accepted (`internet request accepted` 0.2 s after `nifm reports a
   connection`). A boot with `online=1` from the start still reached the title at 60 FPS.
 
+### Bug 41: an update that only changed the runtime kept the old runtime, so v0.3.10 still froze on Linux (fixed)
+
+- **Evidence** (2026-12-06, v0.3.10 from the Recomp Launcher on Linux, Wolf container): the same black screen as bug 37
+  (`frames=0, GPU submits=1`, thread 89 `looping on SleepThread`). `runtime/plat.c` in the install had #19's fix, but
+  `bin/runtime_linux_x11` and `games/SuperMarioPartyJamboree` (same md5) were from 18:30 / 18:46, before the update
+  landed at 19:15. The Linux package ships the runtime sources, not the binary; `games/openjamboree_build.json` had
+  `"build": 4`.
+- **Cause.** `launcher/prepare.py` returns "Already built" when the NSPs and `BUILD_VERSION` are unchanged, and #19
+  changed the runtime without a bump, so the launcher never rebuilt it. Any release that forgets the bump does the same
+  on every OS.
+- **Fix.** The marker also keeps `runtime`, a hash of the runtime's C/C++ sources (`.c .h .cpp .hpp .inc`; the `.a`
+  libraries `setup.py` builds into `runtime/` are left out, they appear after the check). A different hash runs the
+  build again: `--build-runtime` and the game link, whose objects are reused when the game code did not change.
+  Installs with an older marker (no `runtime`) rebuild once.
+- **Checked** (2026-12-06): the hash is the same on a git checkout and on the installed v0.3.10 package on Linux, and
+  differs from v0.3.9's. The owner's runtime was rebuilt by hand from the v0.3.10 sources. Not checked: a full launcher
+  update run.
+
 ### Bug 40: a group made at the plaza PC never showed for a friend, and the joiner left it right away (fixed)
 
 - **Evidence** (2026-12-05, two copies on one PC, A hosting with `online_host=` empty, B with `online_host=` this PC's

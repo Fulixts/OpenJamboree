@@ -49,6 +49,19 @@ def stamp(*paths):
     return [[os.path.basename(p), os.path.getsize(p), int(os.path.getmtime(p))] for p in paths]
 
 
+def runtime_stamp():
+    """hash of the runtime's C sources: a release that only changes the runtime (no BUILD_VERSION bump) still rebuilds it.
+    Sources only: setup.py builds libraries (.a) into runtime/ after this runs, which would change the hash every time"""
+    h = hashlib.sha256()
+    for d, dirs, files in sorted(os.walk(os.path.join(HERE, 'runtime'))):
+        dirs.sort()
+        for f in sorted(f for f in files if f.endswith(('.c', '.h', '.cpp', '.hpp', '.inc'))):
+            p = os.path.join(d, f)
+            h.update(os.path.relpath(p, HERE).replace(os.sep, '/').encode() + b'\0')
+            with open(p, 'rb') as fh: h.update(hashlib.sha256(fh.read()).digest())
+    return h.hexdigest()
+
+
 def nsp_extract_path():
     """the release's extractor (tools/nsp_extract.exe on Windows, tools/nsp_extract/out/nsp_extract elsewhere, since
     tools/nsp_extract is its source folder), or one built in a source checkout; None if there is none (CI checks this)"""
@@ -111,6 +124,7 @@ def main():
     games = os.path.join(HERE, 'games')
     marker = os.path.join(games, 'openjamboree_build.json')
     inputs = stamp(a.base, a.update)
+    runtime = runtime_stamp()
     built = [os.path.join(games, f) for f in ((GAME + '.exe', GAME + '_code.dll') if os.name == 'nt' else (GAME, GAME + ('_code.dylib' if sys.platform == 'darwin' else '_code.so')))]
     main_bin = os.path.join(dump, 'exefs', 'main')
 
@@ -123,7 +137,8 @@ def main():
     if os.path.isfile(marker):
         try: old = json.load(open(marker))
         except ValueError: old = {}
-    if (old.get('inputs') == inputs and old.get('build') == BUILD_VERSION and os.path.isfile(main_bin)
+    if (old.get('inputs') == inputs and old.get('build') == BUILD_VERSION and old.get('runtime') == runtime
+            and os.path.isfile(main_bin)
             and all(os.path.isfile(f) for f in built)):
         progress(1.0, 'Already built'); return
     if os.path.isfile(marker): os.remove(marker)
@@ -167,7 +182,7 @@ def main():
         trim_intro.trim(movie, short, 60)
 
     tmp = marker + '.tmp'
-    with open(tmp, 'w') as f: json.dump({'inputs': inputs, 'main_sha256': h, 'version': ver, 'build': BUILD_VERSION}, f, indent=1)
+    with open(tmp, 'w') as f: json.dump({'inputs': inputs, 'main_sha256': h, 'version': ver, 'build': BUILD_VERSION, 'runtime': runtime}, f, indent=1)
     os.replace(tmp, marker)
     progress(1.0, 'Ready')
 
