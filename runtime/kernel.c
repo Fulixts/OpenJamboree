@@ -1108,6 +1108,7 @@ static void swr_svc_(CPU* c, u32 imm){
       u64 room=b.addr+b.size-a; int lim= room<200? (int)room : 200;
       const char* p=(const char*)GP(a); int n=0; while(n<lim && p[n]>=32 && p[n]<127) n++;
       if(n>=4 && (n==200 || (n<lim && p[n]==0))) WARN("  x%d -> \"%.*s\"\n",r,n,p); }
+    { extern char g_romfs_problem[]; if(g_romfs_problem[0]) fatal("The game stopped.\n\n%s",g_romfs_problem); }
     fatal("The game stopped (svcBreak). See the .log for details.");
     return; }
   case 0x27: { u64 n=x[1]; if(n>4096) n=4096; char buf[4100]; memcpy(buf,GP(x[0]),n); buf[n]=0; LOG("[game] %s%s",buf,(n&&buf[n-1]=='\n')?"":"\n"); x[0]=0; return; }

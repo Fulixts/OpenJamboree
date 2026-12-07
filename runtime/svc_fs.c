@@ -121,15 +121,36 @@ static void romfs_build(const char* dir){
   LOG("RomFS: %d folders, %d files, %.1f MB\n",ndn,nfn,(double)rtotal/1048576.0);
 }
 
+/* a romfs folder that is only part of the game's data (a wrong folder picked, a half unpacked package): the game
+   then reads its tables, misses a file it needs and stops itself (SetTerminateResult + svcBreak) with nothing that
+   says why (issue #32). for the games we know, check the top-level entries every copy has and keep a message for
+   the svcBreak / startup report. empty when the data looks complete or the game is unknown */
+char g_romfs_problem[1024];
+static void romfs_check(const char* dir){
+  static const struct { u64 title; const char* need[6]; } known[]={
+    { 0x0100965017338000ull, { "Archive", "movie", "nro", "stream", "boot.nbinit", "ac.nx.archiveconfig" } },   /* Super Mario Party Jamboree */
+  };
+  for(size_t i=0;i<sizeof known/sizeof known[0];i++){ if(known[i].title!=g_title_id) continue;
+    char miss[400]=""; int nm=0;
+    for(int j=0;j<6 && known[i].need[j];j++){ char q[1300]; snprintf(q,sizeof q,"%s/%s",dir,known[i].need[j]);
+      if(plat_is_dir(q) || plat_file_size(q)) continue;
+      size_t L=strlen(miss); snprintf(miss+L,sizeof miss-L,"%s%s",nm? ", " : "",known[i].need[j]); nm++; }
+    if(!nm) return;
+    snprintf(g_romfs_problem,sizeof g_romfs_problem,
+      "The game's data (romfs) is incomplete: %d folders and %d files were found in\n%s\nbut %s %s missing.\n\n"
+      "Set the game up again from your dump with the OpenJamboree start screen, or unpack the whole romfs again.",
+      ndn,nfn,dir,miss,nm>1? "are" : "is");
+    WARN("RomFS: %s\n",g_romfs_problem); return; } }
+
 void romfs_init(void){
   pm_init(&g_romlock);
   layers_init();
   char p[1200];
-  if(g_romfs_dir_override[0] && plat_is_dir(g_romfs_dir_override)){ LOG("RomFS: %s\n",g_romfs_dir_override); romfs_build(g_romfs_dir_override); return; }
+  if(g_romfs_dir_override[0] && plat_is_dir(g_romfs_dir_override)){ LOG("RomFS: %s\n",g_romfs_dir_override); romfs_build(g_romfs_dir_override); romfs_check(g_romfs_dir_override); return; }
   snprintf(p,sizeof p,"%sromfs.bin",g_dumpdir); rraw=fopen(p,"rb");
   if(rraw){ rtotal=plat_file_size(p); LOG("RomFS: image %s (%.1f MB)\n",p,(double)rtotal/1048576.0); return; }
   snprintf(p,sizeof p,"%sromfs",g_dumpdir);
-  if(plat_is_dir(p)){ LOG("RomFS: folder %s\n",p); romfs_build(p); return; }
+  if(plat_is_dir(p)){ LOG("RomFS: folder %s\n",p); romfs_build(p); romfs_check(p); return; }
   LOG("RomFS: none (folder %s)\n",p);
   char q[1200]; snprintf(q,sizeof q,"%sexefs/main.nro",g_dumpdir);
   if(!plat_file_size(q)){

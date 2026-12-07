@@ -13,6 +13,7 @@
 
 int g_gl=0;                     /* active renderer */
 static int g_gl_ready;
+static int g_mem_ext;   /* free video memory query: 1 NVX_gpu_memory_info, 2 ATI_meminfo, 0 none */
 #include "glq.h"
 
 /* GL calls in this file go through glq when it's on */
@@ -278,6 +279,23 @@ static void gl_level_dims(GLenum target, GLuint id, int level, u32* w, u32* h, u
   if(target==GL_TEXTURE_3D || target==GL_TEXTURE_2D_ARRAY || target==GL_TEXTURE_CUBE_MAP_ARRAY) glGetTexLevelParameteriv(q,level,GL_TEXTURE_DEPTH,&D);
   *w= W>0? (u32)W : 0; *h= H>0? (u32)H : 0; *d= D>0? (u32)D : 1; }
 
+/* the first n bytes of the buffer bound to target, into dst (docs/JAMBOREE_PORT.md, bug 34). The AMD Windows driver
+   (RX 9070, RX 7800 XT, Adrenalin 26.11.2) crashed inside glGetBufferSubData on the first compute readback, reading
+   address 0x1001b. Outside NVIDIA the buffer is mapped for reading and copied instead (glMapBufferRange), and
+   glGetBufferSubData is only the fallback if the map fails. SWR_GL_READBACK=map or =get picks one on any card */
+static void gl_buf_read(GLenum target, size_t n, void* dst){
+  static int mode=-1; static PFNGLMAPBUFFERRANGEPROC map; static PFNGLUNMAPBUFFERPROC unmap;
+  if(mode<0){ const char* e=getenv("SWR_GL_READBACK"); const char* v=(const char*)glGetString(GL_VENDOR);
+    map=(PFNGLMAPBUFFERRANGEPROC)backend_gl_proc("glMapBufferRange"); unmap=(PFNGLUNMAPBUFFERPROC)backend_gl_proc("glUnmapBuffer");
+    mode= e? !strcmp(e,"map") : !(v && strstr(v,"NVIDIA"));
+    if(mode && (!map || !unmap)) mode=0;
+    LOG("gpu: buffers are read back with %s%s\n",mode? "glMapBufferRange" : "glGetBufferSubData",e? " (SWR_GL_READBACK)" : ""); }
+  if(!n) return;
+  if(mode){ void* p=map(target,0,(GLsizeiptr)n,GL_MAP_READ_BIT);
+    if(p){ memcpy(dst,p,n); unmap(target); return; }
+    static int said; if(said++<4) LOG("gpu: mapping a buffer to read it back failed (%x), glGetBufferSubData instead\n",glGetError()); }
+  glGetBufferSubData(target,0,(GLsizeiptr)n,dst); }
+
 /* a texture level into client memory. the driver writes into a pack buffer (twice the size we expect, plus some),
    never into our memory: the AMD Windows driver wrote past the end of the client buffer even with glGetnTexImage's
    size (a 500x273 texture in MKW broke the heap). only the bytes we asked for are then copied out. returns 1 if read */
@@ -293,7 +311,7 @@ static int gl_teximage_n(GLenum tg, int level, GLenum fmt, GLenum type, size_t c
   while(glGetError()!=GL_NO_ERROR){}
   p(tg,level,fmt,type,(GLsizei)cap,(void*)0);
   int ok= glGetError()==GL_NO_ERROR;
-  if(ok) glGetBufferSubData(GL_PIXEL_PACK_BUFFER,0,(GLsizeiptr)cap,px);
+  if(ok) gl_buf_read(GL_PIXEL_PACK_BUFFER,cap,px);
   glBindBuffer(GL_PIXEL_PACK_BUFFER,0);
   if(getenv("SWR_TIC")){ u8* q=malloc(cap*2+(1u<<20)); size_t nz1=0,nz2=0,df=0; p(tg,level,fmt,type,(GLsizei)cap,q); GLenum e=glGetError();
     for(size_t k=0;k<cap;k++){ nz1+=((u8*)px)[k]!=0; nz2+=q[k]!=0; df+=((u8*)px)[k]!=q[k]; } LOG("TIC %x l%d fmt %x type %x cap %zu ok %d err %x nzpbo %zu nzcli %zu diff %zu\n",tg,level,fmt,type,cap,ok,e,nz1,nz2,df); free(q); }
@@ -1134,6 +1152,15 @@ static GLenum wrap(u32 m){ switch(m){ case 0: return GL_REPEAT; case 1: return G
 
 static short samp_ht[4096];
 
+/* anisotropic filtering (F1 settings panel, anisotropic_filtering= in the ini): 0 keeps the game's own level, 2-16 raises it
+   on mipmapped linear samplers. existing samplers are updated when it changes */
+static int g_aniso_cur, g_aniso_max=16;
+static void samp_aniso(GLuint s, const u32* tsc, int always){
+  u32 a=(tsc[0]>>20)&7, min=(tsc[1]>>4)&3, mip=(tsc[1]>>6)&3; float v= a? (float)(1<<a) : 1.0f;
+  if(g_aniso_cur>1 && min==2 && mip>=2 && !((tsc[0]>>9)&1) && (float)g_aniso_cur>v) v=(float)g_aniso_cur;
+  if(v>(float)g_aniso_max) v=(float)g_aniso_max;
+  if(always || v>1.0f) glSamplerParameterf(s,0x84FE,v); }
+
 static GLuint sampler_get(const u32* tsc){
   u32 hk=2166136261u; for(int i=0;i<8;i++){ hk^=tsc[i]; hk*=16777619u; } hk&=4095;
   for(u32 j=hk;;j=(j+1)&4095){ int e=samp_ht[j]; if(!e) break; if(!memcmp(samps[e-1].tsc,tsc,32)) return samps[e-1].id; }
@@ -1144,7 +1171,7 @@ static GLuint sampler_get(const u32* tsc){
   GLenum mf= min==2? (mip==3? GL_LINEAR_MIPMAP_LINEAR : mip==2? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR) : (mip==3? GL_NEAREST_MIPMAP_LINEAR : mip==2? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST);
   glSamplerParameteri(s,GL_TEXTURE_MIN_FILTER,mf);
   if((tsc[0]>>9)&1){ glSamplerParameteri(s,GL_TEXTURE_COMPARE_MODE,GL_COMPARE_REF_TO_TEXTURE); glSamplerParameteri(s,GL_TEXTURE_COMPARE_FUNC,GL_NEVER+((tsc[0]>>10)&7)); }
-  u32 aniso=(tsc[0]>>20)&7; if(aniso) glSamplerParameterf(s,0x84FE,(float)(1<<aniso));
+  samp_aniso(s,tsc,0);
   float minl=(float)(tsc[2]&0xFFF)/256.f, maxl=(float)((tsc[2]>>12)&0xFFF)/256.f; glSamplerParameterf(s,GL_TEXTURE_MIN_LOD,minl); glSamplerParameterf(s,GL_TEXTURE_MAX_LOD,maxl);
   i32 bias=(i32)((tsc[1]>>12)&0x1FFF); if(bias&0x1000) bias|=~0x1FFF; glSamplerParameterf(s,GL_TEXTURE_LOD_BIAS,(float)bias/256.f);
   float bc[4]; { u32 b4[4]; memcpy(b4,&tsc[4],16); if(b4[3]&0x80000000u){ b4[3]&=0x7FFFFFFFu; glSamplerParameteri(s,0x8A48,0x8A4A); } memcpy(bc,b4,16); } glSamplerParameterfv(s,GL_TEXTURE_BORDER_COLOR,bc);   /* tsc[7] bit 31 = skip sRGB decode */
@@ -2734,6 +2761,27 @@ static VbC* vbc[2048];
 static u64 g_vbc_bytes, g_vbc_n;   /* what the buffer cache holds (driver memory) */
 /* write-watch generation per 64K block; untouched ranges skip the reread/hash */
 static u32* g_cgen; static int g_ww=-1; static u64 st_ww_skip; static int g_va_inval;
+/* vertex input check (docs/JAMBOREE_PORT.md, bug 34): asks the driver which buffer is bound before each vertex
+   attribute and index draw is set up, so a draw can never read through an offset with no buffer behind it (the
+   driver then takes the offset for a memory address: the RX 9070 crash read 0x1001b). Each check waits for the GL
+   thread, so outside NVIDIA it runs for the first VA_CHECK_AUTO checks; SWR_VA_CHECK=1 always, =0 never */
+enum { VA_CHECK_AUTO=20000 };
+static int g_va_check=-1; static u32 g_va_checks, g_va_bad;
+static int va_check_on(void){
+  if(g_va_check<0){ const char* e=getenv("SWR_VA_CHECK"); const char* v=(const char*)glGetString(GL_VENDOR);
+    g_va_check= e? (atoi(e)? 2 : 0) : (v && !strstr(v,"NVIDIA"))? 1 : 0;
+    if(g_va_check) LOG("gpu: vertex input checks on (%s; SWR_VA_CHECK=0 turns them off)\n",g_va_check==2? "SWR_VA_CHECK=1" : "first draws, graphics card not NVIDIA"); }
+  if(g_va_check==1 && g_va_checks>=VA_CHECK_AUTO){ g_va_check=0; LOG("gpu: vertex input checks done (%u checks, %u fixed)\n",g_va_checks,g_va_bad); }
+  return g_va_check; }
+/* the buffer the driver has bound to target is want: if not, bind it and say so */
+static void va_check_bound(GLenum target, GLenum binding, GLuint want, const char* what, int i){
+  GLint got=-1; g_va_checks++; glGetIntegerv(binding,&got);
+  if((GLuint)got==want) return;
+  if(g_va_bad++<20) LOG("gpu: vertex input check: %s %d had buffer %d bound instead of %u, bound again\n",what,i,got,want);
+  glBindBuffer(target,want); }
+static void va_none(const char* what, int i, u64 start, u64 len){
+  static int said; if(said++<20) LOG("gpu: %s %d: no buffer could be made for %llx (+%llx), %s\n",what,i,(unsigned long long)start,(unsigned long long)len,
+    i>=0? "attribute off" : "draw skipped"); }
 static void ww_touch(u64 cpu);
 
 static void ww_mark(u64 off){ if(off<AS_SIZE) g_cgen[off>>16]=g_submit_epoch; }
@@ -3378,6 +3426,8 @@ void r3d_draw_gl(GpuChannel* ch, int indexed, u32 topology, u32 first, u32 count
     u64 len= lim>=start? lim-start+1 : 0; if(len>64u<<20) len=64u<<20;
     if(!len) { trace_note("  attr %d: buffer %u at %llx has no length (limit %llx), attribute off\n",i,buf,(unsigned long long)start,(unsigned long long)lim); VA_OFF(i); continue; }
     GLuint vbid=buf_cached(GL_ARRAY_BUFFER,start,len);
+    /* no buffer: never point an attribute at nothing (the driver would read the offset as an address) */
+    if(!vbid){ va_none("vertex attribute",i,start,len); VA_OFF(i); memset(va_key[i],0,sizeof va_key[i]); if(!va_const[i]){ glVertexAttrib4f(i,0,0,0,1); va_const[i]=1; } continue; }
     u32 cnt=attr_count(size), bits=attr_bits(size);
     GLenum gt; GLboolean norm= ty==1||ty==2;
     if(size==0x30) gt= ty==1? GL_INT_2_10_10_10_REV : GL_UNSIGNED_INT_2_10_10_10_REV;
@@ -3391,6 +3441,7 @@ void r3d_draw_gl(GpuChannel* ch, int indexed, u32 topology, u32 first, u32 count
     if(!(va_en&(1u<<i))){ glEnableVertexAttribArray(i); va_en|=1u<<i; }
     va_const[i]=0;
     if(memcmp(va_key[i],key,sizeof key)){ memcpy(va_key[i],key,sizeof key);
+      if(va_check_on()) va_check_bound(GL_ARRAY_BUFFER,GL_ARRAY_BUFFER_BINDING,vbid,"vertex attribute",i);
       if(ty==3||ty==4) glVertexAttribIPointer(i,cnt,gt,stride,(void*)(size_t)off);
       else glVertexAttribPointer(i,gcnt,gt,norm,stride,(void*)(size_t)off);
       glVertexAttribDivisor(i,div); }
@@ -3425,8 +3476,11 @@ void r3d_draw_gl(GpuChannel* ch, int indexed, u32 topology, u32 first, u32 count
       glBufferData(GL_ELEMENT_ARRAY_BUFFER,(GLsizeiptr)nq*24,idx,GL_STREAM_DRAW); free(idx);
       glDrawElementsInstancedBaseVertexBaseInstance(GL_TRIANGLES,nq*6,GL_UNSIGNED_INT,0,instances,(GLint)base_vertex,base_instance);
     } else {
-      buf_cached(GL_ELEMENT_ARRAY_BUFFER,ia+(u64)first*isz,(u64)count*isz);   /* just this draw's range */
-      glDrawElementsInstancedBaseVertexBaseInstance(mode,count,it,(void*)0,instances,(GLint)base_vertex,base_instance);
+      GLuint ib=buf_cached(GL_ELEMENT_ARRAY_BUFFER,ia+(u64)first*isz,(u64)count*isz);   /* just this draw's range */
+      if(!ib) va_none("index buffer",-1,ia,(u64)count*isz);   /* with no buffer the driver would read indices from address 0 */
+      else {
+        if(va_check_on()) va_check_bound(GL_ELEMENT_ARRAY_BUFFER,GL_ELEMENT_ARRAY_BUFFER_BINDING,ib,"index buffer",-1);
+        glDrawElementsInstancedBaseVertexBaseInstance(mode,count,it,(void*)0,instances,(GLint)base_vertex,base_instance); }
     }
   } else {
     if(topology==7){ u32 nq=count/4; u32* idx=malloc((size_t)nq*24+4); for(u32 k=0;k<nq;k++){ u32 b=first+k*4; u32 t6[6]={b,b+1,b+2,b,b+2,b+3}; memcpy(idx+k*6,t6,24); }
@@ -3767,7 +3821,48 @@ static void screen_quad(GLuint tex, const float* xf, int tw, int th){
   glTexParameteri(GL_TEXTURE_2D,0x8A48,0x8A49); }   /* restore DECODE for when the game samples it */
 
 static u64 g_window_swaps;
-static void screen_swap(void){ TM(TM_SWAP,backend_gl_swap()); g_window_swaps++; state_dirty(); g_pipe_on=0; mb_reset(); }
+/* FPS counter (F1 settings panel, show_fps= in the ini): game frames per second and the average frame time, drawn in the
+   window's top-left corner after the game image. it isn't in F3/F7 captures or F6 recordings, which read the game
+   image. a 5x7 pixel font in a small texture, blitted with integer scaling */
+static const char g_fps_chars[]="0123456789.FPSms -";
+static const u8 g_fps_font[][7]={
+  {14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},{31,2,4,2,1,17,14},{2,6,10,18,31,2,2},
+  {31,16,30,1,1,17,14},{6,8,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},{14,17,17,15,1,2,12},
+  {0,0,0,0,0,12,12},{31,16,16,30,16,16,16},{30,17,17,30,16,16,16},{15,16,16,14,1,1,30},{0,0,26,21,21,17,17},
+  {0,0,14,16,14,1,30},{0,0,0,0,0,0,0},{0,0,0,31,0,0,0}};
+static GLuint g_fps_tex, g_fps_fbo; static int g_fps_w, g_fps_h, g_fps_n, g_fps_ok; static u64 g_fps_t, g_fps_f;
+static void fps_draw(void){
+  u64 now=plat_ns();
+  if(!g_fps_tex || now-g_fps_t>=500000000ull){
+    /* counts images put on screen, not game frames: fps_limit=30 skips every other one, frame generation adds some */
+    double fps= g_fps_t && now>g_fps_t? (double)(g_window_swaps-g_fps_f)*1e9/(double)(now-g_fps_t) : 0;
+    g_fps_t=now; g_fps_f=g_window_swaps; g_fps_ok= fps>0;
+    char txt[32]; if(fps>0) snprintf(txt,sizeof txt,"%d FPS  %.1f ms",(int)(fps+0.5),1000.0/fps); else snprintf(txt,sizeof txt,"-- FPS");
+    int n=(int)strlen(txt), W=n*6+5, H=13;
+    u32* img=calloc((size_t)W*H,4); if(!img) return;
+    u32 col= fps>=55 || fps==0? 0xFF60FF60u : fps>=28? 0xFF40E0FFu : 0xFF5050FFu;   /* ABGR: green, yellow, red */
+    for(int i=0;i<W*H;i++) img[i]=0xFF101010u;
+    for(int c=0;c<n;c++){ const char* p=strchr(g_fps_chars,txt[c]); if(!p || !*p) continue; const u8* g=g_fps_font[p-g_fps_chars];
+      for(int y=0;y<7;y++) for(int x=0;x<5;x++) if(g[y]>>(4-x)&1) img[(H-1-(3+y))*W+3+c*6+x]=col; }   /* rows bottom up */
+    if(!g_fps_tex){ glGenTextures(1,&g_fps_tex); glGenFramebuffers(1,&g_fps_fbo); }
+    glBindTexture(GL_TEXTURE_2D,g_fps_tex); glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,W,H,0,GL_RGBA,GL_UNSIGNED_BYTE,img);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,g_fps_fbo); glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,g_fps_tex,0);
+    free(img); g_fps_w=W; g_fps_h=H; g_fps_n++; }
+  int ww,wh; backend_window_size(&ww,&wh); int k=wh/270; if(k<2) k=2; if(k>6) k=6; int m=k*3;
+  glDisable(GL_SCISSOR_TEST); glDisable(GL_FRAMEBUFFER_SRGB); glColorMaski(0,1,1,1,1);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER,g_fps_fbo); glReadBuffer(GL_COLOR_ATTACHMENT0); glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+  glBlitFramebuffer(0,0,g_fps_w,g_fps_h,m,wh-m-g_fps_h*k,m+g_fps_w*k,wh-m,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+  { /* SWR_TEST_FPS_DUMP=1 (tests): the window's top-left corner as drawn, to captures/fps_overlay.ppm (a desktop capture
+       of the GL window comes out black) */
+    static int dump=-1, last_n; if(dump<0) dump=getenv("SWR_TEST_FPS_DUMP")!=NULL;
+    if(dump && g_fps_n>=6 && g_fps_ok && g_fps_n!=last_n){ last_n=g_fps_n;   /* rewritten each time the counter updates */ int W=m*2+g_fps_w*k, H=m*2+g_fps_h*k; if(W>ww) W=ww; if(H>wh) H=wh; u8* px=malloc((size_t)W*H*4);
+      if(px){ glBindFramebuffer(GL_READ_FRAMEBUFFER,0); glReadBuffer(GL_BACK); glPixelStorei(GL_PACK_ALIGNMENT,1); glReadPixels(0,wh-H,W,H,GL_RGBA,GL_UNSIGNED_BYTE,px);
+        plat_mkdir("captures"); FILE* f=fopen("captures/fps_overlay.ppm","wb");
+        if(f){ fprintf(f,"P6\n%d %d\n255\n",W,H); for(int y=H-1;y>=0;y--) for(int x=0;x<W;x++) fwrite(px+((size_t)y*W+x)*4,1,3,f); fclose(f); }
+        free(px); } } }
+  glBindFramebuffer(GL_FRAMEBUFFER,0); }
+static void screen_swap(void){ { extern int g_opt_show_fps; if(g_opt_show_fps) fps_draw(); } TM(TM_SWAP,backend_gl_swap()); g_window_swaps++; state_dirty(); g_pipe_on=0; mb_reset(); }
 
 /* ============================================================ LSFG frame gen (user's own Lossless.dll) */
 extern int lsfg_init(void); extern int lsfg_ready(void); extern int lsfg_context(u32,u32); extern GLuint lsfg_in_tex(void); extern void lsfg_reset(void); extern int lsfg_process(int, GLuint*);
@@ -3980,8 +4075,35 @@ static void dump_rts(void){
   LOG("--------------------------------------------\n"); fflush(NULL);
 }
 
+/* the video driver's own error and warning messages (GL debug output). The first ones go in the log and the crash
+   report shows the count and the last one, so a driver crash comes with what the driver complained about before it.
+   Notifications are switched off at the driver; SWR_GL_DEBUG=0 turns the whole thing off */
+static int g_gldbg_n, g_gldbg_logged; static char g_gldbg_last[300];
 static void APIENTRY gl_dbg(GLenum src, GLenum type, GLuint id, GLenum sev, GLsizei len, const GLchar* msg, const void* up){
-  (void)src;(void)id;(void)len;(void)up; if(sev==GL_DEBUG_SEVERITY_NOTIFICATION) return; if(type==GL_DEBUG_TYPE_ERROR) WARN("GL: %s\n",msg); }
+  (void)src;(void)len;(void)up; if(sev==GL_DEBUG_SEVERITY_NOTIFICATION || !msg) return;
+  /* performance notes ("shader recompiled based on GL state") are routine on NVIDIA: counted, not logged */
+  int important= type==GL_DEBUG_TYPE_ERROR || sev==GL_DEBUG_SEVERITY_HIGH || (sev==GL_DEBUG_SEVERITY_MEDIUM && type!=GL_DEBUG_TYPE_PERFORMANCE);
+  __atomic_add_fetch(&g_gldbg_n,1,__ATOMIC_RELAXED);
+  if(!important && g_verbose<2) return;
+  snprintf(g_gldbg_last,sizeof g_gldbg_last,"%s",msg);
+  int k=__atomic_add_fetch(&g_gldbg_logged,1,__ATOMIC_RELAXED);
+  if(k<=20 || g_verbose>=2){
+    const char* t= type==GL_DEBUG_TYPE_ERROR? "error" : type==GL_DEBUG_TYPE_PERFORMANCE? "performance" : type==GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR? "undefined behavior" : type==GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR? "deprecated" : "other";
+    const char* v= sev==GL_DEBUG_SEVERITY_HIGH? "high" : sev==GL_DEBUG_SEVERITY_MEDIUM? "medium" : "low";
+    LOG("video driver (%s, %s, id %u): %s\n",t,v,(unsigned)id,msg);
+    if(k==20 && g_verbose<2) LOG("video driver: further messages are only counted (log=2 logs them all)\n"); } }
+
+void gl_driver_messages(char* o, size_t n){
+  int c=__atomic_load_n(&g_gldbg_n,__ATOMIC_RELAXED);
+  if(!c) snprintf(o,n,"none"); else snprintf(o,n,"%d, the last important one: %s",c,g_gldbg_last[0]? g_gldbg_last : "(none)"); }
+
+static void gl_dbg_setup(void* a){
+  (void)a; typedef void (APIENTRY*CTL)(GLenum,GLenum,GLenum,GLsizei,const GLuint*,GLboolean); typedef void (APIENTRY*DBGCB)(GLDEBUGPROC,const void*);
+  CTL c=(CTL)backend_gl_proc("glDebugMessageControl"); DBGCB f=(DBGCB)backend_gl_proc("glDebugMessageCallback");
+  if(!f) return;
+  glEnable(GL_DEBUG_OUTPUT);
+  if(c) c(GL_DONT_CARE,GL_DONT_CARE,GL_DEBUG_SEVERITY_NOTIFICATION,0,NULL,GL_FALSE);
+  f(gl_dbg,NULL); }
 
 /* ============================================================ shader pack
    the GLSL of every new program (doesn't depend on the driver) gets added to shader_cache/shader_pack.bin. at
@@ -4146,6 +4268,8 @@ static u64 g_fr_t0, g_fr_max; static int g_fr_slow; static u64 g_fr_shnew;
 /* ---- dynamic res: move every RT to the new scale with a GPU copy */
 /* UBO with 1/scale for gl_FragCoord math (shaders do uv = pos * 1/native size) */
 static GLuint g_rs_ubo;
+static volatile float g_res_vram_max=4.0f; static int g_res_oom; static volatile int g_scene_w, g_scene_h;
+static float g_res_req=-1, g_res_settled=-1; static u64 g_res_req_t;   /* requested scale, and since when (resizes wait 0.3 s) */
 
 static void rs_update(void){ extern int g_rs_binding;
   if(!g_rs_ubo){ GLint mx=84; glGetIntegerv(GL_MAX_UNIFORM_BUFFER_BINDINGS,&mx); if(mx<2) return; g_rs_binding=mx-1; glGenBuffers(1,&g_rs_ubo); glBindBuffer(GL_UNIFORM_BUFFER,g_rs_ubo); glBufferData(GL_UNIFORM_BUFFER,16,NULL,GL_DYNAMIC_DRAW); }
@@ -4179,16 +4303,54 @@ static void rt_rescale(float ns){
     if(t->view){ glDeleteTextures(1,&t->view); t->view=0; }
     n++; }
   { GLenum c0=GL_COLOR_ATTACHMENT0; glBindFramebuffer(GL_READ_FRAMEBUFFER,g_rfbo); glReadBuffer(GL_COLOR_ATTACHMENT0); glBindFramebuffer(GL_DRAW_FRAMEBUFFER,g_dfbo); glDrawBuffers(1,&c0); }
-  while(glGetError()!=GL_NO_ERROR){}
+  int oom=0; for(GLenum e;(e=glGetError())!=GL_NO_ERROR;) if(e==GL_OUT_OF_MEMORY) oom=1;
   g_scale=ns; g_draw_scale=ns; rs_update(); g_fb_sig_ok=0; g_tmap_gen++; mb_reset(); state_dirty(); glBindFramebuffer(GL_FRAMEBUFFER,g_fbo);
   LOG("gpu: internal resolution %.0f%% -> %.0f%% (%d render targets)\n",old*100,ns*100,n);
-  if(g_rf){ fprintf(g_rf,"   internal resolution %.0f%% -> %.0f%%\n",old*100,ns*100); fflush(g_rf); } }
+  if(g_rf){ fprintf(g_rf,"   internal resolution %.0f%% -> %.0f%%\n",old*100,ns*100); fflush(g_rf); }
+  /* the driver ran out of video memory for the bigger targets: go back, and don't offer that size again */
+  if(oom && ns>old){ static int back; if(!back){ back=1; WARN("gpu: out of video memory at %.0f%%, back to %.0f%%\n",ns*100,old*100);
+      g_res_vram_max=old; g_res_oom=1; rt_rescale(old); back=0; } } }
+
+/* video memory guard for the resolution scale (F1 settings panel). once a second: the render targets that scale, their size
+   at 100%, and the free video memory (NVIDIA and AMD report it). g_res_vram_max is the largest scale whose targets
+   still fit with a reserve left for the game's textures; never below 100% */
+static void res_mem_step(void){
+  static u64 last; u64 now=plat_ns(); if(now-last<1000000000ull) return; last=now;
+  double nat=0; u32 bw=0, bh=0;
+  for(int k=0;k<TEXH;k++) for(Tex* t=texh[k];t;t=t->next){ if(!t->is_rt || (t->gva==~0ull && !t->alias)) continue;
+    if(swr_rt_scale(t->w,t->h,2.0f)==1.0f) continue;
+    nat+=(double)t->w*t->h*(t->f.bpp? t->f.bpp : 4)*(1+(t->crop? 1 : 0)+(t->zc? 1 : 0));
+    /* the 3D scene: the largest widescreen color target (square ones are shadow maps) */
+    if(!t->f.depth && t->w*2>=t->h*3 && t->w*10<=t->h*21 && (u64)t->w*t->h>(u64)bw*bh){ bw=t->w; bh=t->h; } }
+  if(bw){ g_scene_w=(int)bw; g_scene_h=(int)bh; }
+  if(!g_mem_ext || nat<=0 || g_res_oom) return;
+  GLint kb[4]={0,0,0,0}, tot=0;
+  if(g_mem_ext==1){ glGetIntegerv(0x9049,kb); glGetIntegerv(0x9048,&tot); } else glGetIntegerv(0x87FC,kb);
+  while(glGetError()!=GL_NO_ERROR){}
+  { const char* e=getenv("SWR_TEST_VRAM_FREE_MB"); if(e) kb[0]=atoi(e)*1024; }   /* tests: pretend this much is free */
+  if(kb[0]<=0) return;
+  double total=(double)tot*1024.0, reserve= total*0.10>512.0*1048576? total*0.10 : 512.0*1048576;
+  double avail=(double)kb[0]*1024.0+nat*g_scale*g_scale-reserve;
+  float mx= avail>0? (float)sqrt(avail/nat) : 1.0f; if(mx<1) mx=1; if(mx>4) mx=4;
+  if(mx<g_res_vram_max-0.05f || mx>g_res_vram_max+0.05f){ g_res_vram_max=mx;
+    LOG("gpu: video memory: %d MB free, render targets %d MB at 100%%: scales up to %.0f%% fit\n",kb[0]/1024,(int)(nat/1048576),mx*100); } }
+
+/* the scale to render at: the requested one, capped by the video memory guard */
+static float res_target(void){
+  extern float g_opt_resf; float f=g_opt_resf;
+  if(f>1.0f && f>g_res_vram_max){ f= g_res_vram_max>1.0f? g_res_vram_max : 1.0f;
+    static float said; if(said!=g_opt_resf){ said=g_opt_resf; LOG("gpu: resolution %.0f%% needs more free video memory, rendering at %.0f%%\n",g_opt_resf*100,f*100); } }
+  return f; }
+
+/* for the F1 settings panel */
+void gpu_gl_res_info(float* vram_max, int* scene_w, int* scene_h){ *vram_max=g_res_vram_max; *scene_w=g_scene_w; *scene_h=g_scene_h; }
 
 static u64 rd_t0, rd_f0, rd_busy0, rd_cpu0, rd_swap; static int rd_hold, rd_up; static u64 rd_lastdown;
 
 static void res_dyn_step(void){
   extern int g_opt_resdyn; extern float g_opt_resmin, g_opt_resf;
   if(!g_opt_resdyn || !p_cis) return;
+  if(g_res_settled>0 && g_scale>g_res_settled+0.01f){ rt_rescale(g_res_settled); return; }   /* the resolution scale (the ceiling) was lowered */
   u64 now=plat_ns(); extern u64 plat_thread_cpu_ns(void);
   if(!rd_t0){ rd_t0=now; rd_f0=g_frame; rd_busy0=g_gpu_busy; rd_cpu0=plat_thread_cpu_ns(); rd_swap=0; return; }
   u64 dt=now-rd_t0; if(dt<1000000000ull) return;
@@ -4199,7 +4361,7 @@ static void res_dyn_step(void){
     static u64 last_new; u32 pend=sh_pending();
     if(pend>0 || st_sh_new!=last_new){ last_new=st_sh_new; rd_hold=2; return; } }
   if(rd_hold>0){ rd_hold--; return; }
-  float mx=g_opt_resf, mn=g_opt_resmin; if(mn>mx) mn=mx;
+  float mx= g_res_settled>0? g_res_settled : g_opt_resf, mn=g_opt_resmin; if(mn>mx) mn=mx;
   /* gpu bound if the GPU thread spends its time in swap, or busy without using cpu */
   int gpu_bound= swapw>0.20 || (busy>0.90 && cpu<0.55*busy);
   int headroom= swapw<0.04 && busy<0.65;
@@ -4228,8 +4390,16 @@ static void frame_stats(void){
   }
   rd_swap+=g_tm[TM_SWAP];
   for(int k=0;k<TM_N;k++){ g_tmp[k]+=g_tm[k]; g_tm[k]=0; } g_fr_shnew=st_sh_new;
-  { /* resolution edited in the ini while running: apply now */
-    extern int g_opt_resdyn; extern float g_opt_resf; if(!g_opt_resdyn && p_cis && (g_scale>g_opt_resf+0.01f || g_scale<g_opt_resf-0.01f)) rt_rescale(g_opt_resf); }
+  res_mem_step();
+  { /* resolution changed (F1 settings panel or the ini): apply once it has stayed the same for 0.3 s, so stepping through
+       several values resizes the render targets once */
+    extern int g_opt_resdyn; extern float g_opt_resf; u64 now=plat_ns();
+    if(g_opt_resf!=g_res_req){ g_res_req=g_opt_resf; g_res_req_t=now; }
+    if(now-g_res_req_t>=300000000ull || g_res_settled<0) g_res_settled=res_target();
+    if(!g_opt_resdyn && p_cis && (g_scale>g_res_settled+0.01f || g_scale<g_res_settled-0.01f)) rt_rescale(g_res_settled); }
+  { extern int g_opt_aniso; if(g_opt_aniso!=g_aniso_cur){ g_aniso_cur=g_opt_aniso;
+      for(int i=0;i<nsamps;i++) samp_aniso(samps[i].id,samps[i].tsc,1);
+      LOG("gpu: anisotropic filtering %s (%d samplers updated)\n",g_aniso_cur>1? "forced" : "as the game sets it",nsamps); } }
   res_dyn_step(); }
 
 /* ============================================================ startup screen
@@ -4300,11 +4470,25 @@ static void gpu_thread(void* arg){ t_gpu_thread=1;
   { extern int g_glsl_version; GLint mj=4, mn=3; glGetIntegerv(GL_MAJOR_VERSION,&mj); glGetIntegerv(GL_MINOR_VERSION,&mn); g_glsl_version= (mj>4||(mj==4&&mn>=4))? 440 : 430;
   }
   LOG("OpenGL: %s / %s / %s\n",(const char*)glGetString(GL_VENDOR),(const char*)glGetString(GL_RENDERER),(const char*)glGetString(GL_VERSION));
+  /* only NVIDIA has been tested: say so in the log every time, and to the player once per graphics card */
+  { const char* v=(const char*)glGetString(GL_VENDOR); const char* r=(const char*)glGetString(GL_RENDERER);
+    if(v && !strstr(v,"NVIDIA")){
+      LOG("gpu: this graphics card's maker hasn't been tested with this port yet (only NVIDIA has); problems are likely to be new ones\n");
+      char p[1300]; snprintf(p,sizeof p,"%suntested_gpu_notice.txt",g_datadir); FILE* f=fopen(p,"rb"); char seen[256]="";
+      if(f){ size_t k=fread(seen,1,sizeof seen-1,f); seen[k]=0; fclose(f); }
+      const char* bg=getenv("SWR_BACKGROUND");
+      if(strcmp(seen,r? r : "") && !(bg && *bg=='1')){
+        f=fopen(p,"wb"); if(f){ fputs(r? r : "",f); fclose(f); }
+        char m[700]; snprintf(m,sizeof m,"Your graphics card (%s) hasn't been tested with this game yet: so far it has only been tested on NVIDIA.\n\n"
+          "It may well work. If something looks wrong or the game closes, please report it (github.com/Fulixts/OpenJamboree/issues) "
+          "with the .log: that's how support for your card gets fixed.\n\nThis note is shown once.",r? r : v);
+        plat_notice(m); } } }
   { /* compile on the driver's threads so we don't freeze */
     g_par=0; int vl=0; GLint n=0; glGetIntegerv(GL_NUM_EXTENSIONS,&n); typedef const GLubyte* (APIENTRY*GSI2)(GLenum,GLuint); GSI2 gsi=(GSI2)backend_gl_proc("glGetStringi");
     for(GLint k=0;k<n && gsi;k++){ const char* e=(const char*)gsi(GL_EXTENSIONS,(GLuint)k); if(!e) continue;
       if(!strcmp(e,"GL_KHR_parallel_shader_compile")||!strcmp(e,"GL_ARB_parallel_shader_compile")) g_par=1;
       if(!strcmp(e,"GL_KHR_texture_compression_astc_ldr")) g_has_astc=1;
+      if(!strcmp(e,"GL_NVX_gpu_memory_info")) g_mem_ext=1; else if(!strcmp(e,"GL_ATI_meminfo") && !g_mem_ext) g_mem_ext=2;
       if(!strcmp(e,"GL_ARB_shader_viewport_layer_array")) vl|=1; if(!strcmp(e,"GL_AMD_vertex_shader_layer")) vl|=2; if(!strcmp(e,"GL_NV_viewport_array2")) vl|=4; }
     { extern int g_vs_layer_ext; g_vs_layer_ext= (vl&1)? 1 : (vl&2)? 2 : (vl&4)? 3 : 0; if(getenv("SWR_NO_VS_LAYER")) g_vs_layer_ext=0;
       LOG("gpu: render target layer from the vertex shader: %s\n",g_vs_layer_ext==1? "ARB_shader_viewport_layer_array" : g_vs_layer_ext==2? "AMD_vertex_shader_layer" : g_vs_layer_ext==3? "NV_viewport_array2" : "not available (drawn to layer 0)"); }
@@ -4326,12 +4510,17 @@ static void gpu_thread(void* arg){ t_gpu_thread=1;
     g_gl_ubo_blocks[ST_FS]=v[4]; glGetIntegerv(0x8E89,&g_gl_ubo_blocks[ST_TCS]);
     glGetIntegerv(0x8E8A,&g_gl_ubo_blocks[ST_TES]); glGetIntegerv(0x91BB,&g_gl_ubo_blocks[ST_CS]);
     LOG("OpenGL limits: textures %d (per stage %d), UBO %d (VS %d, FS %d), uniform locations %d\n",v[0],v[1],v[2],v[3],v[4],v[5]); }
-  if(g_verbose>=2){ typedef void (APIENTRY*DBGCB)(GLDEBUGPROC,const void*); DBGCB f=(DBGCB)backend_gl_proc("glDebugMessageCallback"); if(f){ glEnable(GL_DEBUG_OUTPUT); f(gl_dbg,NULL); } }
+  { const char* d=getenv("SWR_GL_DEBUG"); if(!d || strcmp(d,"0")){ extern int glq_active(void); extern void glq_sync(void (*)(void*),void*);
+      if(glq_active()) glq_sync(gl_dbg_setup,NULL); else gl_dbg_setup(NULL); LOG("gpu: the video driver's error and warning messages are logged\n"); } }
   glGenFramebuffers(1,&g_fbo); glGenFramebuffers(1,&g_rfbo); glGenFramebuffers(1,&g_dfbo); glGenVertexArrays(1,&g_vao); glGenVertexArrays(1,&g_scratch_vao); glGenBuffers(32,g_vbuf); glGenBuffers(1,&g_ibuf);
   for(int s=0;s<5;s++) glGenBuffers(18,g_ubuf[s]);
   { GLuint a=compile(GL_VERTEX_SHADER,BLIT_VS,NULL,0), b=compile(GL_FRAGMENT_SHADER,BLIT_FS,NULL,0); g_blit_prog=link2(a,b,0); }
   { glEnable(GL_FRAMEBUFFER_SRGB); glDisable(GL_FRAMEBUFFER_SRGB); glEnable(0x8642); }   /* GL_PROGRAM_POINT_SIZE, gl_PointSize comes from the shader */
   { extern float g_opt_resf; g_scale=g_opt_resf; g_draw_scale=g_scale; if(g_scale!=1.0f) LOG("internal resolution x%.2f\n",g_scale); }
+  { GLint am=0; glGetIntegerv(0x84FF,&am); if(am>=1) g_aniso_max=am; while(glGetError()!=GL_NO_ERROR){}
+    LOG("gpu: anisotropic filtering up to %dx, free video memory query: %s\n",g_aniso_max,g_mem_ext==1? "NVX_gpu_memory_info" : g_mem_ext==2? "ATI_meminfo" : "not available"); }
+  /* SWR_CRASH_TEST=driver: hand the driver a bad pointer, to check the crash report names the driver (issue #32) */
+  { const char* ct=getenv("SWR_CRASH_TEST"); if(ct && !strcmp(ct,"driver")){ LOG("SWR_CRASH_TEST: crashing inside the video driver\n"); glGetIntegerv(GL_VIEWPORT,(GLint*)(uintptr_t)0x1001b); } }
   rs_update();
   worker_start();
   sep_init();
@@ -4471,6 +4660,9 @@ u64 gpu_gl_screenshot(const char* path){
   u64 t0=plat_ns(); while((i32)(__atomic_load_n(&g_shot_done,__ATOMIC_SEQ_CST)-my)<0 && plat_ns()-t0<30000000000ull) plat_sleep_ns(2000000);
   return g_last_shot_hash; }
 
+/* internal resolution scale now (F1 settings panel), 0 when the OpenGL renderer isn't drawing */
+float gpu_gl_render_scale(void){ extern int g_edenvk_on; return g_gl && !g_edenvk_on? g_scale : 0; }
+
 void gpu_gl_dump_rts(void){ if(!g_gl) return; Work k; memset(&k,0,sizeof k); k.kind=WK_DUMP; q_push(&k); }
 
 /* ============================================================ compute (kepler compute class, QMD)
@@ -4483,6 +4675,21 @@ void gpu_gl_dump_rts(void){ if(!g_gl) return; Work k; memset(&k,0,sizeof k); k.k
 typedef struct { u64 addr; u32 off, size, moff; } CsPend;
 static GLuint g_cs_stage; static u32 g_cs_stage_cap, g_cs_stage_used; static int g_cs_npend;
 static CsPend g_cs_pend[256];
+static const u8* g_cs_stage_map;   /* g_cs_stage's persistent mapping, NULL = read back by a driver call */
+
+/* bug 34: the AMD Windows driver (RX 9070, RX 7800 XT, Adrenalin 26.11.2) crashed at the same spot in both
+   glGetBufferSubData (1.0.3) and glMapBufferRange (1.0.4) on the first read of a staging buffer the GPU had copied
+   compute results into. Outside NVIDIA the staging buffers are now mapped once when they are made (glBufferStorage,
+   persistent and coherent) and read with a plain memcpy after their fence has signaled: no driver call on the read.
+   SWR_CS_READBACK=persistent or =call picks one on any card */
+static int g_cs_pmap=-1; static PFNGLBUFFERSTORAGEPROC p_cs_bs; static PFNGLMAPBUFFERRANGEPROC p_cs_map;
+static int cs_pmap_on(void){
+  if(g_cs_pmap<0){ const char* e=getenv("SWR_CS_READBACK"); const char* v=(const char*)glGetString(GL_VENDOR);
+    p_cs_bs=(PFNGLBUFFERSTORAGEPROC)backend_gl_proc("glBufferStorage"); p_cs_map=(PFNGLMAPBUFFERRANGEPROC)backend_gl_proc("glMapBufferRange");
+    g_cs_pmap= e? !strcmp(e,"persistent") : !(v && strstr(v,"NVIDIA"));
+    if(g_cs_pmap && (!p_cs_bs || !p_cs_map || !p_fs || !p_cws || !p_ds)) g_cs_pmap=0;
+    LOG("gpu: compute results are read back %s%s\n",g_cs_pmap? "from persistently mapped buffers" : "by a driver call",e? " (SWR_CS_READBACK)" : ""); }
+  return g_cs_pmap; }
 
 /* only the words a dispatch stored to go back to guest memory, like on hw. the rest of the bound range is a copy from
    dispatch time and the cpu may have written there since, copying it all back undid those writes a frame late. the
@@ -4490,7 +4697,7 @@ static CsPend g_cs_pend[256];
 
 /* the readback is async: at the end of every submit the staging copy gets a fence and we pick it up when it's
    signaled. only a real read of that memory (draw, texture, DMA, another compute) has to wait */
-static struct { GLuint buf; u32 cap, used; GLsync fence; int n; CsPend p[256]; } g_cs_fl;   /* in flight */
+static struct { GLuint buf; u32 cap, used; GLsync fence; int n; const u8* map; CsPend p[256]; } g_cs_fl;   /* in flight */
 
 static u64 g_cs_lo=~0ull, g_cs_hi;   /* bounds of everything pending/in flight, for a quick reject */
 static u64 g_cs_fl_t0;   /* when the copy in flight was kicked */
@@ -4553,7 +4760,9 @@ static void cs_complete(int wait){
     if(wait && g_cs_nincs){ static int nl; if(nl<sw2_cap(4)){ nl++; LOG("gpu: compute results still not back after 4 s, letting %d held fence write(s) go\n",g_cs_nincs); } cs_release_held(); }
     return; }
   if(p_ds) p_ds(g_cs_fl.fence); g_cs_fl.fence=0;
-  u8* tmp=cs_tmp(g_cs_fl.used); glBindBuffer(GL_COPY_READ_BUFFER,g_cs_fl.buf); glGetBufferSubData(GL_COPY_READ_BUFFER,0,g_cs_fl.used,tmp);
+  u8* tmp=cs_tmp(g_cs_fl.used);
+  if(g_cs_fl.map) memcpy(tmp,g_cs_fl.map,g_cs_fl.used);   /* the fence signaled: the copy is in the mapping */
+  else { glBindBuffer(GL_COPY_READ_BUFFER,g_cs_fl.buf); gl_buf_read(GL_COPY_READ_BUFFER,g_cs_fl.used,tmp); }
   cs_apply(tmp,g_cs_fl.p,g_cs_fl.n); g_cs_fl.n=0; g_cs_fl.used=0; g_cs_any= g_cs_npend>0; if(!g_cs_any){ g_cs_lo=~0ull; g_cs_hi=0; }
   /* submits that finished while this was in flight only count as done now, the game waits on them before reading */
   cs_release_held(); }
@@ -4618,8 +4827,13 @@ void gpu_gl_stall_report(void){
 void cs_flush_pending(void){
   cs_complete(1);
   if(!g_cs_npend){ g_cs_any=0; g_cs_lo=~0ull; g_cs_hi=0; return; }
-  glMemoryBarrier(0x00000200 /* GL_BUFFER_UPDATE_BARRIER_BIT */); glBindBuffer(GL_COPY_READ_BUFFER,g_cs_stage);
-  u8* tmp=cs_tmp(g_cs_stage_used); glGetBufferSubData(GL_COPY_READ_BUFFER,0,g_cs_stage_used,tmp);
+  glMemoryBarrier(0x00000200|0x00004000 /* BUFFER_UPDATE | CLIENT_MAPPED_BUFFER */);
+  u8* tmp=cs_tmp(g_cs_stage_used);
+  if(g_cs_stage_map){ /* no fence on the pending copy yet: one now, wait for it, then the mapping has it */
+    GLsync f=p_fs(GL_SYNC_GPU_COMMANDS_COMPLETE,0); GLenum r= f? p_cws(f,GL_SYNC_FLUSH_COMMANDS_BIT,4000000000ull) : GL_WAIT_FAILED;
+    if(f) p_ds(f); if(r!=GL_ALREADY_SIGNALED && r!=GL_CONDITION_SATISFIED) glFinish();
+    memcpy(tmp,g_cs_stage_map,g_cs_stage_used); }
+  else { glBindBuffer(GL_COPY_READ_BUFFER,g_cs_stage); gl_buf_read(GL_COPY_READ_BUFFER,g_cs_stage_used,tmp); }
   cs_apply(tmp,g_cs_pend,g_cs_npend);
   g_cs_npend=0; g_cs_stage_used=0; g_cs_any=0; g_cs_lo=~0ull; g_cs_hi=0; }
 
@@ -4630,11 +4844,11 @@ static void cs_kick_async(void){
   if(sync){ cs_flush_pending(); return; }
   cs_complete(1);   /* one in flight at a time */
   if(g_cs_fl.fence){ if(p_ds) p_ds(g_cs_fl.fence); g_cs_fl.fence=0; g_cs_fl.n=0; cs_release_held(); }   /* timed out: drop it, don't leak it */
-  glMemoryBarrier(0x00000200);
-  GLuint b=g_cs_fl.buf; u32 c=g_cs_fl.cap;
-  g_cs_fl.buf=g_cs_stage; g_cs_fl.cap=g_cs_stage_cap; g_cs_fl.used=g_cs_stage_used; g_cs_fl.n=g_cs_npend; memcpy(g_cs_fl.p,g_cs_pend,sizeof(CsPend)*g_cs_npend);
+  glMemoryBarrier(0x00000200|0x00004000 /* BUFFER_UPDATE | CLIENT_MAPPED_BUFFER */);
+  GLuint b=g_cs_fl.buf; u32 c=g_cs_fl.cap; const u8* bm=g_cs_fl.map;
+  g_cs_fl.buf=g_cs_stage; g_cs_fl.cap=g_cs_stage_cap; g_cs_fl.map=g_cs_stage_map; g_cs_fl.used=g_cs_stage_used; g_cs_fl.n=g_cs_npend; memcpy(g_cs_fl.p,g_cs_pend,sizeof(CsPend)*g_cs_npend);
   g_cs_fl.fence=p_fs(GL_SYNC_GPU_COMMANDS_COMPLETE,0); g_cs_fl_t0=plat_ns(); glFlush();
-  g_cs_stage=b; g_cs_stage_cap=c;   /* the other staging buffer (0 = create on next use) */
+  g_cs_stage=b; g_cs_stage_cap=c; g_cs_stage_map=bm;   /* the other staging buffer (0 = create on next use) */
   g_cs_npend=0; g_cs_stage_used=0; g_cs_any=1; }
 
 /* gmem_ptr/gmem_read on the GPU thread hit memory a compute wrote that didn't land yet, pull it now */
@@ -4667,7 +4881,15 @@ static void cs_stage_push(GLuint src, u32 size, u64 addr, GLuint wmb, u32 wbase)
   u32 need=g_cs_stage_used+dsz+mb;
   if(!g_cs_stage || need>g_cs_stage_cap){ /* growing: read back what's pending first */
     cs_flush_pending(); u32 nc=g_cs_stage_cap? g_cs_stage_cap*2 : (1u<<20); while(nc<dsz+mb) nc*=2;
-    if(!g_cs_stage) glGenBuffers(1,&g_cs_stage); glBindBuffer(GL_COPY_WRITE_BUFFER,g_cs_stage); glBufferData(GL_COPY_WRITE_BUFFER,nc,NULL,GL_DYNAMIC_READ); g_cs_stage_cap=nc; }
+    /* a new buffer each time: a persistently mapped one has fixed storage, and what it held was just read back */
+    if(g_cs_stage) glDeleteBuffers(1,&g_cs_stage); g_cs_stage_map=NULL;
+    glGenBuffers(1,&g_cs_stage); glBindBuffer(GL_COPY_WRITE_BUFFER,g_cs_stage);
+    if(cs_pmap_on()){ const GLbitfield fl=GL_MAP_READ_BIT|GL_MAP_PERSISTENT_BIT|GL_MAP_COHERENT_BIT;
+      p_cs_bs(GL_COPY_WRITE_BUFFER,nc,NULL,fl); g_cs_stage_map=(const u8*)p_cs_map(GL_COPY_WRITE_BUFFER,0,nc,fl);
+      if(!g_cs_stage_map){ LOG("gpu: mapping the compute staging buffer failed (%x), reading back by a driver call\n",glGetError()); g_cs_pmap=0;
+        glDeleteBuffers(1,&g_cs_stage); glGenBuffers(1,&g_cs_stage); glBindBuffer(GL_COPY_WRITE_BUFFER,g_cs_stage); } }
+    if(!g_cs_stage_map) glBufferData(GL_COPY_WRITE_BUFFER,nc,NULL,GL_DYNAMIC_READ);
+    g_cs_stage_cap=nc; }
   glBindBuffer(GL_COPY_READ_BUFFER,src); glBindBuffer(GL_COPY_WRITE_BUFFER,g_cs_stage);
   glCopyBufferSubData(GL_COPY_READ_BUFFER,GL_COPY_WRITE_BUFFER,0,g_cs_stage_used,size);
   if(wmb){ glBindBuffer(GL_COPY_READ_BUFFER,wmb); glCopyBufferSubData(GL_COPY_READ_BUFFER,GL_COPY_WRITE_BUFFER,(GLintptr)wbase*4,g_cs_stage_used+dsz,mb); }

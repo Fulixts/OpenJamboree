@@ -20,7 +20,7 @@
       "id": "keys",
       "label": "Your prod.keys, dumped from your own Switch",
       "role": "key",
-      "shared": "switch.prod-keys"
+      "formats": [{ "type": "file", "extensions": ["keys"] }]
     }
   ],
   "prepare": {

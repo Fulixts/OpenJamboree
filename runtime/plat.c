@@ -6,6 +6,19 @@
 /* platform glue: threads, timers, VM, files. win32 + posix */
 #include "rt.h"
 #include <time.h>
+#if defined(__x86_64__) || defined(__i386__)
+#include <cpuid.h>
+#endif
+
+/* the CPU's name, for the log header */
+static void cpu_name(char* o, int n){
+  o[0]=0;
+#if defined(__x86_64__) || defined(__i386__)
+  unsigned r[12]; if(__get_cpuid_max(0x80000000,NULL)<0x80000004) return;
+  for(unsigned i=0;i<3;i++) __get_cpuid(0x80000002+i,&r[i*4],&r[i*4+1],&r[i*4+2],&r[i*4+3]);
+  char b[49]; memcpy(b,r,48); b[48]=0; const char* s=b; while(*s==' ') s++; snprintf(o,n,"%s",s);
+#endif
+}
 
 __thread void* tls_thread;
 int g_verbose = 1;
@@ -216,6 +229,34 @@ void* plat_guard_get(void){ return g_guard_tls==TLS_OUT_OF_INDEXES? NULL : TlsGe
 
 volatile int g_driver_recovered;   /* times we jumped out of a driver crash */
 
+/* a note for the player that doesn't stop the game: its own message box on its own thread */
+static void notice_thread(void* a){ MessageBoxA(NULL,(const char*)a,"SwitchRecomp",MB_OK|MB_ICONINFORMATION|MB_TOPMOST); free(a); }
+void plat_notice(const char* text){ char* c=strdup(text); if(c && plat_thread(notice_thread,c,1<<16)) free(c); }
+
+/* one line for the log header: Windows version, CPU, threads, memory */
+void plat_system_info(char* o, int n){
+  typedef LONG (WINAPI *RGV)(OSVERSIONINFOW*); OSVERSIONINFOW v; memset(&v,0,sizeof v); v.dwOSVersionInfoSize=sizeof v;
+  RGV g=(RGV)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"),"RtlGetVersion"); if(g) g(&v);
+  char cpu[64]; cpu_name(cpu,sizeof cpu);
+  MEMORYSTATUSEX m; memset(&m,0,sizeof m); m.dwLength=sizeof m; GlobalMemoryStatusEx(&m);
+  /* Wine reports itself through ntdll (a Windows build run on Linux or a Steam Deck) */
+  const char* wine= GetProcAddress(GetModuleHandleA("ntdll.dll"),"wine_get_version")? " (Wine)" : "";
+  snprintf(o,n,"Windows %lu.%lu build %lu%s, %s, %d threads, %.1f GB RAM",(unsigned long)v.dwMajorVersion,(unsigned long)v.dwMinorVersion,
+           (unsigned long)v.dwBuildNumber,wine,cpu[0]? cpu : "unknown CPU",plat_ncpu(),(double)m.ullTotalPhys/1073741824.0); }
+
+#include <dbghelp.h>   /* MINIDUMP_EXCEPTION_INFORMATION (packed); dbghelp.dll itself is loaded only when a dump is written */
+static EXCEPTION_POINTERS* g_crash_ep;   /* the crash being reported, for plat_crash_dump */
+
+/* crash_dump=1: a small crash dump (minidump: the threads' stacks and registers, the loaded program files, no heap
+   and none of the game's memory) for when the log alone doesn't explain a crash. Returns 1 when written */
+int plat_crash_dump(const char* path){
+  typedef BOOL (WINAPI *MDW)(HANDLE,DWORD,HANDLE,int,void*,void*,void*);
+  HMODULE dh=LoadLibraryA("dbghelp.dll"); MDW w= dh? (MDW)(void*)GetProcAddress(dh,"MiniDumpWriteDump") : NULL; if(!w) return 0;
+  HANDLE f=CreateFileA(path,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL); if(f==INVALID_HANDLE_VALUE) return 0;
+  MINIDUMP_EXCEPTION_INFORMATION xi; xi.ThreadId=GetCurrentThreadId(); xi.ExceptionPointers=g_crash_ep; xi.ClientPointers=FALSE;
+  BOOL ok=w(GetCurrentProcess(),GetCurrentProcessId(),f,MiniDumpNormal|MiniDumpWithThreadInfo|MiniDumpWithUnloadedModules,g_crash_ep? &xi : NULL,NULL,NULL);
+  CloseHandle(f); if(!ok) DeleteFileA(path); return ok? 1 : 0; }
+
 static LONG WINAPI crash_filter(EXCEPTION_POINTERS* e){
   plat_jmpbuf* b=(plat_jmpbuf*)plat_guard_get();
   if(b){ /* the video driver crashed in a guarded call (shader compile): drop that shader, keep playing */
@@ -224,6 +265,7 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS* e){
     logf_(0,"  (exception %08lx at %p inside the video driver, recovered: only that effect is missing)\n",(unsigned long)e->ExceptionRecord->ExceptionCode,(void*)e->ContextRecord->Rip);
     __builtin_longjmp(*b,1); }
   extern void crash_report(void* host_pc, void* fault_addr, int sig);
+  g_crash_ep=e;
   log_runtime_callers(e->ContextRecord,8);
   { extern void gpu_crash_note(void); gpu_crash_note(); }
   crash_report((void*)e->ContextRecord->Rip,(void*)e->ExceptionRecord->ExceptionInformation[1],(int)e->ExceptionRecord->ExceptionCode);
@@ -661,6 +703,7 @@ void plat_install_crash_handler(void){
   sigaction(SIGSEGV,&sa,NULL); sigaction(SIGBUS,&sa,NULL); sigaction(SIGILL,&sa,NULL); sigaction(SIGFPE,&sa,NULL); }
 #endif
 #ifndef _WIN32
+#include <sys/utsname.h>
 void plat_prof_start(int boot){ (void)boot; }
 
 /* thread sampling on Linux (the stall report shows where a busy thread runs): the thread gets SIGPROF and its
@@ -708,6 +751,13 @@ int plat_thread_pc(void* hv, u64* pc){ HostThread* h=hv; if(!h) return 0;
 int plat_addr_module(u64 a, char* name, int n, u64* off){ Dl_info di; if(!dladdr((void*)(uintptr_t)a,&di) || !di.dli_fname) return 0;
   const char* b=strrchr(di.dli_fname,'/'); snprintf(name,n,"%s%s%s",b? b+1 : di.dli_fname,di.dli_sname? ":" : "",di.dli_sname? di.dli_sname : "");
   *off= di.dli_saddr? a-(u64)(uintptr_t)di.dli_saddr : a-(u64)(uintptr_t)di.dli_fbase; return 1; }
+void plat_system_info(char* o, int n){
+  struct utsname u; char cpu[64]; cpu_name(cpu,sizeof cpu); long pg=sysconf(_SC_PHYS_PAGES), ps=sysconf(_SC_PAGE_SIZE);
+  if(uname(&u)){ memset(&u,0,sizeof u); snprintf(u.sysname,sizeof u.sysname,"Linux"); }
+  snprintf(o,n,"%s %s %s, %s, %d threads, %.1f GB RAM",u.sysname,u.release,u.machine,cpu[0]? cpu : "unknown CPU",plat_ncpu(),
+           pg>0 && ps>0? (double)pg*(double)ps/1073741824.0 : 0.0); }
+int plat_crash_dump(const char* path){ (void)path; return 0; }   /* Windows only for now */
+void plat_notice(const char* text){ plat_message(text,0,0); }
 int plat_addr_base(u64 a, char* name, int n, u64* off){ Dl_info di; if(!dladdr((void*)(uintptr_t)a,&di) || !di.dli_fname) return 0;
   const char* b=strrchr(di.dli_fname,'/'); snprintf(name,n,"%s",b? b+1 : di.dli_fname); *off=a-(u64)(uintptr_t)di.dli_fbase; return 1; }
 int plat_text_input(const u16* def, u16* out, int max){ (void)def; (void)out; (void)max; return -1; }

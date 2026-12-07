@@ -122,7 +122,10 @@ notice) that the recompiler and every recompiled game show when they start.
     lan_interface=         the adapter's IP; empty = found by itself (the network that reaches the host)
     lan_peers=             friends' IPs, comma separated: only on Tailscale/WireGuard (no broadcast), one side is enough
     resolution=1           internal resolution scale (0.25 .. 4)
-    fps_limit=1            1 = 60 FPS like the console, 0 = unlimited
+    fps_limit=60           60 FPS like the console; 30, 90, 120, or 0 = unlimited
+    show_fps=0             1 = FPS counter in the top-left corner
+    anisotropic_filtering=0  2 / 4 / 8 / 16 = sharper textures at an angle
+    crash_dump=0           1 = write crash_*.dmp next to the log when the game crashes (bug reports)
     shadows=1              0 skips shadow maps (faster on weak GPUs)
     lsfg=1                 frame generation with YOUR OWN copy of Lossless
                            Scaling (its Lossless.dll is read at run time, it is

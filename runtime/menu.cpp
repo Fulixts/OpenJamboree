@@ -506,9 +506,9 @@ static void tab_graphics(void) {
   section("Loading");
   toggle("Save converted textures to disk", "texture_cache", 1, "Makes loading screens much shorter from the second time on. Applies the next time the game starts.");
   section("Smoothness");
-  bool lim = iv("fps_limit", 1) == 1;
+  bool lim = iv("fps_limit", 60) != 0;
   if (switch_row("Lock to 60 FPS (like the console)", &lim, "The game runs at 60. Unlocking doesn't make it faster, it only works the graphics card harder."))
-    seti("fps_limit", lim ? 1 : 0);
+    seti("fps_limit", lim ? 60 : 0);
   toggle("Force V-Sync", "forced_vsync", 0, "Removes tearing, but can lower the FPS on slow PCs.");
   toggle("Compile shaders in the background", "shader_thread", 1, "Avoids small hitches when a new effect shows up.");
 }
