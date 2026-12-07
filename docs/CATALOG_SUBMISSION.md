@@ -11,8 +11,11 @@ a free developer account (https://recomplauncher.com/dev) makes the review faste
   needs a name of its own (suggestion: "OpenJamboree Online"), and its page should say it is a fork and what it adds.
 - The fork stays on update 2.3.0 (owner's decision, 2026-12-03). Upstream's issue #24 says 2.4.0 is the only update a
   Switch can still download, so only players who kept a 2.3.0 dump can build it. Say so on the page.
-- Online between two real PCs is still untested (`docs/JAMBOREE_PORT.md` next step 15), and so is the Linux build
-  outside CI (next step 17). Both should pass before the page promises them.
+- Online between two real PCs works: on 2026-12-06 a Windows host and a friend on Linux played a whole party over
+  ZeroTier (the friend dropped twice and rejoined, bug 44). The page can promise online play; say drops can still happen.
+- 2026-12-07 attempt: "Look It Up" finds v0.3.11 with the three builds. Sending needs the owner signed in with GitHub
+  (Fulixts) and an Email field filled by the owner. Screenshots: `catalog_1..4` (board dice roll, night gates, fish
+  cage minigame, ice/cloud minigame).
 
 ## Step 1: your project
 

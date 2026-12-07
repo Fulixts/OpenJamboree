@@ -2,7 +2,7 @@
    Licensed under the GNU Affero General Public License v3.0, see LICENSE.txt and NOTICE.txt.
    Forks and derived works have to keep the credit to SwitchRecomp by MZ Labs and the startup screen. */
 /* win32 backend: window, WGL, keyboard, XInput.
-   F1 help  F3 screenshot  F4 fps limit  F11 fullscreen  hold Esc quit */
+   F3 screenshot  F4 fps limit  F11 fullscreen (Esc menu > Controls > Shortcuts moves them), Esc the menu */
 #include "rt.h"
 #include "audio.h"
 #include <windows.h>
@@ -18,15 +18,14 @@ static char g_script[8192];
 static HANDLE g_ready;
 static volatile LONG g_mouse_mode, g_mouse_invert, g_mouse_dx, g_mouse_dy;
 static int g_pad_by_position;   /* pad_buttons=1: Switch positions (xbox B = A); 0: by label (xbox A = A) */
-static volatile LONG g_mouse_sensitivity=100; /* F1 scale, curved: 10% = 5x, 500% = 1250x */
-static int g_controls_open;
+static volatile LONG g_mouse_sensitivity=100; /* Esc menu scale, curved: 10% = 5x, 500% = 1250x */
 int g_background;   /* SWR_BACKGROUND=1: tests run off-screen without taking focus (win_thread); audio.c mutes */
 static u64 g_mouse_time;
 static i32 g_mouse_rx, g_mouse_ry;
 extern int menu_is_open(void);
 static void mouse_capture(void){
   if(g_background) return;   /* ClipCursor is system-wide: a test window must not free the clip of the user's own game */
-  int active=g_mouse_mode && !g_controls_open && !menu_is_open() &&GetForegroundWindow()==g_hwnd && !IsIconic(g_hwnd);
+  int active=g_mouse_mode && !menu_is_open() &&GetForegroundWindow()==g_hwnd && !IsIconic(g_hwnd);
   if(active){ RECT r; GetClientRect(g_hwnd,&r); MapWindowPoints(g_hwnd,NULL,(POINT*)&r,2); ClipCursor(&r); }
   else ClipCursor(NULL);
   InterlockedExchange(&g_mouse_dx,0); InterlockedExchange(&g_mouse_dy,0);
@@ -150,7 +149,7 @@ static int sdl_read(XST* s){
 /* in-game menu (menu.cpp) */
 extern int menu_is_open(void); extern void menu_key(int,int); extern void menu_char(unsigned); extern void menu_mouse_pos(int,int);
 extern void menu_mouse_button(int,int); extern void menu_wheel(float); extern void menu_pad(unsigned,int); extern void menu_draw_gl(void);
-#define UI_BLOCK (g_controls_open || menu_is_open())
+#define UI_BLOCK (menu_is_open())
 
 static void set_fullscreen(int on){
   DWORD st=GetWindowLong(g_hwnd,GWL_STYLE);
@@ -213,110 +212,6 @@ volatile int g_rec_toggle;
 
 void backend_rec_state(int on){ if(g_hwnd) PostMessageA(g_hwnd,WM_APP+8,(WPARAM)on,0); }
 
-/* F1: controls and the mouse/audio options, drawn like the recompiler's settings page (same colors and layout: light
-   gray page, rows with the value in cyan, cyan frame on the selected row, button hints at the bottom). the options
-   get saved in the game's ini */
-#define CW_W 760
-#define CW_H 668
-#define CW_ROW 46
-#define CW_LIST_Y 84
-#define CW_NOPT 4
-static const char* inversion_names[]={"Normal", "Left / right inverted", "Up / down inverted", "Both inverted"};
-static const char* const cw_keys[][2]={
-  {"D-Pad","Arrows"}, {"Left stick","W A S D"}, {"Right stick","I J K L (or the mouse)"}, {"A  B  X  Y","X/Space  Z  C  V"},
-  {"L  R  ZL  ZR","Q  E  1  3"}, {"+  -","Enter  Backspace"}, {"Stick clicks","U  O"}, {"Controller","Xbox / Nintendo Switch Pro"}};
-static const char* const cw_fkeys[][2]={
-  {"F1","This page"}, {"F3","Screenshot"}, {"F4","FPS limit on/off"}, {"F5","Diagnostic trace"},
-  {"F6","Record video"}, {"F7","Full resolution capture"}, {"F8","Fast-forward (OpenGL)"}, {"F9","Pro Controller / one Joy-Con"}, {"F11","Fullscreen"}, {"Esc","Hold 1.5 s to quit"}};
-static int cw_sel;
-static HFONT cw_font(int px, int weight){ return CreateFontA(-px,0,0,0,weight,0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,"Segoe UI"); }
-static void cw_value(int i, char* o, size_t n){
-  switch(i){
-    case 0: snprintf(o,n,"%s",g_mouse_mode?"Mouse":"I J K L keys"); break;
-    case 1: snprintf(o,n,"%s",inversion_names[g_mouse_invert&3]); break;
-    case 2: snprintf(o,n,"%s%ld%%%s",g_mouse_sensitivity>10?"<  ":"",g_mouse_sensitivity,g_mouse_sensitivity<500?"  >":""); break;
-    default: snprintf(o,n,"%s",g_opt_audio_slowdown?"On":"Off"); } }
-static void cw_change(int i, int dir){
-  extern void ini_set(const char*,const char*); char value[8];
-  if(i==0){ g_mouse_mode=!g_mouse_mode; snprintf(value,sizeof value,"%ld",g_mouse_mode); ini_set("mouse_right_stick",value); }
-  else if(i==1){ g_mouse_invert=(g_mouse_invert+(dir<0?3:1))&3; snprintf(value,sizeof value,"%ld",g_mouse_invert); ini_set("mouse_invert",value); }
-  else if(i==2){ LONG n= dir==0? 100 : g_mouse_sensitivity+dir*10; if(n<10) n=10; if(n>500) n=500; g_mouse_sensitivity=n;
-    snprintf(value,sizeof value,"%.2f",n/100.0); ini_set("mouse_sensitivity",value); }
-  else { g_opt_audio_slowdown=!g_opt_audio_slowdown; ini_set("audio_slowdown",g_opt_audio_slowdown?"1":"0"); } }
-static void cw_rect(HDC dc, int x, int y, int w, int h, COLORREF c){ RECT r={x,y,x+w,y+h}; HBRUSH b=CreateSolidBrush(c); FillRect(dc,&r,b); DeleteObject(b); }
-static void cw_text(HDC dc, HFONT f, const char* t, int x, int y, int w, int h, UINT fmt, COLORREF c){
-  RECT r={x,y,x+w,y+h}; SelectObject(dc,f); SetTextColor(dc,c); DrawTextA(dc,t,-1,&r,fmt|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX); }
-/* a round button hint like the recompiler's bottom bar: dark circle with the letter, then the action */
-static int cw_hint(HDC dc, HFONT fl, HFONT ft, int right, int y, const char* key, const char* what){
-  SIZE sz; SelectObject(dc,ft); GetTextExtentPoint32A(dc,what,(int)strlen(what),&sz);
-  int x=right-sz.cx; cw_text(dc,ft,what,x,y-16,sz.cx+2,32,DT_LEFT,RGB(45,45,45));
-  HBRUSH b=CreateSolidBrush(RGB(45,45,45)); HPEN pn=(HPEN)GetStockObject(NULL_PEN); SelectObject(dc,b); SelectObject(dc,pn);
-  int cx=x-24; Ellipse(dc,cx-14,y-14,cx+15,y+15); DeleteObject(b);
-  cw_text(dc,fl,key,cx-14,y-15,29,29,DT_CENTER,RGB(255,255,255));
-  return cx-30; }
-static void cw_paint(HWND h){
-  PAINTSTRUCT ps; HDC wdc=BeginPaint(h,&ps);
-  HDC dc=CreateCompatibleDC(wdc); HBITMAP bm=CreateCompatibleBitmap(wdc,CW_W,CW_H); HGDIOBJ obm=SelectObject(dc,bm);
-  SetBkMode(dc,TRANSPARENT);
-  HFONT fh=cw_font(30,FW_NORMAL), fb=cw_font(21,FW_NORMAL), fs=cw_font(17,FW_NORMAL), fk=cw_font(16,FW_SEMIBOLD);
-  const COLORREF bg=RGB(235,235,235), text=RGB(45,45,45), dim=RGB(130,130,130), accent=RGB(8,175,200), sep=RGB(205,205,205);
-  cw_rect(dc,0,0,CW_W,CW_H,bg);
-  cw_text(dc,fh,"Controls",40,18,500,48,DT_LEFT,text);
-  cw_rect(dc,20,66,CW_W-40,1,text);
-  static const char* const names[CW_NOPT]={"Right stick","Mouse direction","Mouse sensitivity","Smooth audio slowdown"};
-  for(int i=0;i<CW_NOPT;i++){ int y=CW_LIST_Y+i*CW_ROW; char v[64]; cw_value(i,v,sizeof v);
-    if(i) cw_rect(dc,40,y,CW_W-80,1,sep);
-    cw_text(dc,fb,names[i],64,y,360,CW_ROW,DT_LEFT,text);
-    cw_text(dc,fb,v,CW_W-380,y,316,CW_ROW,DT_RIGHT,accent); }
-  { /* the selected row: cyan frame with round corners, like the recompiler's cursor */
-    int y=CW_LIST_Y+cw_sel*CW_ROW; HPEN pn=CreatePen(PS_SOLID,4,accent); SelectObject(dc,pn); SelectObject(dc,GetStockObject(NULL_BRUSH));
-    RoundRect(dc,38,y-1,CW_W-38,y+CW_ROW+2,10,10); DeleteObject(pn); }
-  int ky=CW_LIST_Y+CW_NOPT*CW_ROW+22;
-  cw_text(dc,fs,"KEYBOARD",64,ky,300,24,DT_LEFT,dim); cw_text(dc,fs,"KEYS",410,ky,300,24,DT_LEFT,dim);
-  for(int i=0;i<(int)(sizeof cw_keys/sizeof cw_keys[0]);i++){ int y=ky+28+i*28;
-    cw_text(dc,fs,cw_keys[i][0],64,y,120,28,DT_LEFT,text); cw_text(dc,fs,cw_keys[i][1],170,y,220,28,DT_LEFT,accent); }
-  for(int i=0;i<(int)(sizeof cw_fkeys/sizeof cw_fkeys[0]);i++){ int y=ky+28+i*28;
-    cw_text(dc,fs,cw_fkeys[i][0],410,y,50,28,DT_LEFT,accent); cw_text(dc,fs,cw_fkeys[i][1],460,y,260,28,DT_LEFT,text); }
-  cw_rect(dc,30,CW_H-60,CW_W-60,1,text);
-  int x=cw_hint(dc,fk,fb,CW_W-40,CW_H-30,"A","Change");
-  cw_hint(dc,fk,fb,x-20,CW_H-30,"B","Back");
-  cw_text(dc,fs,"Esc or F1: back to the game",40,CW_H-46,300,32,DT_LEFT,dim);
-  BitBlt(wdc,0,0,CW_W,CW_H,dc,0,0,SRCCOPY);
-  DeleteObject(fh); DeleteObject(fb); DeleteObject(fs); DeleteObject(fk);
-  SelectObject(dc,obm); DeleteObject(bm); DeleteDC(dc); EndPaint(h,&ps); }
-static LRESULT CALLBACK controls_proc(HWND h,UINT m,WPARAM w,LPARAM l){
-  switch(m){
-    case WM_ERASEBKGND: return 1;
-    case WM_PAINT: cw_paint(h); return 0;
-    case WM_KEYDOWN:
-      if(w==VK_ESCAPE || w==VK_F1 || w==VK_BACK || w=='Z'){ DestroyWindow(h); return 0; }
-      if(w==VK_UP || w=='W'){ if(cw_sel>0) cw_sel--; }
-      else if(w==VK_DOWN || w=='S'){ if(cw_sel<CW_NOPT-1) cw_sel++; }
-      else if(w==VK_LEFT || w=='A') cw_change(cw_sel,-1);
-      else if(w==VK_RIGHT || w=='D' || w==VK_RETURN || w==VK_SPACE || w=='X') cw_change(cw_sel,+1);
-      else if(w=='R' && cw_sel==2) cw_change(2,0);
-      InvalidateRect(h,NULL,FALSE); return 0;
-    case WM_MOUSEMOVE: case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: {
-      int x=(short)LOWORD(l), y=(short)HIWORD(l), i=(y-CW_LIST_Y)/CW_ROW;
-      if(y>=CW_LIST_Y && i>=0 && i<CW_NOPT && x>=38 && x<CW_W-38){
-        if(i!=cw_sel){ cw_sel=i; InvalidateRect(h,NULL,FALSE); }
-        /* sensitivity: the left half lowers it, the right half raises it */
-        if(m!=WM_MOUSEMOVE){ cw_change(i, m==WM_RBUTTONDOWN? -1 : i==2 && x<CW_W/2? -1 : +1); InvalidateRect(h,NULL,FALSE); } }
-      else if(m==WM_LBUTTONDOWN && y>CW_H-60) DestroyWindow(h);
-      return 0; }
-    case WM_CLOSE: DestroyWindow(h); return 0; }
-  return DefWindowProcA(h,m,w,l); }
-static void show_controls(void){
-  int fs=g_fullscreen; g_controls_open=1; keys_held=0; mouse_capture(); if(fs) set_fullscreen(0);
-  HINSTANCE hi=GetModuleHandle(NULL); WNDCLASSA wc={0}; wc.lpfnWndProc=controls_proc; wc.hInstance=hi;
-  wc.hCursor=LoadCursor(NULL,IDC_ARROW); wc.hbrBackground=NULL; wc.lpszClassName="SwitchRecompControls"; RegisterClassA(&wc);
-  RECT parent; GetWindowRect(g_hwnd,&parent); RECT r={0,0,CW_W,CW_H}; AdjustWindowRect(&r,WS_CAPTION|WS_SYSMENU,FALSE);
-  int ww=r.right-r.left, wh=r.bottom-r.top, x=(parent.left+parent.right-ww)/2, y=(parent.top+parent.bottom-wh)/2; if(x<0) x=0; if(y<0) y=0;
-  HWND h=CreateWindowA(wc.lpszClassName,"SwitchRecomp - Controls",WS_CAPTION|WS_SYSMENU,x,y,ww,wh,g_hwnd,NULL,hi,NULL);
-  EnableWindow(g_hwnd,FALSE); ShowWindow(h,SW_SHOW); SetFocus(h);
-  MSG msg; while(IsWindow(h) && GetMessageA(&msg,NULL,0,0)>0){ TranslateMessage(&msg); DispatchMessageA(&msg); }
-  EnableWindow(g_hwnd,TRUE); SetForegroundWindow(g_hwnd); if(fs) set_fullscreen(1); g_controls_open=0; keys_held=0; mouse_capture();
-}
 /* keys -> HidNpadButton bits, from the [Keyboard] keys of the .ini (main.c) */
 static u64 keymap(WPARAM k){ extern unsigned long long keybind_bits(int vk); return keybind_bits((int)k); }
 
@@ -338,23 +233,22 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
     /* SetCursorPos on the spot sends WM_SETCURSOR now, so the arrow shows (or hides) without waiting for the mouse to move */
     if(w==VK_ESCAPE){ if(!(l&(1<<30))){ menu_key(VK_ESCAPE,1); keys_held=0; mouse_capture(); POINT p; if(GetCursorPos(&p)) SetCursorPos(p.x,p.y); } return 0; }
     if(menu_is_open()){ menu_key((int)w,1); return 0; }
-    if((l&(1<<30)) && (w==VK_F1||w==VK_F3||w==VK_F4||w==VK_F5||w==VK_F6||w==VK_F7||w==VK_F8||w==VK_F9||w==VK_F11)) return 0;
-    if(w==VK_F11){ set_fullscreen(!g_fullscreen); return 0; }
-    if(w==VK_F1){ show_controls(); return 0; }
-    if(w==VK_F3){ g_shot_req=1; return 0; }
-    if(w==VK_F6){ g_rec_toggle=1; return 0; }
-    if(w==VK_F8){ if(swr_speed_cycle()) set_game_title(h,NULL); return 0; }
-    if(w==VK_F7){ extern volatile int g_png_capture_req; g_png_capture_req=1; return 0; }
-    if(w==VK_F5){ extern void gpu_gl_dump_rts(void); extern void kernel_dump_threads(void); extern __thread FILE* g_log_redirect;
-      CreateDirectoryA("captures",NULL); FILE* f=fopen("captures/threads.txt","w");   /* written next to the trace */
-      if(f){ g_log_redirect=f; kernel_dump_threads(); g_log_redirect=NULL; fclose(f); }
-      kernel_dump_threads(); gpu_gl_dump_rts(); return 0; }
-    if(w==VK_F9){ /* controller 1: Pro Controller or one Joy-Con held on its own. Motion minigames ask for one Joy-Con
-                     ("Use one Joy-Con to play motion minigames"): switch here, then answer Yes */
-      extern int hid_get_single(void); extern void hid_set_single(int); extern void ini_set(const char*, const char*);
-      int on=!hid_get_single(); hid_set_single(on); ini_set("single_joycon",on? "1" : "0");
-      set_game_title(h,on? "Controller: one Joy-Con (motion: right stick tilts, O shakes)" : "Controller: Pro Controller"); return 0; }
-    if(w==VK_F4){ g_opt_fps= g_opt_fps==0? 1 : 0; char t[64]; snprintf(t,sizeof t,"FPS limit: %s",g_opt_fps==0? "unlimited" : "60"); set_game_title(h,t); { extern void ini_set(const char*, const char*); char v[8]; snprintf(v,sizeof v,"%d",g_opt_fps); ini_set("fps_limit",v); } return 0; }
+    { int a=hotkey_action((int)w); if(a>=0){   /* the shortcut keys (Esc menu > Controls > Shortcuts); F1 does nothing */
+      if(l&(1<<30)) return 0;
+      switch(a){
+        case HK_FULLSCREEN: set_fullscreen(!g_fullscreen); break;
+        case HK_SHOT: g_shot_req=1; break;
+        case HK_RECORD: g_rec_toggle=1; break;
+        case HK_FF: if(swr_speed_cycle()) set_game_title(h,NULL); break;
+        case HK_NORMAL: if(swr_speed_normal()) set_game_title(h,NULL); break;
+        case HK_CAPTURE: { extern volatile int g_png_capture_req; g_png_capture_req=1; break; }
+        case HK_TRACE: { extern void gpu_gl_dump_rts(void); extern void kernel_dump_threads(void); extern __thread FILE* g_log_redirect;
+          CreateDirectoryA("captures",NULL); FILE* f=fopen("captures/threads.txt","w");   /* written next to the trace */
+          if(f){ g_log_redirect=f; kernel_dump_threads(); g_log_redirect=NULL; fclose(f); }
+          kernel_dump_threads(); gpu_gl_dump_rts(); break; }
+        case HK_JOYCON: set_game_title(h,hotkey_joycon_toggle()); break;
+        case HK_FPS: set_game_title(h,hotkey_fps_toggle()); break; }
+      return 0; } }
     keys_held|=keymap(w); return 0;
   case WM_SYSKEYUP: case WM_KEYUP: if(w==VK_ESCAPE) return 0; if(menu_is_open()) menu_key((int)w,0); keys_held&=~keymap(w); return 0;
   case WM_CHAR: if(menu_is_open() && w>=32) menu_char((unsigned)w); return 0;
@@ -369,14 +263,14 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
   case WM_KILLFOCUS: keys_held=0; ClipCursor(NULL); InterlockedExchange(&g_mouse_dx,0); InterlockedExchange(&g_mouse_dy,0); return 0;
   case WM_INPUT: {
     RAWINPUT raw; UINT size=sizeof raw;
-    if(g_mouse_mode && !g_controls_open && GetForegroundWindow()==h && GetRawInputData((HRAWINPUT)l,RID_INPUT,&raw,&size,sizeof(RAWINPUTHEADER))==sizeof raw && raw.header.dwType==RIM_TYPEMOUSE && !(raw.data.mouse.usFlags&MOUSE_MOVE_ABSOLUTE)){
+    if(g_mouse_mode && GetForegroundWindow()==h && GetRawInputData((HRAWINPUT)l,RID_INPUT,&raw,&size,sizeof(RAWINPUTHEADER))==sizeof raw && raw.header.dwType==RIM_TYPEMOUSE && !(raw.data.mouse.usFlags&MOUSE_MOVE_ABSOLUTE)){
       InterlockedExchangeAdd(&g_mouse_dx,raw.data.mouse.lLastX); InterlockedExchangeAdd(&g_mouse_dy,raw.data.mouse.lLastY);
     }break;
   }
   case WM_APP+8: set_game_title(h,w? "RECORDING (F6 to stop)" : "Video saved in the recordings folder"); return 0;
   case WM_APP+7: { char t[64]; if(w) snprintf(t,sizeof t,"LSFG ON x%d (frame generation)",(int)l); else snprintf(t,sizeof t,"LSFG standby"); set_game_title(h,t); return 0; }
   case WM_SETCURSOR: if(menu_is_open()){ if(LOWORD(l)==HTCLIENT){ SetCursor(LoadCursor(NULL,IDC_ARROW)); return TRUE; } break; }
-    if((g_fullscreen || (g_mouse_mode && !g_controls_open && GetForegroundWindow()==h)) && LOWORD(l)==HTCLIENT){ SetCursor(NULL); return TRUE; } break;
+    if((g_fullscreen || (g_mouse_mode && GetForegroundWindow()==h)) && LOWORD(l)==HTCLIENT){ SetCursor(NULL); return TRUE; } break;
   }
   return DefWindowProcA(h,m,w,l);
 }
@@ -417,7 +311,7 @@ static void win_thread(void* arg){ (void)arg;
 }
 
 void video_init(const char* title){
-  snprintf(g_title,sizeof g_title,"%s - SwitchRecomp  (F1 help)",title);
+  snprintf(g_title,sizeof g_title,"%s - SwitchRecomp",title);
   { const char* e=getenv("SWR_BACKGROUND"); g_background= e && *e=='1'; }
   xinput_load();
   timeBeginPeriod(1);

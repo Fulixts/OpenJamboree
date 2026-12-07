@@ -19,6 +19,9 @@ foreach ($f in (git ls-files)) {
     New-Item -ItemType Directory -Force (Split-Path -Parent $dst) | Out-Null
     Copy-Item -LiteralPath $f $dst
 }
+# the version in the launcher's done file, so an update runs the setup step again (bug 45)
+$mf = Join-Path $stage 'recomplauncher.json'
+[IO.File]::WriteAllText($mf, ([IO.File]::ReadAllText($mf)).Replace('0.0.0-dev', $Version))
 Copy-Item -Recurse python (Join-Path $stage 'python')
 Get-ChildItem (Join-Path $stage 'python') -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
 Copy-Item tools\nsp_extract\out\nsp_extract.exe (Join-Path $stage 'tools\nsp_extract.exe')

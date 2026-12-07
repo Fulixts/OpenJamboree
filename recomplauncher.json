@@ -20,14 +20,14 @@
       "id": "keys",
       "label": "Your prod.keys, dumped from your own Switch",
       "role": "key",
-      "shared": "switch.prod-keys"
+      "formats": [{ "type": "file", "extensions": ["keys"] }]
     }
   ],
   "prepare": {
     "program": ["python/python.exe", "launcher/prepare.sh"],
-    "args": ["-u", "{install}/launcher/prepare.py", "--keys={input:keys}", "--base={input:game}", "--update={input:update}", "--data={data}"],
+    "args": ["-u", "{install}/launcher/prepare.py", "--keys={input:keys}", "--base={input:game}", "--update={input:update}", "--data={data}", "--release=0.0.0-dev"],
     "label": "Building the game from your copy (20 to 40 minutes the first time)",
-    "done": ["{install}/games/openjamboree_build.json"]
+    "done": ["{install}/games/openjamboree_build.json", "{install}/games/release-0.0.0-dev.txt"]
   },
   "start": {
     "program": ["games/SuperMarioPartyJamboree.exe", "games/SuperMarioPartyJamboree"]

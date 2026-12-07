@@ -64,6 +64,8 @@ changed, so the owner can see they're current.
 
 ## Build and test
 
+- A PR is finished only when CI passes on all three builds (`windows`, `linux`, `macos`). The fork's headless macOS
+  build links `gpu_nogl.c` instead of the GL files, so new GL-side functions called from shared code need a stub there.
 - For an owner playtest update, run `_work/playtest-build.ps1` on the source checkout they want to test. It applies a
   successful build when the game is closed and stages it when it is running. Use `-ApplyPending` after exit.
   To build for an isolated test, use `python/python.exe _work/build.py <output>`.

@@ -13,6 +13,7 @@ const char* g_runtime_version=SWR_RUNTIME_VERSION;
 #include "rt.h"
 #include "audio.h"
 #include <sys/stat.h>
+#include <time.h>
 static int g_opt_null_trap;   /* null_trap= in the ini */
 
 const SwrModule* g_mod;
@@ -23,7 +24,8 @@ volatile int g_quit;
 int g_frames;
 int g_opt_diag=0;
 int g_opt_docked=1, g_opt_lang=1, g_opt_res=1, g_opt_fps=1, g_opt_vsync=0, g_opt_drs=0;
-float g_opt_resf=1.0f; int g_opt_shadows=1; int g_opt_cmp_low=1; int g_opt_shader_thread=1; int g_opt_drv_excl=-1; int g_opt_shader_proc=-1; u32 g_loop_limit=16384; int g_opt_resdyn=0; int g_opt_prof=0; float g_opt_resmin=0.6f;
+int g_opt_crash_dump=0;   /* crash_dump=1: write crash_*.dmp on a crash (plat_crash_dump) */
+float g_opt_resf=1.0f; int g_opt_shadows=1; int g_opt_cmp_low=1; int g_opt_shader_thread=1; int g_opt_drv_excl=-1; int g_opt_shader_proc=-1; u32 g_loop_limit=16384; int g_opt_resdyn=0; int g_opt_prof=0; float g_opt_resmin=0.6f; int g_opt_aniso=0; int g_opt_show_fps=0;
 static char g_hints_path[1200];
 
 /* ============================================================ exports for the generated code */
@@ -117,6 +119,19 @@ int swr_speed_cycle(void){
   return speed;
 }
 
+/* the normal speed hotkey (F10): back to 1x from fast-forward. 0 when nothing changed */
+int swr_speed_normal(void){
+  if(!swr_speed_available()) return 0;
+  pm_lock(&g_vt_m);
+  if(g_rec_active || swr_speed()==1){ pm_unlock(&g_vt_m); return 0; }
+  __atomic_store_n(&g_vt_on,0,__ATOMIC_RELAXED);
+  speed_set_locked(1);
+  pm_unlock(&g_vt_m);
+  kernel_speed_changed();
+  LOG("fast-forward: 1x\n");
+  return 1;
+}
+
 static void vt_frame(void);
 void swr_vt_frame(void){ vt_frame(); }
 static void vt_frame(void){
@@ -206,7 +221,25 @@ void crash_report(void* host_pc, void* fault, int sig){
     u64 best=0, ga2=0; for(u32 i=0;i<g_mod->nentries;i++){ u64 f=(u64)(size_t)g_mod->entry_fn[i]; if(f<=(u64)(size_t)host_pc && f>best){ best=f; ga2=g_mod->entry_addr[i]; } }
     if(best && (u64)(size_t)host_pc-best<0x100000) logf_(0,"  inside the recompiled code of game function %llx (+%llx on the host)\n",(unsigned long long)ga2,(unsigned long long)((u64)(size_t)host_pc-best)); }
   if(t){ logf_(0,"  thread %llu (%s)\n",(unsigned long long)t->id,t->name); kernel_dump_regs(&t->cpu); }
+  /* which program file the crash is in, and what the OpenGL thread was running: a crash outside the game and the
+     runtime is usually in the video driver (issue #32: an AMD RX 9070 crashed 3 s in with only the bare address) */
+  char mod[64]=""; u64 moff=0;
+  if(plat_addr_module((u64)(size_t)host_pc,mod,sizeof mod,&moff))
+    logf_(0,"  in %s +%llx, %s\n",mod,(unsigned long long)moff,t? "on a game thread" : "on a runtime thread (GPU, audio or window)");
+  { extern void glq_stall_report(char*,size_t); char g[256]; glq_stall_report(g,sizeof g); logf_(0,"  OpenGL thread: %s\n",g); }
+  { extern void gl_driver_messages(char*,size_t); char g[400]; gl_driver_messages(g,sizeof g); logf_(0,"  video driver messages: %s\n",g); }
+  /* the fallback when the log can't explain a crash: a small crash dump, only when the player turned it on */
+  if(g_opt_crash_dump){ char dp[1300]; time_t now=time(NULL); struct tm* lt=localtime(&now); char ts[32]="";
+    if(lt) strftime(ts,sizeof ts,"%Y%m%d_%H%M%S",lt);
+    snprintf(dp,sizeof dp,"%scrash_%s.dmp",g_exedir,ts);
+    if(plat_crash_dump(dp)) logf_(0,"  crash dump written: crash_%s.dmp (attach it with this log)\n",ts);
+    else logf_(0,"  the crash dump could not be written\n"); }
+  else logf_(0,"  if this log doesn't explain the crash: set crash_dump=1 under [Debug] in %s.ini, make it crash again, and attach the crash_*.dmp it writes next to this log\n",g_exename);
   save_hints();
+  { static const char* const drv[]={"atio","atig","amdx","amdvlk","nvogl","nvoglv","ig9icd","ig11icd","ig12icd","igxelp","iglhx","opengl32"};
+    for(size_t i=0;mod[0] && i<sizeof drv/sizeof drv[0];i++) if(!strncasecmp(mod,drv[i],strlen(drv[i])))
+      fatal("The game crashed inside the graphics driver (%s).\n\nUpdate the graphics driver. If it keeps happening, "
+            "report it with the .log (github.com/Fulixts/OpenJamboree/issues).",mod); }
   fatal("The game crashed (invalid memory access). See the .log.");
 }
 
@@ -244,6 +277,9 @@ static void ini_apply(const char* k, const char* v){
     else if(!strcmp(k,"fps_limit")){ g_opt_fps=atoi(v); if(g_opt_fps!=30 && g_opt_fps<60 && g_opt_fps!=0) g_opt_fps=60; }
     else if(!strcmp(k,"resolution")){ g_opt_resf=(float)atof(v); if(g_opt_resf<0.25f) g_opt_resf=0.25f; if(g_opt_resf>4) g_opt_resf=4; }
     else if(!strcmp(k,"shadows")) g_opt_shadows=atoi(v);
+    else if(!strcmp(k,"crash_dump")) g_opt_crash_dump=atoi(v)!=0;
+    else if(!strcmp(k,"anisotropic_filtering")){ int a=atoi(v); g_opt_aniso= a>=16? 16 : a>=8? 8 : a>=4? 4 : a>=2? 2 : 0; }
+    else if(!strcmp(k,"show_fps")) g_opt_show_fps=atoi(v)!=0;
     else if(!strcmp(k,"fps_target")){ /* 30/20: draw every 2nd/3rd frame at normal game speed, 120: frame generation x2 */
       extern int g_opt_frame_skip; extern void lsfg_ini(const char*, const char*); int t=atoi(v);
       g_opt_frame_skip= t==30? 1 : t==20? 2 : 0;
@@ -274,6 +310,7 @@ void ini_load(const char* path){
     char* k=ln; while(*k==' '||*k=='\t') k++; char* ke=k+strlen(k); while(ke>k && (ke[-1]==' '||ke[-1]=='\t')) *--ke=0; while(*v==' '||*v=='\t') v++;
     { char* ve=v+strlen(v); while(ve>v && (ve[-1]==' '||ve[-1]=='\t')) *--ve=0; }
     if(!strcmp(k,"vsync")) continue;   /* removed option */
+    if(!strcmp(k,"fps_limit") && atoi(v)>0 && atoi(v)<30) v="60";   /* old files wrote 1 for 60: written as 60, like the menus */
     const char* kn=ini_norm(k); ini_store(kn,v); ini_apply(kn,v); }
   fclose(f); }
 
@@ -291,8 +328,8 @@ static const IniOpt INI_DISPLAY[]={
   {NULL,NULL,NULL}};
 
 static const IniOpt INI_INPUT[]={
-  {"mouse_right_stick","0","Right stick: 0 = IJKL, 1 = mouse (change with F1)"},
-  {"mouse_sensitivity","1.00","Mouse sensitivity: F1 10%..500% goes from 5x to 1250x speed, on a curve so 100% stays close to before"},
+  {"mouse_right_stick","0","Right stick: 0 = IJKL, 1 = mouse (Windows; the Esc menu's Controls tab changes it)"},
+  {"mouse_sensitivity","1.00","Mouse sensitivity: 10%..500% (Esc menu) goes from 5x to 1250x speed, on a curve so 100% stays close to before"},
   {"mouse_invert","0","Mouse inversion: 0 = normal, 1 = horizontal, 2 = vertical, 3 = both"},
   {"pad_buttons","0","Face button layout: 0 = follow the active controller (Xbox A or Nintendo A confirms),\n;   1 = use Switch positions on any controller (the right button confirms)"},
   {NULL,NULL,NULL}};
@@ -325,11 +362,13 @@ static const IniOpt INI_GRAPHICS[]={
   {"dynamic_resolution_min","0.6","Lowest internal resolution allowed by dynamic_resolution"},
   {"game_dynamic_resolution","0","1 = let the game lower its own resolution like on the console (0 = always full resolution)"},
   {"shadows","1","0 = disable shadow maps (more FPS)"},
+  {"anisotropic_filtering","0","Texture sharpness at an angle: 0 = the game's own setting, 2 / 4 / 8 / 16 = force that level"},
+  {"show_fps","0","1 = FPS counter in the top-left corner"},
   {NULL,NULL,NULL}};
 
 static const IniOpt INI_PERF[]={
   {"fps_target","60","Experimental: 30 or 20 = draw only every 2nd / 3rd frame, the game keeps its normal speed (less GPU work,\n;   effects updated on skipped frames can flicker). 120 = frame generation x2 (needs Lossless.dll, see lsfg). 60 = normal"},
-  {"fps_limit","1","1 = 60 FPS, 30 = cap displayed frames at 30 while the game keeps its 60 Hz update rate, 0 = unlimited. F4 toggles between 60 and unlimited"},
+  {"fps_limit","60","60 = 60 FPS, 30 = cap displayed frames at 30 while the game keeps its 60 Hz update rate, 90 or 120 = higher caps, 0 = unlimited. the FPS limit hotkey (F4) toggles between 60 and unlimited"},
   {"forced_vsync","0","1 = always wait for vsync (can lower FPS a lot on slow PCs)"},
   {"null_trap","0","1 = a write through a NULL pointer stops the game with a precise log (diagnostics; 0 = normal)"},
   {"memory_gb","0","Memory the game sees: 0 = automatic (3.2 GB like the console, more for games that need it,\n;   e.g. Tears of the Kingdom), 4 = console (3.2 GB), 6 or 8 = extended (like yuzu's extended memory layout)"},
@@ -359,8 +398,13 @@ static const IniOpt INI_LAN[]={
   {"lan_peers","","Other PCs that also get every room announcement as unicast, separated by commas. Needed only on networks without\n;   broadcast (Tailscale, WireGuard), and there on one side is enough. Or 127.0.0.2 to test two copies on one PC with lan_interface=127.0.0.1"},
   {NULL,NULL,NULL}};
 
+static const IniOpt INI_HOTKEYS[]={
+  {"hotkey_screenshot","F3","Screenshot"}, {"hotkey_fps_limit","F4","FPS limit on / off"}, {"hotkey_trace","F5","Diagnostic trace"},
+  {"hotkey_record","F6","Record video"}, {"hotkey_capture","F7","Full resolution capture"}, {"hotkey_fast_forward","F8","Fast-forward"},
+  {"hotkey_normal_speed","F10","Normal speed (1x)"}, {"hotkey_joycon","F9","Pro Controller / one Joy-Con"}, {"hotkey_fullscreen","F11","Fullscreen"},
+  {NULL,NULL,NULL}};
 static const IniOpt INI_AUDIO[]={
-  {"audio_slowdown","1","1 = slow live audio smoothly when the PC cannot keep up; retain every queued sample (F1)"},
+  {"audio_slowdown","1","1 = slow live audio smoothly when the PC cannot keep up; retain every queued sample"},
   {NULL,NULL,NULL}};
 static const IniOpt INI_REC[]={
   {"smooth_recording","1","1 = F6 recordings are always smooth: the game runs in slow motion while recording\n;   if the PC can't keep up, but the exported video plays at normal speed with no stutter"},
@@ -371,6 +415,7 @@ static const IniOpt INI_DBG[]={
   {"log","1","Log detail: 1 = normal, 2 = everything (slow)"},
   {"diag","0","1 = automatic diagnostic dumps (F5 always works)"},
   {"profile","0","1 = write profile.txt every 10 seconds (CPU profiler)"},
+  {"crash_dump","0","1 = when the game crashes, also write a small crash dump (crash_*.dmp: call stacks and the program files\n;   loaded, none of the game's memory). Only for a bug report the .log alone can't explain; attach it with the .log"},
   {NULL,NULL,NULL}};
 
 static const IniOpt INI_GAME[]={
@@ -378,7 +423,7 @@ static const IniOpt INI_GAME[]={
   {"game_dump","","Folder with YOUR OWN dump of the game: the one with exefs and romfs inside (nothing is copied).\n;   Empty = the <name>_data folder next to this program. If neither has the game, you are asked for the folder"},
   {NULL,NULL,NULL}};
 
-static const IniSec INI_SECS[]={{"Game",INI_GAME},{"Display",INI_DISPLAY},{"Controls",INI_INPUT},{"Keyboard",INI_KEYS},{"Controller",INI_PADS},{"Graphics",INI_GRAPHICS},{"Performance",INI_PERF},{"Frame generation",INI_FG},{"LAN",INI_LAN},{"Audio",INI_AUDIO},{"Recording",INI_REC},{"Debug",INI_DBG},{NULL,NULL}};
+static const IniSec INI_SECS[]={{"Game",INI_GAME},{"Display",INI_DISPLAY},{"Controls",INI_INPUT},{"Keyboard",INI_KEYS},{"Shortcuts",INI_HOTKEYS},{"Controller",INI_PADS},{"Graphics",INI_GRAPHICS},{"Performance",INI_PERF},{"Frame generation",INI_FG},{"LAN",INI_LAN},{"Audio",INI_AUDIO},{"Recording",INI_REC},{"Debug",INI_DBG},{NULL,NULL}};
 
 static char g_ini_path[1400]; static u64 g_ini_mtime;
 
@@ -393,7 +438,7 @@ void ini_write(void){
   fprintf(f,";  %s - SwitchRecomp settings\n",g_mod && g_mod->title? g_mod->title : g_exename);
   fprintf(f,";  Edit a value and save: most settings apply live while the game runs\n");
   fprintf(f,";  (docked, language, fullscreen and frame generation apply on restart).\n");
-  fprintf(f,";  Keys in game: F1 help, F3 screenshot, F4 FPS limit, F5 trace,\n");
+  fprintf(f,";  Keys in game: Esc menu, F3 screenshot, F4 FPS limit, F5 trace,\n");
   fprintf(f,";  F6 record video, F7 full-res screenshot, F8 fast-forward (OpenGL).\n");
   fprintf(f,";  F9 Pro Controller / one Joy-Con, F11 fullscreen.\n");
   fprintf(f,"; =====================================================================\n");
@@ -450,6 +495,34 @@ int keybind_set(int i, int vk){
     ini_set_apply(INI_KEYS[j].key,out); }
   ini_set_apply(INI_KEYS[i].key,name); return 1; }
 void keybind_reset(void){ for(int i=0;i<keybind_count();i++) ini_set_apply(INI_KEYS[i].key,INI_KEYS[i].def); }
+
+/* shortcut keys (Esc menu > Controls > Shortcuts, [Shortcuts] hotkey_*): Windows key codes; backend_x11.c and
+   backend_sdl.c turn theirs into the same codes. HK_* order is INI_HOTKEYS' order (rt.h) */
+static const struct { int vk; const char* name; } HK_NAMES[]={{0x70,"F1"},{0x71,"F2"},{0x72,"F3"},{0x73,"F4"},{0x74,"F5"},
+  {0x75,"F6"},{0x76,"F7"},{0x77,"F8"},{0x78,"F9"},{0x79,"F10"},{0x7A,"F11"},{0x7B,"F12"},{0x2D,"Insert"},{0x2E,"Delete"},
+  {0x24,"Home"},{0x23,"End"},{0x21,"PageUp"},{0x22,"PageDown"},{0x13,"Pause"},{0x91,"ScrollLock"}};
+const char* hotkey_name(int vk){ for(size_t i=0;i<sizeof HK_NAMES/sizeof HK_NAMES[0];i++) if(HK_NAMES[i].vk==vk) return HK_NAMES[i].name; return NULL; }
+int hotkey_vk(int a){
+  if(a<0 || a>=HK_N) return 0;
+  const char* v=ini_get(INI_HOTKEYS[a].key,INI_HOTKEYS[a].def);
+  for(size_t i=0;i<sizeof HK_NAMES/sizeof HK_NAMES[0];i++){ size_t n=strlen(HK_NAMES[i].name); if(strlen(v)==n && ieq(v,HK_NAMES[i].name,n)) return HK_NAMES[i].vk; }
+  return 0; }   /* empty or unknown: no key */
+int hotkey_action(int vk){ if(vk) for(int a=0;a<HK_N;a++) if(hotkey_vk(a)==vk) return a; return -1; }
+const char* hotkey_label(int a){ return a>=0 && a<HK_N? INI_HOTKEYS[a].help : ""; }
+/* a key another shortcut already has moves over to this one's old key, so nothing is lost */
+int hotkey_set(int a, int vk){
+  const char* name=hotkey_name(vk); if(!name || a<0 || a>=HK_N) return 0;
+  int b=hotkey_action(vk), old=hotkey_vk(a);
+  if(b>=0 && b!=a) ini_set_apply(INI_HOTKEYS[b].key,old? hotkey_name(old) : "");
+  ini_set_apply(INI_HOTKEYS[a].key,name); return 1; }
+void hotkey_reset(void){ for(int a=0;a<HK_N;a++) ini_set_apply(INI_HOTKEYS[a].key,INI_HOTKEYS[a].def); }
+const char* hotkey_fps_toggle(void){
+  ini_set_apply("fps_limit",g_opt_fps==0? "60" : "0");
+  return g_opt_fps==0? "FPS limit: unlimited" : "FPS limit: 60"; }
+const char* hotkey_joycon_toggle(void){   /* motion minigames ask for one Joy-Con: switch here, then answer Yes */
+  extern int hid_get_single(void); extern void hid_set_single(int);
+  int on=!hid_get_single(); hid_set_single(on); ini_set_apply("single_joycon",on? "1" : "0");
+  return on? "Controller: one Joy-Con (motion: right stick tilts, O shakes)" : "Controller: Pro Controller"; }
 
 /* the controller's buttons in XInput bits (LT/RT as 0x10000/0x20000), the Switch bit each line of INI_PADS feeds, and
    the default controller button of each line (by label: + = Start, - = Back) */
@@ -635,8 +708,32 @@ static void resolve_dump(void){
       win_fatal_box(m);
 #endif
     } }
-  fatal("No game dump found.\n\nThis program has no game data of its own. Extract YOUR copy of the game (exefs and romfs, see README.txt) and "
+  fatal("No game dump found.\n\nThis program has no game data of its own. Extract YOUR copy of the game (exefs and romfs, see README.md) and "
         "pick that folder when asked, or set game_dump= in %s.ini.",g_exename); }
+
+/* a "key": "value" string from a small JSON file, or "" */
+static void json_str(const char* js, const char* key, char* o, size_t n){
+  o[0]=0; char k[64]; snprintf(k,sizeof k,"\"%s\"",key); const char* p=strstr(js,k); if(!p) return;
+  p=strchr(p+strlen(k),':'); if(!p) return; p++; while(*p==' ') p++; if(*p!='"') return; p++;
+  size_t i=0; while(*p && *p!='"' && i+1<n) o[i++]=*p++; o[i]=0; }
+
+/* the log header: the PC, what was built from which copy, who started it and the settings that differ from the
+   defaults. Bug reports start from the .log, so everything needed to tell setups apart is in its first lines */
+static void log_header(void){
+  { char si[320]; plat_system_info(si,sizeof si); LOG("system: %s\n",si); }
+  { char p[1300]; snprintf(p,sizeof p,"%sopenjamboree_build.json",g_exedir); FILE* f=fopen(p,"rb");
+    if(f){ char js[4096]; size_t n=fread(js,1,sizeof js-1,f); js[n]=0; fclose(f);
+      char rel[64], ver[32], code[80]; json_str(js,"release",rel,sizeof rel); json_str(js,"version",ver,sizeof ver); json_str(js,"main_sha256",code,sizeof code);
+      LOG("build: OpenJamboree %s, game %s (code %.16s)\n",rel[0]? rel : "?",ver[0]? ver : "?",code[0]? code : "?"); } }
+  { const char* rl=getenv("RECOMPLAUNCHER"); const char* rv=getenv("RECOMPLAUNCHER_VERSION"); int by_rl= rl && !strcmp(rl,"1");
+    LOG("started by: %s%s\n",by_rl? "RecompLauncher " : "the start screen or directly",by_rl? (rv? rv : "(version not given)") : ""); }
+  { char ch[1024]=""; size_t L=0; int nc=0;
+    for(int s=0;INI_SECS[s].title;s++) for(const IniOpt* o=INI_SECS[s].o;o->key;o++){
+      if(!strcmp(o->key,"game_dump") || !strcmp(o->key,"keyboard_text") || strstr(o->key,"path")) continue;   /* paths and names */
+      const char* v=ini_get(o->key,o->def); if(!strcmp(v,o->def)) continue;
+      if(L<sizeof ch-80) L+=snprintf(ch+L,sizeof ch-L,"%s%s=%s",nc? ", " : "",o->key,v);
+      nc++; }
+    LOG("settings changed from the defaults: %s\n",nc? ch : "none"); } }
 
 int swr_main(int argc, char** argv){
   split_path(argv[0]);
@@ -652,6 +749,7 @@ int swr_main(int argc, char** argv){
   pm_init(&g_vt_m);
   g_vt_mi=1;
   LOG("SwitchRecomp - %s (runtime %s, built %s)\n",g_exename,SWR_RUNTIME_VERSION,__DATE__);
+  log_header();
   extern int g_edenvk_want, gpu_nvn_wanted(void);
   g_speed_available=!g_edenvk_want && !gpu_nvn_wanted();
   const char* speed_option=getenv("SWR_SPEED");

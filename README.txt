@@ -98,10 +98,13 @@ notice) that the recompiler and every recompiled game show when they start.
     Esc menu: keyboard, mouse or controller. Up/down picks a row, left/right
               changes it, A/Enter selects, LB/RB or Q/E change tabs, B/Esc
               closes. On a controller View + Menu (Share + Options) opens it.
-    F1 help   F3 screenshot   F4 FPS limit 60 / unlimited   F5 diagnostic trace
+    Shortcuts (change them in the Esc menu > Controls > Shortcuts, or
+    [Shortcuts] hotkey_*= in the .ini; F1 does nothing by default):
+    F3 screenshot   F4 FPS limit on / off   F5 diagnostic trace
     F6 record .mp4 video (Windows)   F7 full-resolution PNG   F8 fast-forward (OpenGL)
     F9 player 1: Pro Controller / one Joy-Con (motion minigames: right stick
        tilts, O shakes; saved as single_joycon= in the .ini)
+    F10 back to normal speed (1x)
     F11 or Alt+Enter fullscreen   Esc opens the in-game menu (Windows and Linux); quitting is a button there
 
   F8 cycles 1x, 2x and 4x. The title shows the target speed. Actual speed
@@ -122,7 +125,10 @@ notice) that the recompiler and every recompiled game show when they start.
     lan_interface=         the adapter's IP; empty = found by itself (the network that reaches the host)
     lan_peers=             friends' IPs, comma separated: only on Tailscale/WireGuard (no broadcast), one side is enough
     resolution=1           internal resolution scale (0.25 .. 4)
-    fps_limit=1            1 = 60 FPS like the console, 0 = unlimited
+    fps_limit=60           60 FPS like the console; 30, 90, 120, or 0 = unlimited
+    show_fps=0             1 = FPS counter in the top-left corner
+    anisotropic_filtering=0  2 / 4 / 8 / 16 = sharper textures at an angle
+    crash_dump=0           1 = write crash_*.dmp next to the log when the game crashes (bug reports)
     shadows=1              0 skips shadow maps (faster on weak GPUs)
     lsfg=1                 frame generation with YOUR OWN copy of Lossless
                            Scaling (its Lossless.dll is read at run time, it is

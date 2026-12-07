@@ -5,11 +5,13 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-06. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-07. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
 | Boot, loading screen | works |
+| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), not yet run on an AMD card |
+| On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
 | Intro movie (bq_op.mp4, H.264 via NVDEC → OpenH264) | 60 FPS source, ~3 min 16 s, unskippable on first boot (same as console). See bug 24 for measured playback. |
 | Title screen ("Press L+R") | renders, music plays (SM_BGM_TITLE) |
@@ -37,14 +39,14 @@ Last updated 2026-12-06. Keep this table current with every change (see `AGENTS.
 | Input | Windows picks the active Xbox, PlayStation or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. Every controller button can be rebound in the Esc menu (`[Controller]` `pad_*=`, Windows and Linux; bug 39). F9 switches to one Joy-Con mode |
 | Button prompts | Windows OpenGL follows the active controller for the shared face-button glyphs and balloon destination icons (bugs 11 and 22) |
 | Minigame select background | worked around (bug 12): the board shows behind the list instead of black; the real cause is open |
-| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu (English, bigger, redesigned on 2026-12-05) is driven like a console settings screen by keyboard, mouse or controller, and shows the mouse arrow in fullscreen too (bugs 36, 39) |
+| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu (English, bigger, redesigned on 2026-12-05) is driven like a console settings screen by keyboard, mouse or controller, and shows the mouse arrow in fullscreen too (bugs 36, 39). Since 2026-12-07 it also has everything upstream's F1 panel had: texture filtering, FPS limit 30/60/90/120/unlimited, FPS counter, 25-400% resolution with the size it renders at, smooth audio slowdown, mouse on the right stick (Windows) and rebindable shortcut keys. F1 does nothing (the old Windows controls window and the Linux/macOS F1 help are gone) |
 | Keyboard keys and controller buttons | the Esc menu's Controls tab is a table: each Switch button, its keyboard keys and its controller button, drawn for the controller in use (Xbox, PlayStation 4/5, Switch). Select a row and press the new key or controller button. Saved as `key_*=` in `[Keyboard]` and `pad_*=` in `[Controller]`; Windows and Linux (Linux only compiled) |
 | Audio | audren mixer runs (DSP-ADPCM voices, BFSTM streams); a stalled output device no longer freezes the game (bug 20). Not checked by ear |
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
 | Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS, on a local build with bug 37's fix (the black-screen freeze and the lobby). Main only got that fix for Linux on 2026-12-06: v0.3.6 to v0.3.9 had it in the Windows code by mistake. the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
-| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off |
+| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). 2026-12-06: a whole party between the owner (Windows host) and a friend on Linux over ZeroTier; the friend dropped twice and rejoined, and the party went on (bug 44). Not tested with any VPN other than ZeroTier, nor on macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
@@ -583,6 +585,66 @@ programs from the runtime cache.
   boot, the first Conectar after the switch was accepted (`internet request accepted` 0.2 s after `nifm reports a
   connection`). A boot with `online=1` from the start still reached the title at 60 FPS.
 
+### Bug 42: AMD cards crashed in the video driver on the first compute readback (fixed upstream, taken)
+
+- **Evidence** (upstream issue #32 and its bug 34, 2026-12-03..06): AMD RX 9070 / RX 7800 XT on Adrenalin 26.11.2
+  crashed about 3 s in, inside the driver, reading address `0x1001b`, first in `glGetBufferSubData` and, after the
+  first workaround, in `glMapBufferRange`.
+- **Cause** (upstream's finding): the driver crashes on the read of a staging buffer the GPU copied compute results
+  into; a draw with no vertex or index buffer behind an offset reads the same kind of bad address.
+- **Fix** (upstream 1.0.4 and 1.0.5, `runtime/gpu_gl.c`): outside NVIDIA the compute staging buffers are mapped once
+  when made (persistent, coherent) and read with `memcpy` after their fence; other readbacks map instead of
+  `glGetBufferSubData`; draws check their vertex and index buffers for the first 20000 checks and skip a draw that has
+  none. The crash report now names the program file it happened in, the OpenGL thread's state and the driver's last
+  message, and says when the crash was inside the graphics driver.
+- **Checked** (2026-12-06, NVIDIA RTX, this PC): the game runs at 60 FPS with the AMD paths forced
+  (`SWR_CS_READBACK=persistent SWR_GL_READBACK=map SWR_VA_CHECK=1`). Not checked: a real AMD card (none here).
+
+### Bug 43: text drawn with letters missing (open)
+
+- **Evidence**: the owner's screenshot of 2026-12-06 (online party, Recomp Launcher build): "alface est    isuali  ando
+  o tabuleiro." for "alface está visualizando o tabuleiro." (`á`, ` v` and `z` missing, their space kept). The same was
+  seen in the plaza PC group list on 2026-12-05 ("A  i riao", right on the next draw) and on the finale
+  ("n rat ations!", check M6). Upstream lists the finale case too, open.
+- **Cause**: not found. The gaps keep their width, so the text layout is right and the glyphs themselves are not drawn;
+  it looks like glyphs that only reach the font sheet the frame they are first used (a dynamic font cache) are drawn
+  before their texture update is seen.
+- **Next**: an F5 trace while a new sentence appears, and compare the font sheet texture's uploads with the draw.
+
+### Bug 45: a Recomp Launcher update kept playing the old build (fixed)
+
+- **Evidence** (owner, 2026-12-07): after updating in the Recomp Launcher, the game still showed the old Esc menu; only
+  uninstalling, installing again and rebuilding brought the new one. The launcher's own log (`launcher-trail.log`)
+  shows every update (v0.3.4 to v0.3.11) going straight from "Install ...: done" to "Play ...": the setup step never
+  ran after an update.
+- **Cause.** The launcher treats a game as set up while every `prepare.done` file exists. Ours was only
+  `games/openjamboree_build.json`, which an update never removes, so `launcher/prepare.py` (and bug 41's runtime
+  check) only ran on the first install. The runtime and the game stayed as first built.
+- **Fix.** `recomplauncher.json` passes `--release=0.0.0-dev` and lists `games/release-0.0.0-dev.txt` as a second
+  `done` file; `make_release.ps1/.sh` and `make_release_macos.sh` write the package's version there. A new release
+  names a file that isn't there yet, so the launcher runs the setup step again; `prepare.py` rebuilds only what
+  changed (bug 41's hash; "Already built" in seconds when nothing did), writes `release-<v>.txt` and removes the old
+  one. The marker also keeps `release`, so the log header shows the version instead of "OpenJamboree ?".
+- **Checked**: `mark_release` leaves only the new file; the stamped manifest names `release-0.4.0.txt`. Not checked
+  yet: a real launcher update from v0.3.11 to v0.4.0 (whether the launcher asks for the .nsp files again or reuses the
+  ones picked before).
+
+### Bug 44: the Linux friend dropped twice in a long online party, and the party went on (open, cause not found)
+
+- **Evidence** (2026-12-06 night, owner hosting on Windows, friend "alface" on Linux, ZeroTier, one
+  `SuperMarioPartyJamboree.log` of 3.4 M lines for the whole evening): the friend joined room `00000101`, then twice
+  the host's game wrote `gamesync delete docs/__pgn/All/__pus/01` (the friend's player document gone from the room).
+  Each time both games went back, opened a new room (`00000102`, then `00000103`), the friend logged in again
+  (`auth IssueToken` for its user) and `joins group ... -> joined`, and the party went on where it stopped.
+- **What the host's log rules out**: the friend's game did not close or crash (its TLS connections to the host stayed
+  up through each drop and only closed after it re-joined); the host had no socket error (only `errno 11`, nothing
+  to read) and ran at 45-60 FPS; no `dns ... refused`. So the direct player-to-player link (Pia over UDP) timed out,
+  and the game removed the player.
+- **Cause: not found.** Candidates: a long stall on the friend's PC (shader compile or texture load on Linux) longer
+  than Pia's timeout, or ZeroTier switching the friend's path between direct and relayed. The friend's log is needed:
+  next time, keep his `SuperMarioPartyJamboree.log` and `.prev.log`, and run both games with `SWR_ONLINE_UDP=1` to see
+  the Pia traffic around the drop. Related: bug 38 (one drop at the first dice roll, 2026-12-04).
+
 ### Bug 41: an update that only changed the runtime kept the old runtime, so v0.3.10 still froze on Linux (fixed)
 
 - **Evidence** (2026-12-06, v0.3.10 from the Recomp Launcher on Linux, Wolf container): the same black screen as bug 37
@@ -813,6 +875,21 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 
 ## 3. Features added
 
+- Esc menu, 2026-12-07 (upstream's F1 panel folded in; the owner wants nothing on F1): Graphics gets Texture filtering
+  (`anisotropic_filtering`), FPS limit 60/30/90/120/Unlimited (`fps_limit`), FPS counter (`show_fps`), resolution
+  25-400% with "Rendering the 3D scene at W x H"; Audio gets Smooth audio slowdown (`audio_slowdown`); Controls gets
+  Mouse (Windows: `mouse_right_stick`, `mouse_invert`, `mouse_sensitivity`) and Shortcuts: each shortcut key can be
+  changed (F1-F12, Insert, Delete, Home, End, Page Up/Down, Pause, Scroll Lock), saved in a new `[Shortcuts]` section
+  as `hotkey_screenshot` (F3), `hotkey_fps_limit` (F4), `hotkey_trace` (F5), `hotkey_record` (F6), `hotkey_capture`
+  (F7), `hotkey_fast_forward` (F8), `hotkey_joycon` (F9), `hotkey_normal_speed` (F10, new: back to 1x) and
+  `hotkey_fullscreen` (F11). A key another shortcut has moves over to that one's old key. The three backends
+  (Windows, X11, SDL/macOS) read the same table (`hotkey_action` in `main.c`). Not `key_*` names like upstream:
+  those are our `[Keyboard]` game keys.
+- Taken from upstream 1.0.5 (2026-12-06): `.ini` options `show_fps=1` (FPS counter in the window's top-left corner,
+  not in captures), `anisotropic_filtering=0/2/4/8/16`, `fps_limit` 90 and 120 (and 60 written instead of the old 1),
+  `crash_dump=1` (`[Debug]`, writes `crash_*.dmp` next to the log on a crash, Windows), a video memory guard that
+  keeps the resolution scale below what fits, and a log header (system, build, who started it, settings changed from
+  the defaults). The Esc menu's 60 FPS switch now writes 60.
 - Keyboard rebinding: `[Keyboard]` in the game's `.ini` has `key_a` ... `key_rstick_click` (24 keys), each a comma list
   of key names (A-Z, 0-9, Space, Enter, Backspace, Tab, Up, Down, Left, Right, Shift, Ctrl, Alt); the defaults are the
   old fixed keys (A = `X,Space`). `main.c` (`keybind_bits`) maps a key to buttons on every press, so a change applies at
@@ -874,6 +951,13 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 
 | Env var | Effect |
 | --- | --- |
+| `SWR_CS_READBACK=persistent` / `=call` | how compute results are read back: persistently mapped buffers (default outside NVIDIA, bug 42) or a driver call |
+| `SWR_GL_READBACK=map` / `=get` | other GPU buffer readbacks: `glMapBufferRange` (default outside NVIDIA) or `glGetBufferSubData` |
+| `SWR_VA_CHECK=1` / `=0` | check the bound vertex and index buffers before every draw (default: the first 20000 outside NVIDIA) |
+| `SWR_GL_DEBUG=0` | turns off logging the video driver's own error and warning messages (on by default; the crash report shows the last one) |
+| `SWR_CRASH_TEST=driver` | crashes inside the video driver on purpose, to check the crash report names it |
+| `SWR_TEST_VRAM_FREE_MB=<MB>` | tests: pretend the graphics card reports this many MB of free video memory (needs `NVX_gpu_memory_info` or `ATI_meminfo`), so the video memory guard caps `resolution=` above 1 to what would fit; checked once a second |
+| `SWR_TEST_FPS_DUMP=1` | with `show_fps=1`, writes the window's top-left corner to `captures/fps_overlay.ppm` |
 | `SWR_DRAW_SYNC=1` (with `SWR_NO_GLQ=1`) | `glFinish` after every draw, logs each draw and the slow ones |
 | `SWR_CMP_LOG=1` | logs shader worker jobs. `try binary` is a cache attempt. Completion labels distinguish binary loads from source compiles |
 | `SWR_IPC_LOG=1` | logs every IPC call and result except hid/audio/nvdrv |
@@ -986,6 +1070,8 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-06 | Owner, online party with the friend on Linux, evening | The friend dropped twice in the middle of the party; both times he came back and the party continued where it stopped. "No fim foi bem legal." Host log: the friend's game stayed connected, the player-to-player link timed out. | open (bug 44) |
+| 2026-12-06 | Owner, online party with a friend (two PCs) | Online works through a whole party: "100% playable". Sometimes text shows with letters missing ("alface est    isuali  ando o tabuleiro."). | online confirmed; letters open (bug 43) |
 | 2026-12-05 | Two copies on one PC (visible, scripted), plaza PC groups | B's "Entrar em um grupo" now lists A's group with name and character (the first draw had letters missing from the name, "A  i riao"; the next one was right). "Sim" joins (host log `joins group ... -> joined`, 2/4 on both), then B leaves on its own 0.5 s later and shows the list again; the owner saw "não foi possível". Later runs: B's stack shows `menu00::JoinSessionFiber` leaving because `IsHost()` is true on B; three runs where A's "Partida online" did nothing were the TLS race (two handshakes at once broke the host's RSA key). | list fixed; TLS race fixed; join still drops (bug 40) |
 | 2026-12-05 | Two background copies on Windows, guest on `127.0.0.1`, plaza PC groups | The guest reached the server and the list showed the full host name. The server accepted the join; the guest logged `Join Fail` about nine seconds later without `Join End`. | loopback reaches the server; game session still fails (bug 40) |
 | 2026-12-05 | Same Windows pair, guest on the host adapter IP, plaza PC groups | The guest logged `Join End`, then `LeaveSession Start` 0.22 s later. `SWR_BEX_BT` printed on two listener calls; the game remained running until the replay stopped it. | reproduced the post-join exit; backtrace survived (bug 40) |
@@ -1098,9 +1184,14 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 21. Bug 34: the game stops before its first image in WSL2 (llvmpipe). See whether it happens on a Linux PC with a GPU
     (the friend), then trace the waiting game thread. The Esc menu on Linux (done 2026-12-03) has only been compiled
     there, since no Linux run reached an image yet.
-22. Also from upstream, not taken yet (see section 11): the launcher's settings rows, texture filtering, the FPS
-    counter, the video memory guard, 90/120 FPS limits and remappable hotkeys (into the Esc menu), `.xci` input, a
+22. Also from upstream, not taken yet (see section 11): the launcher's settings rows, the FPS counter, texture
+    filtering and 90/120 FPS in the Esc menu (they are `.ini` options now), remappable hotkeys, `.xci` input, a
     smaller release zip.
+23. Bug 43: letters missing from text (see the bug for the next trace).
+24. Bug 42: a check on a real AMD card (someone with one).
+25. Bug 44: the friend's log (and `SWR_ONLINE_UDP=1` on both) from the next party with a drop.
+26. Bug 45: update v0.3.11 to v0.4.0 in the Recomp Launcher and see the setup step run (and whether it asks for the
+    files again).
 
 ## 9. Board coverage
 
@@ -1188,3 +1279,13 @@ Comparison of 2026-12-03 (upstream, now ZabianGaming/OpenJamboree, 43 commits pa
   Launcher already does), the folder reorganisation (`recompiler/`, `launcher/app/`, `tools/dev/`, `deps/`), README.txt
   merged into README.md and the changelog moved, and its base game 1.1.0 target. `runtime/` keeps the same path in
   both, so runtime commits still cherry-pick.
+
+Comparison of 2026-12-06 (upstream at its 1.0.5, 61 commits past its PR #16 with no shared history since):
+- Taken (code applied from upstream's `runtime/`, docs rewritten here): the AMD crash fixes (bug 42), the vertex and
+  index buffer guard, the video driver message log and the crash report's driver line, the optional crash dump, the
+  log header, the "game data is incomplete" message instead of a bare `svcBreak`, and from its F1 panel the FPS
+  counter, texture filtering, the video memory guard and 90/120 FPS as `.ini` options. Its F1 panel itself
+  (`settings_ui.c`) and its `[Hotkeys]` table were left out: the Esc menu and `[Keyboard]` use the same keys.
+  `recomplauncher.json` asks for `prod.keys` as a file (Recomp Launcher 0.95 dropped shared keys).
+- Not taken: its setup for 1.0.0 copies with the 1.1.0 update and `title.keys` (its game version, not the fork's
+  2.3.0), the start screen and Update button, and the folder reorganisation.

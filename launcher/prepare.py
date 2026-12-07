@@ -110,12 +110,23 @@ def check_inputs(tool, keys, base, update):
     print('copy checked: base %s v%d, update %s v%d (%s)' % (b[0], b[1], u[0], u[1], UPDATE_NAME), flush=True)
 
 
+def mark_release(games, release):
+    """leave only this package's release-<v>.txt (the launcher's done file for this version)"""
+    for f in os.listdir(games):
+        if f.startswith('release-') and f.endswith('.txt'): os.remove(os.path.join(games, f))
+    if release:
+        with open(os.path.join(games, 'release-%s.txt' % release), 'w') as f: f.write(release)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--keys', required=True)
     ap.add_argument('--base', required=True)
     ap.add_argument('--update', required=True)
     ap.add_argument('--data', default=os.path.join(HERE, 'data'))
+    # the package's version (make_release stamps it into recomplauncher.json): its release-<v>.txt is a 'done' file,
+    # so after an update the launcher runs this step again instead of playing the old build (bug 45)
+    ap.add_argument('--release', default='')
     a = ap.parse_args()
     for what, p in (('prod.keys', a.keys), ('base game', a.base), ('update', a.update)):
         if not os.path.isfile(p): fail('The %s file is missing: %s' % (what, p))
@@ -140,6 +151,11 @@ def main():
     if (old.get('inputs') == inputs and old.get('build') == BUILD_VERSION and old.get('runtime') == runtime
             and os.path.isfile(main_bin)
             and all(os.path.isfile(f) for f in built)):
+        if old.get('release') != a.release:
+            old['release'] = a.release
+            with open(marker + '.tmp', 'w') as f: json.dump(old, f, indent=1)
+            os.replace(marker + '.tmp', marker)
+        mark_release(games, a.release)
         progress(1.0, 'Already built'); return
     if os.path.isfile(marker): os.remove(marker)
 
@@ -182,8 +198,9 @@ def main():
         trim_intro.trim(movie, short, 60)
 
     tmp = marker + '.tmp'
-    with open(tmp, 'w') as f: json.dump({'inputs': inputs, 'main_sha256': h, 'version': ver, 'build': BUILD_VERSION, 'runtime': runtime}, f, indent=1)
+    with open(tmp, 'w') as f: json.dump({'inputs': inputs, 'main_sha256': h, 'version': ver, 'build': BUILD_VERSION, 'runtime': runtime, 'release': a.release}, f, indent=1)
     os.replace(tmp, marker)
+    mark_release(games, a.release)
     progress(1.0, 'Ready')
 
 

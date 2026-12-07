@@ -162,7 +162,7 @@ Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESS
 | `captures/rt_*.ppm`, `screenshot_*.ppm` | after F5 | The render targets and the presented image |
 
 Press **F5** for a trace of the next frame, **F6** to record on Windows, **F7** for a full-resolution PNG, or
-**F8** to cycle fast-forward on OpenGL. **F1** opens settings and **F11** toggles fullscreen.
+**F8** to cycle fast-forward on OpenGL. **F11** toggles fullscreen. Settings are in the Esc menu; `[Shortcuts]` in the `.ini` (or the menu) moves these keys.
 
 Useful `.ini` options (the game's `.ini` lists them all with comments): `shadows`, `resolution`, `loop_limit`,
 `driver_exclusive`, `shader_thread`, `shader_process`, `memory_gb`, `log=2` (verbose), `diag=1`.

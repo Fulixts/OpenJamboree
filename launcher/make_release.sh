@@ -11,6 +11,8 @@ dotnet publish tools/nsp_extract -c Release -r linux-x64 -o tools/nsp_extract/ou
 STAGE="dist/OpenJamboree-v$VERSION"
 rm -rf "$STAGE"; mkdir -p "$STAGE/tools"
 git ls-files -z | xargs -0 -I{} cp --parents {} "$STAGE/"
+# the version in the launcher's done file, so an update runs the setup step again (bug 45)
+sed "s/0\.0\.0-dev/$VERSION/g" recomplauncher.json > "$STAGE/recomplauncher.json"
 # tools/nsp_extract is the source folder, so the binary goes where launcher/prepare.py looks second (as on macOS).
 # Copied onto the folder's name it landed inside it, where prepare.py never looked: no Linux package could set up
 mkdir -p "$STAGE/tools/nsp_extract/out"
