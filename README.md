@@ -42,7 +42,7 @@ Built on **SwitchRecomp by MZ Labs** (AGPL v3), with fixes for this game. See [`
 | Menus, Party Plaza hub, tutorial, balloon tour, mode list | works |
 | Boards | all seven load and play their first turn; Mega Wiggler's Tree Party plays further (minigame and back, autosave), 55-60 FPS. Full 10-turn parties not played through yet |
 | Minigames | 107 of 112 played to the results in Minigame Bay (the other 5 are locked on the test save) |
-| Online (ZeroTier, Hamachi, Radmin, Tailscale, LAN) | "Automatic" in the Esc menu's Network tab picks the host by itself. Mario Party > Todo o mundo matched two real PCs, Windows and Linux (bugs 37 and 38); the plaza PC's rooms don't work online yet. Two copies on one PC play full online parties; not yet tried between two real PCs, on Linux or on macOS. The adapter is picked by itself; Tailscale/WireGuard need one friend's IP in `lan_peers=`. The Esc menu (Windows and Linux) lists players, joins a host and tests the connection, and on Windows fixes the firewall; on macOS use the Recomp Launcher's Online play setting, or online=1 and online_host=auto (or the host's IP) in the .ini |
+| Online (ZeroTier, Hamachi, Radmin, Tailscale, LAN) | "Automatic" in the Esc menu's Network tab picks the host by itself. Mario Party > Todo o mundo matched two real PCs, Windows and Linux (bugs 37 and 38). A whole party was played between a Windows host and a Linux friend (2026-12-06; the friend dropped twice and the party went on, bug 44); not yet tried on macOS. See [Playing online with friends](#playing-online-with-friends). The adapter is picked by itself; Tailscale/WireGuard need one friend's IP in `lan_peers=`. The Esc menu (Windows and Linux) lists players, joins a host and tests the connection, and on Windows fixes the firewall; on macOS use the Recomp Launcher's Online play setting, or online=1 and online_host=auto (or the host's IP) in the .ini |
 | Fast-forward | F8 cycles 1x, 2x and 4x on OpenGL. Actual speed depends on the scene and hardware |
 | Motion minigames | play as one Joy-Con: press F9, then the right stick (IJKL) tilts and O shakes |
 | Dialogs, text, dice counters, character previews | render (they were clipped away before) |
@@ -59,8 +59,7 @@ Full notes, every bug with its cause and fix, and the plan: [`docs/JAMBOREE_PORT
 
 - Windows 10/11 x64 or Linux x86_64, a GPU with OpenGL 4.3+ (tested on NVIDIA RTX 4060 Ti and RTX 3060).
 - Or an Apple Silicon Mac (macOS 26 for the GPU path; builds, not played yet): see [`docs/MACOS.md`](docs/MACOS.md).
-- Your own Super Mario Party Jamboree with the 1.1.0 update, dumped from your own Switch, with `exefs/` and `romfs/`
-  extracted using your own keys.
+- Your own Super Mario Party Jamboree base game and its 2.3.0 update (.nsp), plus your `prod.keys`, dumped from your own Switch.
 
 ## Setup
 
@@ -96,6 +95,32 @@ Esc opens the in-game menu; quitting is a button there.
 
 If F1 lists F8 as a screenshot shortcut, the game is launching an older runtime. Update the game executable
 with the rebuilt runtime as described in the [developer guide](DEVELOPER_GUIDE.md#2-building).
+
+## Playing online with friends
+
+One player's game is the server; nobody needs a Nintendo account or an outside server. Tested 2026-12-06: a Windows
+host and a friend on Linux played a whole party over ZeroTier.
+
+1. **Everyone installs the game** (Recomp Launcher or Setup above), from their own dump. Use the same release on every PC.
+2. **Put everyone on one network.** Easiest is ZeroTier: one person creates a free network at
+   [my.zerotier.com](https://my.zerotier.com), everyone installs ZeroTier and joins its network ID, and the creator ticks
+   "Auth" for each member. Radmin VPN, Hamachi, Tailscale or the same home Wi-Fi also work
+   ([details](.agents/docs/online-network.md#which-virtual-lan-no-server-of-ours-anywhere)).
+   Check with `ping <friend's ZeroTier IP>`.
+3. **Turn online on in every game.** Esc (or Share + Options) > **Network** tab: **Online** on, **Who hosts: Automatic**,
+   and type your **Nickname**. Automatic picks a host by itself; the **Players on the network** list shows who is in.
+   In the Recomp Launcher you can set the same on the game's page: **Online play > Automatic**. macOS has no Esc menu
+   yet: put `online=1` and `online_host=auto` in `games/SuperMarioPartyJamboree.ini`.
+4. **Windows firewall (host).** If the Network tab says the firewall blocks the game, press **Allow the game in the
+   firewall** and accept Windows' prompt. Linux with `ufw` on: `sudo ufw allow in on zt+`.
+5. **Check the link.** The friends press **Test the connection to the host**; it should say the host answers.
+6. **Play.** Everyone goes to **Mario Party > Todo o mundo** (online) within 2 minutes of each other. The game puts you
+   in one room, fills the empty seats with CPUs and starts the party.
+7. **If someone drops**, the party is not lost: go back in the same way and the game offers to continue where you
+   stopped.
+
+Problems: send the host `games/SuperMarioPartyJamboree.log` and `SuperMarioPartyJamboree.prev.log` (the run before)
+from the PC that had them.
 
 ## Never commit or share
 

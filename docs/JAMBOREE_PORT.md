@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-06. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-07. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -46,7 +46,7 @@ Last updated 2026-12-06. Keep this table current with every change (see `AGENTS.
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
 | Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS, on a local build with bug 37's fix (the black-screen freeze and the lobby). Main only got that fix for Linux on 2026-12-06: v0.3.6 to v0.3.9 had it in the Windows code by mistake. the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
-| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). **Not tested between two real PCs** nor with any VPN other than ZeroTier, nor on Linux or macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off |
+| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). 2026-12-06: a whole party between the owner (Windows host) and a friend on Linux over ZeroTier; the friend dropped twice and rejoined, and the party went on (bug 44). Not tested with any VPN other than ZeroTier, nor on macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
@@ -611,6 +611,22 @@ programs from the runtime cache.
   before their texture update is seen.
 - **Next**: an F5 trace while a new sentence appears, and compare the font sheet texture's uploads with the draw.
 
+### Bug 44: the Linux friend dropped twice in a long online party, and the party went on (open, cause not found)
+
+- **Evidence** (2026-12-06 night, owner hosting on Windows, friend "alface" on Linux, ZeroTier, one
+  `SuperMarioPartyJamboree.log` of 3.4 M lines for the whole evening): the friend joined room `00000101`, then twice
+  the host's game wrote `gamesync delete docs/__pgn/All/__pus/01` (the friend's player document gone from the room).
+  Each time both games went back, opened a new room (`00000102`, then `00000103`), the friend logged in again
+  (`auth IssueToken` for its user) and `joins group ... -> joined`, and the party went on where it stopped.
+- **What the host's log rules out**: the friend's game did not close or crash (its TLS connections to the host stayed
+  up through each drop and only closed after it re-joined); the host had no socket error (only `errno 11`, nothing
+  to read) and ran at 45-60 FPS; no `dns ... refused`. So the direct player-to-player link (Pia over UDP) timed out,
+  and the game removed the player.
+- **Cause: not found.** Candidates: a long stall on the friend's PC (shader compile or texture load on Linux) longer
+  than Pia's timeout, or ZeroTier switching the friend's path between direct and relayed. The friend's log is needed:
+  next time, keep his `SuperMarioPartyJamboree.log` and `.prev.log`, and run both games with `SWR_ONLINE_UDP=1` to see
+  the Pia traffic around the drop. Related: bug 38 (one drop at the first dice roll, 2026-12-04).
+
 ### Bug 41: an update that only changed the runtime kept the old runtime, so v0.3.10 still froze on Linux (fixed)
 
 - **Evidence** (2026-12-06, v0.3.10 from the Recomp Launcher on Linux, Wolf container): the same black screen as bug 37
@@ -1026,6 +1042,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-06 | Owner, online party with the friend on Linux, evening | The friend dropped twice in the middle of the party; both times he came back and the party continued where it stopped. "No fim foi bem legal." Host log: the friend's game stayed connected, the player-to-player link timed out. | open (bug 44) |
 | 2026-12-06 | Owner, online party with a friend (two PCs) | Online works through a whole party: "100% playable". Sometimes text shows with letters missing ("alface est    isuali  ando o tabuleiro."). | online confirmed; letters open (bug 43) |
 | 2026-12-05 | Two copies on one PC (visible, scripted), plaza PC groups | B's "Entrar em um grupo" now lists A's group with name and character (the first draw had letters missing from the name, "A  i riao"; the next one was right). "Sim" joins (host log `joins group ... -> joined`, 2/4 on both), then B leaves on its own 0.5 s later and shows the list again; the owner saw "não foi possível". Later runs: B's stack shows `menu00::JoinSessionFiber` leaving because `IsHost()` is true on B; three runs where A's "Partida online" did nothing were the TLS race (two handshakes at once broke the host's RSA key). | list fixed; TLS race fixed; join still drops (bug 40) |
 | 2026-12-05 | Two background copies on Windows, guest on `127.0.0.1`, plaza PC groups | The guest reached the server and the list showed the full host name. The server accepted the join; the guest logged `Join Fail` about nine seconds later without `Join End`. | loopback reaches the server; game session still fails (bug 40) |
@@ -1144,6 +1161,7 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
     smaller release zip.
 23. Bug 43: letters missing from text (see the bug for the next trace).
 24. Bug 42: a check on a real AMD card (someone with one).
+25. Bug 44: the friend's log (and `SWR_ONLINE_UDP=1` on both) from the next party with a drop.
 
 ## 9. Board coverage
 

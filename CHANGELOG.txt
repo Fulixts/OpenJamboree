@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- README: a step-by-step guide to playing online with friends (ZeroTier, the Network tab, firewall, rejoining
+  after a drop).
 - From upstream 1.0.5: fixes for the crash on AMD graphics cards, a crash report that names the graphics driver,
   the driver's warnings in the log, and a clear message when the game's files are incomplete. Bug 42.
 - From upstream 1.0.5: new .ini options show_fps (FPS counter), anisotropic_filtering, fps_limit 90 / 120 and
