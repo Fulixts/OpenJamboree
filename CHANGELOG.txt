@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fork: the launcher rebuilds the runtime whenever its sources change, even without a BUILD_VERSION bump: v0.3.10 kept
+  the old runtime from before the update, so Linux still stayed on a black screen at start. Bug 41.
 - Fork: Linux: the 1 MB thread stack minimum is now really in the Linux build (the merged fix had gone into the
   Windows code), so the game no longer stays on a black screen at start. Bug 37.
 - Fork: a party started from a plaza PC group no longer freezes after "Open End" (the server never showed the
