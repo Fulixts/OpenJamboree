@@ -39,7 +39,7 @@ Last updated 2026-12-07. Keep this table current with every change (see `AGENTS.
 | Input | Windows picks the active Xbox, PlayStation or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. Every controller button can be rebound in the Esc menu (`[Controller]` `pad_*=`, Windows and Linux; bug 39). F9 switches to one Joy-Con mode |
 | Button prompts | Windows OpenGL follows the active controller for the shared face-button glyphs and balloon destination icons (bugs 11 and 22) |
 | Minigame select background | worked around (bug 12): the board shows behind the list instead of black; the real cause is open |
-| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu (English, bigger, redesigned on 2026-12-05) is driven like a console settings screen by keyboard, mouse or controller, and shows the mouse arrow in fullscreen too (bugs 36, 39) |
+| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu (English, bigger, redesigned on 2026-12-05) is driven like a console settings screen by keyboard, mouse or controller, and shows the mouse arrow in fullscreen too (bugs 36, 39). Since 2026-12-07 it also has everything upstream's F1 panel had: texture filtering, FPS limit 30/60/90/120/unlimited, FPS counter, 25-400% resolution with the size it renders at, smooth audio slowdown, mouse on the right stick (Windows) and rebindable shortcut keys. F1 does nothing (the old Windows controls window and the Linux/macOS F1 help are gone) |
 | Keyboard keys and controller buttons | the Esc menu's Controls tab is a table: each Switch button, its keyboard keys and its controller button, drawn for the controller in use (Xbox, PlayStation 4/5, Switch). Select a row and press the new key or controller button. Saved as `key_*=` in `[Keyboard]` and `pad_*=` in `[Controller]`; Windows and Linux (Linux only compiled) |
 | Audio | audren mixer runs (DSP-ADPCM voices, BFSTM streams); a stalled output device no longer freezes the game (bug 20). Not checked by ear |
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
@@ -611,6 +611,24 @@ programs from the runtime cache.
   before their texture update is seen.
 - **Next**: an F5 trace while a new sentence appears, and compare the font sheet texture's uploads with the draw.
 
+### Bug 45: a Recomp Launcher update kept playing the old build (fixed)
+
+- **Evidence** (owner, 2026-12-07): after updating in the Recomp Launcher, the game still showed the old Esc menu; only
+  uninstalling, installing again and rebuilding brought the new one. The launcher's own log (`launcher-trail.log`)
+  shows every update (v0.3.4 to v0.3.11) going straight from "Install ...: done" to "Play ...": the setup step never
+  ran after an update.
+- **Cause.** The launcher treats a game as set up while every `prepare.done` file exists. Ours was only
+  `games/openjamboree_build.json`, which an update never removes, so `launcher/prepare.py` (and bug 41's runtime
+  check) only ran on the first install. The runtime and the game stayed as first built.
+- **Fix.** `recomplauncher.json` passes `--release=0.0.0-dev` and lists `games/release-0.0.0-dev.txt` as a second
+  `done` file; `make_release.ps1/.sh` and `make_release_macos.sh` write the package's version there. A new release
+  names a file that isn't there yet, so the launcher runs the setup step again; `prepare.py` rebuilds only what
+  changed (bug 41's hash; "Already built" in seconds when nothing did), writes `release-<v>.txt` and removes the old
+  one. The marker also keeps `release`, so the log header shows the version instead of "OpenJamboree ?".
+- **Checked**: `mark_release` leaves only the new file; the stamped manifest names `release-0.4.0.txt`. Not checked
+  yet: a real launcher update from v0.3.11 to v0.4.0 (whether the launcher asks for the .nsp files again or reuses the
+  ones picked before).
+
 ### Bug 44: the Linux friend dropped twice in a long online party, and the party went on (open, cause not found)
 
 - **Evidence** (2026-12-06 night, owner hosting on Windows, friend "alface" on Linux, ZeroTier, one
@@ -857,6 +875,16 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 
 ## 3. Features added
 
+- Esc menu, 2026-12-07 (upstream's F1 panel folded in; the owner wants nothing on F1): Graphics gets Texture filtering
+  (`anisotropic_filtering`), FPS limit 60/30/90/120/Unlimited (`fps_limit`), FPS counter (`show_fps`), resolution
+  25-400% with "Rendering the 3D scene at W x H"; Audio gets Smooth audio slowdown (`audio_slowdown`); Controls gets
+  Mouse (Windows: `mouse_right_stick`, `mouse_invert`, `mouse_sensitivity`) and Shortcuts: each shortcut key can be
+  changed (F1-F12, Insert, Delete, Home, End, Page Up/Down, Pause, Scroll Lock), saved in a new `[Shortcuts]` section
+  as `hotkey_screenshot` (F3), `hotkey_fps_limit` (F4), `hotkey_trace` (F5), `hotkey_record` (F6), `hotkey_capture`
+  (F7), `hotkey_fast_forward` (F8), `hotkey_joycon` (F9), `hotkey_normal_speed` (F10, new: back to 1x) and
+  `hotkey_fullscreen` (F11). A key another shortcut has moves over to that one's old key. The three backends
+  (Windows, X11, SDL/macOS) read the same table (`hotkey_action` in `main.c`). Not `key_*` names like upstream:
+  those are our `[Keyboard]` game keys.
 - Taken from upstream 1.0.5 (2026-12-06): `.ini` options `show_fps=1` (FPS counter in the window's top-left corner,
   not in captures), `anisotropic_filtering=0/2/4/8/16`, `fps_limit` 90 and 120 (and 60 written instead of the old 1),
   `crash_dump=1` (`[Debug]`, writes `crash_*.dmp` next to the log on a crash, Windows), a video memory guard that
@@ -1162,6 +1190,8 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 23. Bug 43: letters missing from text (see the bug for the next trace).
 24. Bug 42: a check on a real AMD card (someone with one).
 25. Bug 44: the friend's log (and `SWR_ONLINE_UDP=1` on both) from the next party with a drop.
+26. Bug 45: update v0.3.11 to v0.4.0 in the Recomp Launcher and see the setup step run (and whether it asks for the
+    files again).
 
 ## 9. Board coverage
 

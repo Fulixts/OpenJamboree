@@ -1082,7 +1082,7 @@ static Tex* tex_from_tic_(u32* tic){
   for(Tex* t=texh[hkey(gva)];t;t=t->next){
     if(t->gva==gva && ((t->w==w && t->h==h) || (t->huge_w==w && t->huge_h==h)) && t->d==d && t->fkey==fkey && t->target==target && !t->is_rt){
       t->last_used=g_frame;
-      if(t->icons && t->icons_on!=(u8)hid_xbox_layout()) tex_upload(t);   /* pad_buttons changed (F1) */
+      if(t->icons && t->icons_on!=(u8)hid_xbox_layout()) tex_upload(t);   /* pad_buttons changed (Esc menu) */
       if(t->skip){ if((i32)(g_frame-t->vt_next)>=0) vt_refresh(t,0); return t; }
       if(g_extw_gen!=t->extw && tex_ext_written(t)){ t->stable=0; t->next_check=g_frame; t->frame_checked=g_frame-1;
         static u32 n; if(++n%600==1) LOG("video: %u texture refreshes after video engine writes (frame %u)\n",n,(u32)g_frame); }
@@ -1152,7 +1152,7 @@ static GLenum wrap(u32 m){ switch(m){ case 0: return GL_REPEAT; case 1: return G
 
 static short samp_ht[4096];
 
-/* anisotropic filtering (F1 settings panel, anisotropic_filtering= in the ini): 0 keeps the game's own level, 2-16 raises it
+/* anisotropic filtering (Esc menu, anisotropic_filtering= in the ini): 0 keeps the game's own level, 2-16 raises it
    on mipmapped linear samplers. existing samplers are updated when it changes */
 static int g_aniso_cur, g_aniso_max=16;
 static void samp_aniso(GLuint s, const u32* tsc, int always){
@@ -3821,7 +3821,7 @@ static void screen_quad(GLuint tex, const float* xf, int tw, int th){
   glTexParameteri(GL_TEXTURE_2D,0x8A48,0x8A49); }   /* restore DECODE for when the game samples it */
 
 static u64 g_window_swaps;
-/* FPS counter (F1 settings panel, show_fps= in the ini): game frames per second and the average frame time, drawn in the
+/* FPS counter (Esc menu, show_fps= in the ini): game frames per second and the average frame time, drawn in the
    window's top-left corner after the game image. it isn't in F3/F7 captures or F6 recordings, which read the game
    image. a 5x7 pixel font in a small texture, blitted with integer scaling */
 static const char g_fps_chars[]="0123456789.FPSms -";
@@ -4311,7 +4311,7 @@ static void rt_rescale(float ns){
   if(oom && ns>old){ static int back; if(!back){ back=1; WARN("gpu: out of video memory at %.0f%%, back to %.0f%%\n",ns*100,old*100);
       g_res_vram_max=old; g_res_oom=1; rt_rescale(old); back=0; } } }
 
-/* video memory guard for the resolution scale (F1 settings panel). once a second: the render targets that scale, their size
+/* video memory guard for the resolution scale (Esc menu). once a second: the render targets that scale, their size
    at 100%, and the free video memory (NVIDIA and AMD report it). g_res_vram_max is the largest scale whose targets
    still fit with a reserve left for the game's textures; never below 100% */
 static void res_mem_step(void){
@@ -4342,7 +4342,7 @@ static float res_target(void){
     static float said; if(said!=g_opt_resf){ said=g_opt_resf; LOG("gpu: resolution %.0f%% needs more free video memory, rendering at %.0f%%\n",g_opt_resf*100,f*100); } }
   return f; }
 
-/* for the F1 settings panel */
+/* for the Esc menu */
 void gpu_gl_res_info(float* vram_max, int* scene_w, int* scene_h){ *vram_max=g_res_vram_max; *scene_w=g_scene_w; *scene_h=g_scene_h; }
 
 static u64 rd_t0, rd_f0, rd_busy0, rd_cpu0, rd_swap; static int rd_hold, rd_up; static u64 rd_lastdown;
@@ -4391,7 +4391,7 @@ static void frame_stats(void){
   rd_swap+=g_tm[TM_SWAP];
   for(int k=0;k<TM_N;k++){ g_tmp[k]+=g_tm[k]; g_tm[k]=0; } g_fr_shnew=st_sh_new;
   res_mem_step();
-  { /* resolution changed (F1 settings panel or the ini): apply once it has stayed the same for 0.3 s, so stepping through
+  { /* resolution changed (Esc menu or the ini): apply once it has stayed the same for 0.3 s, so stepping through
        several values resizes the render targets once */
     extern int g_opt_resdyn; extern float g_opt_resf; u64 now=plat_ns();
     if(g_opt_resf!=g_res_req){ g_res_req=g_opt_resf; g_res_req_t=now; }
@@ -4660,7 +4660,7 @@ u64 gpu_gl_screenshot(const char* path){
   u64 t0=plat_ns(); while((i32)(__atomic_load_n(&g_shot_done,__ATOMIC_SEQ_CST)-my)<0 && plat_ns()-t0<30000000000ull) plat_sleep_ns(2000000);
   return g_last_shot_hash; }
 
-/* internal resolution scale now (F1 settings panel), 0 when the OpenGL renderer isn't drawing */
+/* internal resolution scale now (Esc menu), 0 when the OpenGL renderer isn't drawing */
 float gpu_gl_render_scale(void){ extern int g_edenvk_on; return g_gl && !g_edenvk_on? g_scale : 0; }
 
 void gpu_gl_dump_rts(void){ if(!g_gl) return; Work k; memset(&k,0,sizeof k); k.kind=WK_DUMP; q_push(&k); }

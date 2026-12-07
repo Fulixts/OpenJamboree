@@ -82,7 +82,7 @@ macOS (Apple Silicon): `brew install sdl3 cmake pkg-config mesa python3`, then t
 `games/SuperMarioPartyJamboree`. It builds but has not been played yet, and it has no Esc menu or F6 recording yet:
 [`docs/MACOS.md`](docs/MACOS.md).
 
-Saves go to `games/<Game>_data/save/`. Controls and options: [`README.txt`](README.txt) (F1 in game shows the keys).
+Saves go to `games/<Game>_data/save/`. Controls and options: [`README.txt`](README.txt) and the Esc menu (F1 does nothing).
 Keyboard: arrows = D-pad, WASD = left stick, IJKL = right stick, U/O = stick clicks, X/Space = A, Z = B, C = X, V = Y,
 Q = L, E = R, Enter = +, Backspace = -. Change any of them, and any controller button (Xbox, PlayStation, Switch), in the Esc menu's Controls tab (or
 `[Keyboard]` and `[Controller]` in the .ini). The Esc menu works with a controller too: up/down rows, left/right values,
@@ -91,10 +91,9 @@ A confirms the selected Dice Block or balloon destination, X opens Look Around, 
 `pad_buttons=1` forces Switch positions on any controller.
 F3 saves a screenshot, F5 traces a frame, F6 records video, F7 captures a full-resolution PNG, and F8 changes play
 speed on OpenGL (the window title shows the speed target; starting a recording returns it to 1x).
-Esc opens the in-game menu; quitting is a button there.
-
-If F1 lists F8 as a screenshot shortcut, the game is launching an older runtime. Update the game executable
-with the rebuilt runtime as described in the [developer guide](DEVELOPER_GUIDE.md#2-building).
+Esc opens the in-game menu; quitting is a button there. Every shortcut key can be changed in the Esc menu's Controls
+tab (Shortcuts), along with the mouse on the right stick (Windows); the Graphics tab has texture filtering, the FPS limit
+(30, 60, 90, 120 or unlimited) and an FPS counter.
 
 ## Playing online with friends
 

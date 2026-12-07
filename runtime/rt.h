@@ -349,6 +349,13 @@ int swr_speed(void);
 int swr_speed_available(void);
 int swr_speed_cycle(void);
 int swr_speed_normal(void);   /* back to 1x; 0 when nothing changed */
+/* shortcut keys (main.c, [Shortcuts] in the .ini, Esc menu > Controls): vk = Windows key code */
+enum { HK_SHOT, HK_FPS, HK_TRACE, HK_RECORD, HK_CAPTURE, HK_FF, HK_NORMAL, HK_JOYCON, HK_FULLSCREEN, HK_N };
+int hotkey_action(int vk);   /* HK_* or -1 */
+int hotkey_vk(int a); const char* hotkey_name(int vk); const char* hotkey_label(int a);
+int hotkey_set(int a, int vk); void hotkey_reset(void);
+const char* hotkey_fps_toggle(void);     /* the FPS limit on/off; the title bar text */
+const char* hotkey_joycon_toggle(void);  /* player 1: Pro Controller / one Joy-Con; the title bar text */
 void swr_record_clock(int on);
 int swr_smooth_clock(void);
 u64 swr_wait_clock(void);

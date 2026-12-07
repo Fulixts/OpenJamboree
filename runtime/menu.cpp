@@ -65,6 +65,9 @@ int padbind_from_phys(unsigned hit);
 void padbind_set(int i, int src);
 void padbind_reset(void);
 int backend_pad_kind(void);
+void gpu_gl_res_info(float* vram_max, int* scene_w, int* scene_h);
+int hotkey_vk(int a); const char* hotkey_name(int vk); const char* hotkey_label(int a);
+int hotkey_set(int a, int vk); void hotkey_reset(void);
 extern char g_exename[], g_exedir[];
 }
 
@@ -85,6 +88,8 @@ static void q_unlock(void) { pthread_mutex_unlock(&g_ql); }
 static void set_open(LONG v) { __atomic_store_n(&g_open, v, __ATOMIC_SEQ_CST); }
 #endif
 
+#define HOTKEY_ROW 1000   /* g_capture at or above this: the Shortcuts row (HK_* in rt.h) waiting for a key */
+#define HOTKEY_N 9
 static volatile int g_capture = -1;   /* Controls tab: the Switch button waiting for a new key or controller button */
 
 static void push(int type, int a, int b, float f) {
@@ -225,6 +230,7 @@ static void drain(void) {
     switch (e.type) {
       case EV_KEY: {
         bool rep = held[e.a & 255]; held[e.a & 255] = e.b != 0;
+        if (g_capture >= HOTKEY_ROW && e.b) { g_pad_hints = false; if (!rep && hotkey_set(g_capture - HOTKEY_ROW, e.a)) g_capture = -1; break; }
         if (g_capture >= 0 && e.b) { g_pad_hints = false; if (!rep && keybind_set(g_capture, e.a)) g_capture = -1; break; }   /* the press is the answer */
         /* ImGui gets releases always (no key stays held there) and presses only while typing, so Tab and the arrows
            can't move its own focus around */
@@ -493,22 +499,31 @@ static void tab_graphics(void) {
   static const char* const dn[] = {"TV mode: 1080p (sharper)", "Handheld mode: 720p (lighter)"};
   static const char* const dv[] = {"1", "0"};
   combo("Console mode", "docked", dn, dv, 2, "1", "The game draws in 1080p in TV mode and 720p in handheld mode. Applies the next time the game starts.");
-  static const char* const rn[] = {"50% (fastest)", "75%", "100% (native)", "150%", "200%", "300%", "400%"};
-  static const char* const rv[] = {"0.5", "0.75", "1", "1.5", "2", "3", "4"};
-  combo("Internal resolution", "resolution", rn, rv, 7, "1",
+  static const char* const rn[] = {"25% (weakest PCs)", "50% (fastest)", "75%", "100% (native)", "125%", "150%", "200%", "250%", "300%", "400%"};
+  static const char* const rv[] = {"0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "2.5", "3", "4"};
+  combo("Internal resolution", "resolution", rn, rv, 10, "1",
         "3D resolution relative to the console's. 1080p x 150% = 1620p, x 200% = 4K; cards like an RTX 3060 handle 150% to 200%. Changes right away.");
   toggle("Dynamic resolution", "dynamic_resolution", 0, "Lowers the resolution by itself when the graphics card can't keep up, to hold 60 FPS.");
   if (iv("dynamic_resolution", 0)) {
     int m = (int)(fv("dynamic_resolution_min", 0.6f) * 100 + 0.5f);
     if (slider_row("Minimum resolution", &m, 25, 100, 5, "%d%%", "How low dynamic resolution may go.")) setf("dynamic_resolution_min", m / 100.0f);
   }
+  { float vm; int w, h; gpu_gl_res_info(&vm, &w, &h); float f = fv("resolution", 1);
+    if (w > 0 && h > 0) info(C_MUTED, "Rendering the 3D scene at %d x %d%s", (int)(w * f + 0.5f), (int)(h * f + 0.5f),
+                             vm > 1 && f > vm + 0.01f ? " (limited by the graphics card's free memory)" : ""); }
+  static const char* const an[] = {"Game default", "2x", "4x", "8x", "16x"};
+  static const char* const av[] = {"0", "2", "4", "8", "16"};
+  combo("Texture filtering", "anisotropic_filtering", an, av, 5, "0",
+        "Anisotropic filtering keeps roads and floors sharp at an angle. 16x costs little on most graphics cards.");
   toggle("Shadows", "shadows", 1, "Turning them off gains FPS on weak graphics cards.");
   section("Loading");
   toggle("Save converted textures to disk", "texture_cache", 1, "Makes loading screens much shorter from the second time on. Applies the next time the game starts.");
   section("Smoothness");
-  bool lim = iv("fps_limit", 60) != 0;
-  if (switch_row("Lock to 60 FPS (like the console)", &lim, "The game runs at 60. Unlocking doesn't make it faster, it only works the graphics card harder."))
-    seti("fps_limit", lim ? 60 : 0);
+  static const char* const fn[] = {"60 (like the console)", "30 (weak PCs)", "90", "120", "Unlimited"};
+  static const char* const fvv[] = {"60", "30", "90", "120", "0"};
+  combo("FPS limit", "fps_limit", fn, fvv, 5, "60",
+        "60 matches the console. 30 draws every other frame while the game keeps its normal speed. Above 60 only works the graphics card harder.");
+  toggle("FPS counter", "show_fps", 0, "Frames per second and frame time in the top-left corner. Not in screenshots or recordings.");
   toggle("Force V-Sync", "forced_vsync", 0, "Removes tearing, but can lower the FPS on slow PCs.");
   toggle("Compile shaders in the background", "shader_thread", 1, "Avoids small hitches when a new effect shows up.");
 }
@@ -516,6 +531,7 @@ static void tab_graphics(void) {
 static void tab_audio(void) {
   int vol = iv("volume", 100);
   if (slider_row("Game volume", &vol, 0, 100, 5, "%d%%", "Changes right away.")) seti("volume", vol);
+  toggle("Smooth audio slowdown", "audio_slowdown", 1, "When the PC can't keep up, the sound slows down smoothly instead of crackling. Every sound still plays.");
 }
 
 /* controller buttons (main.c PAD_NAMES order: A B X Y LB RB LT RT Back Start Up Down Left Right LS RS, XInput's layout,
@@ -618,9 +634,24 @@ static void tab_controls(void) {
   }
   if (button_row("Reset keys and controller buttons", "Keyboard: arrows = D-pad, X/Space = A, Z = B, C = X, V = Y, Q = L, E = R, Enter = +, Backspace = -. "
                                                       "Controller: every button as its name or position says.")) { keybind_reset(); padbind_reset(); g_capture = -1; }
+#ifdef _WIN32
+  section("Mouse");
+  toggle("Mouse moves the right stick", "mouse_right_stick", 0, "The mouse turns the camera while the game window has the focus. The I J K L keys work either way.");
+  static const char* const mi[] = {"Normal", "Left / right inverted", "Up / down inverted", "Both inverted"};
+  int inv = iv("mouse_invert", 0) & 3;
+  if (choice_row("Mouse direction", mi, 4, &inv, "Turns the mouse direction around on the right stick.")) seti("mouse_invert", inv);
+  int sens = (int)(fv("mouse_sensitivity", 1) * 100 + 0.5f);
+  if (slider_row("Mouse sensitivity", &sens, 10, 500, 10, "%d%%", "How fast the mouse moves the right stick. 100% is the default.")) setf("mouse_sensitivity", sens / 100.0f);
+#endif
   section("Shortcuts");
-  info(C_MUTED, "Esc = this menu (controller: View + Menu, or Share + Options)   F3 = screenshot   F6 = record video   F7 = full resolution screenshot   "
-                "F8 = speed up the game (1x, 2x, 4x)   F9 = one Joy-Con (motion minigames)   F11 = fullscreen");
+  info(C_MUTED, "Esc opens this menu (controller: View + Menu, or Share + Options). Pick a row, then press the new key: F1-F12, Insert, Delete, Home, End, Page Up/Down, Pause.");
+  for (int a = 0; a < HOTKEY_N; a++) {
+    int idx = HOTKEY_ROW + a; const char* k = hotkey_name(hotkey_vk(a));
+    char v[64]; if (g_capture == idx) snprintf(v, sizeof v, "Press a key...  (%d)", (int)g_capture_left + 1); else snprintf(v, sizeof v, "%s", k ? k : "(none)");
+    if (button_row(hotkey_label(a), a == 3 ? "Starts or stops a video recording (Windows only). The game stays at 1x while recording." : "A, Enter or a click: then press the new key. Esc cancels.", v, g_capture == idx ? C_ACCENT : 0))
+      g_capture = g_capture == idx ? -1 : idx;
+  }
+  if (button_row("Reset shortcuts", "F3 screenshot, F4 FPS limit, F5 trace, F6 record, F7 full resolution capture, F8 fast-forward, F9 one Joy-Con, F10 normal speed, F11 fullscreen.")) { hotkey_reset(); g_capture = -1; }
 }
 
 static void tab_network(void) {

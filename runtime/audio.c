@@ -174,7 +174,7 @@ void swr_audio_init(void){
     if(plat_thread(audio_output_worker,NULL,256*1024)){
       __atomic_store_n(&worker_running,0,__ATOMIC_RELEASE);
       WARN("audio: output worker could not start, using synchronous playback\n");
-    } else LOG("audio: lossless output queue, adaptive smooth slowdown enabled (F1)\n");
+    } else LOG("audio: lossless output queue, adaptive smooth slowdown enabled (Esc menu > Audio)\n");
   }
   atexit(audio_shutdown);
 }

@@ -2,7 +2,7 @@
    Licensed under the GNU Affero General Public License v3.0, see LICENSE.txt and NOTICE.txt.
    Forks and derived works have to keep the credit to SwitchRecomp by MZ Labs and the startup screen. */
 /* X11 + GLX 4.3 backend, the linux version of backend_win32.c (wayland desktops run it through XWayland).
-   controllers come from SDL2, loaded at run time like XInput on windows. F1 help F3 screenshot F4 fps limit F5
+   controllers come from SDL2, loaded at run time like XInput on windows. F3 screenshot F4 fps limit F5
    trace F7 full res screenshot F8 fast-forward F11/Alt+Enter fullscreen, Esc (or Back+Start on a pad) the in-game menu
    (menu.cpp). the Xvfb tests run on this too (screenshots, scripted input); SWR_BACKGROUND=1 shows no window at all:
    the game draws into an offscreen GLX pbuffer and the real keyboard and pads are left alone */
@@ -130,19 +130,8 @@ static void set_title(const char* status){
   XFlush(dpy);
 }
 
-static const char* HELP=
-  "SwitchRecomp - controls\n\n"
-  "Controller: same as the Switch controller (buttons by position).\n\n"
-  "Keyboard:\n"
-  "  Arrows = D-Pad     W A S D = Left stick    I J K L = Right stick\n"
-  "  X / Space = A    Z = B    C = X    V = Y\n"
-  "  Q = L   E = R   1 = ZL   3 = ZR   Enter = +   Backspace = -\n\n"
-  "F1 = this help   F3 = screenshot   F4 = FPS limit 60 / unlimited   F5 = diagnostic dump (trace)\n"
-  "F7 = instant full-resolution screenshot (PNG in the captures folder)\n"
-  "F8 = fast-forward (OpenGL)   F11 / Alt+Enter = fullscreen   Esc = in-game menu (settings, network, quit)";
-
 void video_init(const char* title){
-  snprintf(g_title,sizeof g_title,"%s - SwitchRecomp  (F1 help)",title);
+  snprintf(g_title,sizeof g_title,"%s - SwitchRecomp",title);
   XInitThreads();
   /* let mesa run its own glthread so the driver work isn't on our GPU thread (deck, AMD/intel on linux) */
   if(!getenv("SWR_NO_GLTHREAD")) setenv("mesa_glthread","true",0);
@@ -229,6 +218,8 @@ static int x11_vk(KeySym k){
     case XK_Down: return 0x28; case XK_Prior: return 0x21; case XK_Next: return 0x22; case XK_Home: return 0x24; case XK_End: return 0x23;
     case XK_Delete: return 0x2E; case XK_BackSpace: return 0x08; case XK_space: return 0x20; case XK_Return: case XK_KP_Enter: return 0x0D;
     case XK_Shift_L: case XK_Shift_R: return 0x10; case XK_Control_L: case XK_Control_R: return 0x11; case XK_Alt_L: case XK_Alt_R: return 0x12; }
+  switch(k){ case XK_Insert: return 0x2D; case XK_Pause: return 0x13; case XK_Scroll_Lock: return 0x91; }
+  if(k>=XK_F1 && k<=XK_F12) return (int)(0x70+(k-XK_F1));     /* the shortcut keys */
   if(k>=XK_a && k<=XK_z) return (int)('A'+(k-XK_a));          /* letters and digits: the rebindable game keys */
   if(k>=XK_0 && k<=XK_9) return (int)('0'+(k-XK_0));
   return 0; }
@@ -267,20 +258,22 @@ static void key_down(XKeyEvent* e){
     for(int i=0;i<n;i++){ unsigned char c=(unsigned char)s[i]; if(c>=32 && c!=127) menu_char(c); }   /* Latin-1 = the code point */
     return; }
   if(k==XK_Return && (e->state&Mod1Mask)){ if(once) set_fullscreen(!g_fullscreen); return; }
-  switch(k){
-    case XK_F11: if(once) set_fullscreen(!g_fullscreen); return;
-    case XK_F1: if(once){ LOG("%s\n",HELP); plat_message(HELP,0,0); } return;
-    case XK_F3: if(once) g_shot_req=1; return;
-    case XK_F6: if(once) LOG("F6 video recording is only available on Windows\n"); return;
-    case XK_F7: if(once){ extern volatile int g_png_capture_req; g_png_capture_req=1; } return;
-    case XK_F8: if(once && swr_speed_cycle()) set_title(NULL); return;
-    case XK_F5: if(once){ extern void gpu_gl_dump_rts(void); extern void kernel_dump_threads(void); extern __thread FILE* g_log_redirect;
+  { int a=hotkey_action(x11_vk(k)); if(a>=0){   /* the shortcut keys (Esc menu > Controls > Shortcuts, [Shortcuts] in the .ini) */
+    if(!once) return;
+    switch(a){
+      case HK_FULLSCREEN: set_fullscreen(!g_fullscreen); break;
+      case HK_SHOT: g_shot_req=1; break;
+      case HK_RECORD: LOG("video recording is only available on Windows\n"); break;
+      case HK_FF: if(swr_speed_cycle()) set_title(NULL); break;
+      case HK_NORMAL: if(swr_speed_normal()) set_title(NULL); break;
+      case HK_CAPTURE: { extern volatile int g_png_capture_req; g_png_capture_req=1; break; }
+      case HK_TRACE: { extern void gpu_gl_dump_rts(void); extern void kernel_dump_threads(void); extern __thread FILE* g_log_redirect;
         plat_mkdir("captures"); FILE* f=fopen("captures/threads.txt","w");   /* written next to the trace */
         if(f){ g_log_redirect=f; kernel_dump_threads(); g_log_redirect=NULL; fclose(f); }
-        kernel_dump_threads(); gpu_gl_dump_rts(); } return;
-    case XK_F4: if(once){ g_opt_fps= g_opt_fps==0? 1 : 0; char t[300]; snprintf(t,sizeof t,"FPS limit: %s",g_opt_fps==0? "unlimited" : "60"); set_title(t);
-        extern void ini_set(const char*, const char*); char v[8]; snprintf(v,sizeof v,"%d",g_opt_fps); ini_set("fps_limit",v); } return;
-  }
+        kernel_dump_threads(); gpu_gl_dump_rts(); break; }
+      case HK_JOYCON: set_title(hotkey_joycon_toggle()); break;
+      case HK_FPS: set_title(hotkey_fps_toggle()); break; }
+    return; } }
   keys_held|=keymap(k); }
 
 static i32 axis(u64 b, int neg, int pos){ return ((b>>pos)&1? 32767:0) - ((b>>neg)&1? 32767:0); }

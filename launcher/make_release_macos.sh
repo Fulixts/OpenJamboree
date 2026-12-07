@@ -12,6 +12,8 @@ dotnet publish tools/nsp_extract -c Release -r osx-arm64 -o tools/nsp_extract/ou
 STAGE="dist/OpenJamboree-v$VERSION"
 rm -rf "$STAGE"; mkdir -p "$STAGE/tools"
 git ls-files -z | tar --null -T - -cf - | tar -C "$STAGE" -xf -
+# the version in the launcher's done file, so an update runs the setup step again (bug 45)
+sed "s/0\.0\.0-dev/$VERSION/g" recomplauncher.json > "$STAGE/recomplauncher.json"
 # tools/nsp_extract is the source folder, so the binary goes where launcher/prepare.py looks second
 mkdir -p "$STAGE/tools/nsp_extract/out"
 cp tools/nsp_extract/out-macos/nsp_extract "$STAGE/tools/nsp_extract/out/nsp_extract"

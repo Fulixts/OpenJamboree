@@ -8,7 +8,7 @@
      llvmpipe  Mesa on the CPU, offscreen through EGL
      mesa      zink, then llvmpipe
    The Mesa providers draw into a pbuffer; each swap reads it back (gl_load.c: swr_egl_readback) and the main thread
-   shows it with SDL_Renderer (Metal on macOS). F1 help F3 screenshot F4 fps limit F5 trace F7 full res screenshot
+   shows it with SDL_Renderer (Metal on macOS). F3 screenshot F4 fps limit F5 trace F7 full res screenshot
    F8 fast-forward F11/Alt+Enter fullscreen Esc quit */
 #include "rt.h"
 #include "glfn.h"
@@ -84,17 +84,6 @@ static void set_title(const char* status){
   SDL_SetWindowTitle(win,title);
 }
 
-static const char* HELP=
-  "SwitchRecomp - controls\n\n"
-  "Controller: same as the Switch controller (buttons by position).\n\n"
-  "Keyboard:\n"
-  "  Arrows = D-Pad     W A S D = Left stick    I J K L = Right stick\n"
-  "  X / Space = A    Z = B    C = X    V = Y\n"
-  "  Q = L   E = R   1 = ZL   3 = ZR   Enter = +   Backspace = -\n\n"
-  "F1 = this help   F3 = screenshot   F4 = FPS limit 60 / unlimited   F5 = diagnostic dump (trace)\n"
-  "F7 = instant full-resolution screenshot (PNG in the captures folder)\n"
-  "F8 = fast-forward (OpenGL)   F11 / Alt+Enter = fullscreen   Esc = quit";
-
 /* native provider: a 4.3 core context on the window, made here (main thread) and used on the GL thread */
 static int native_try(void){
   if(!(g_ctx=SDL_GL_CreateContext(win))){ LOG("gl provider: native: no OpenGL 4.3 context (%s)\n",SDL_GetError()); return 0; }
@@ -104,7 +93,7 @@ static int native_try(void){
   return 1; }
 
 void video_init(const char* title){
-  snprintf(g_title,sizeof g_title,"%s - SwitchRecomp  (F1 help)",title);
+  snprintf(g_title,sizeof g_title,"%s - SwitchRecomp",title);
   { const char* e=getenv("SWR_BACKGROUND"); g_bg= e && *e=='1'; }   /* tests: hidden window, real pads ignored */
   { const char* e=getenv("SWR_GL_PROVIDER"); if(e && *e) snprintf(g_provider,sizeof g_provider,"%s",e); }
   pm_init(&g_frame_lock);
@@ -214,24 +203,33 @@ static u64 keymap(SDL_Keycode k){
     case SDLK_J: return 1ull<<44; case SDLK_I: return 1ull<<45; case SDLK_L: return 1ull<<46; case SDLK_K: return 1ull<<47; }
   return 0; }
 
+/* the shortcut keys in Windows key codes, like main.c's [Shortcuts] */
+static int sdl_vk(SDL_Keycode k){
+  if(k>=SDLK_F1 && k<=SDLK_F12) return (int)(0x70+(k-SDLK_F1));
+  switch(k){ case SDLK_INSERT: return 0x2D; case SDLK_DELETE: return 0x2E; case SDLK_HOME: return 0x24; case SDLK_END: return 0x23;
+    case SDLK_PAGEUP: return 0x21; case SDLK_PAGEDOWN: return 0x22; case SDLK_PAUSE: return 0x13; case SDLK_SCROLLLOCK: return 0x91; }
+  return 0; }
+
 static void key_down(const SDL_KeyboardEvent* e){
   SDL_Keycode k=e->key; int once=!e->repeat;
   if(k==SDLK_RETURN && (e->mod&SDL_KMOD_ALT)){ if(once) set_fullscreen(!g_fullscreen); return; }
-  switch(k){
-    case SDLK_ESCAPE: g_quit=1; return;
-    case SDLK_F11: if(once) set_fullscreen(!g_fullscreen); return;
-    case SDLK_F1: if(once){ LOG("%s\n",HELP); plat_message(HELP,0,0); } return;
-    case SDLK_F3: if(once) g_shot_req=1; return;
-    case SDLK_F6: if(once) LOG("F6 video recording is only available on Windows\n"); return;
-    case SDLK_F7: if(once){ extern volatile int g_png_capture_req; g_png_capture_req=1; } return;
-    case SDLK_F8: if(once && swr_speed_cycle()) set_title(NULL); return;
-    case SDLK_F5: if(once){ extern void gpu_gl_dump_rts(void); extern void kernel_dump_threads(void); extern __thread FILE* g_log_redirect;
+  if(k==SDLK_ESCAPE){ g_quit=1; return; }
+  { int a=hotkey_action(sdl_vk(k)); if(a>=0){   /* the shortcut keys (Esc menu > Controls > Shortcuts, [Shortcuts] in the .ini) */
+    if(!once) return;
+    switch(a){
+      case HK_FULLSCREEN: set_fullscreen(!g_fullscreen); break;
+      case HK_SHOT: g_shot_req=1; break;
+      case HK_RECORD: LOG("video recording is only available on Windows\n"); break;
+      case HK_FF: if(swr_speed_cycle()) set_title(NULL); break;
+      case HK_NORMAL: if(swr_speed_normal()) set_title(NULL); break;
+      case HK_CAPTURE: { extern volatile int g_png_capture_req; g_png_capture_req=1; break; }
+      case HK_TRACE: { extern void gpu_gl_dump_rts(void); extern void kernel_dump_threads(void); extern __thread FILE* g_log_redirect;
         plat_mkdir("captures"); FILE* f=fopen("captures/threads.txt","w");   /* written next to the trace */
         if(f){ g_log_redirect=f; kernel_dump_threads(); g_log_redirect=NULL; fclose(f); }
-        kernel_dump_threads(); gpu_gl_dump_rts(); } return;
-    case SDLK_F4: if(once){ g_opt_fps= g_opt_fps==0? 1 : 0; char t[300]; snprintf(t,sizeof t,"FPS limit: %s",g_opt_fps==0? "unlimited" : "60"); set_title(t);
-        extern void ini_set(const char*, const char*); char v[8]; snprintf(v,sizeof v,"%d",g_opt_fps); ini_set("fps_limit",v); } return;
-  }
+        kernel_dump_threads(); gpu_gl_dump_rts(); break; }
+      case HK_JOYCON: set_title(hotkey_joycon_toggle()); break;
+      case HK_FPS: set_title(hotkey_fps_toggle()); break; }
+    return; } }
   keys_held|=keymap(k); }
 
 static i32 axis(u64 b, int neg, int pos){ return ((b>>pos)&1? 32767:0) - ((b>>neg)&1? 32767:0); }

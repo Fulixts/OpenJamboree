@@ -328,8 +328,8 @@ static const IniOpt INI_DISPLAY[]={
   {NULL,NULL,NULL}};
 
 static const IniOpt INI_INPUT[]={
-  {"mouse_right_stick","0","Right stick: 0 = IJKL, 1 = mouse (change with F1)"},
-  {"mouse_sensitivity","1.00","Mouse sensitivity: F1 10%..500% goes from 5x to 1250x speed, on a curve so 100% stays close to before"},
+  {"mouse_right_stick","0","Right stick: 0 = IJKL, 1 = mouse (Windows; the Esc menu's Controls tab changes it)"},
+  {"mouse_sensitivity","1.00","Mouse sensitivity: 10%..500% (Esc menu) goes from 5x to 1250x speed, on a curve so 100% stays close to before"},
   {"mouse_invert","0","Mouse inversion: 0 = normal, 1 = horizontal, 2 = vertical, 3 = both"},
   {"pad_buttons","0","Face button layout: 0 = follow the active controller (Xbox A or Nintendo A confirms),\n;   1 = use Switch positions on any controller (the right button confirms)"},
   {NULL,NULL,NULL}};
@@ -398,8 +398,13 @@ static const IniOpt INI_LAN[]={
   {"lan_peers","","Other PCs that also get every room announcement as unicast, separated by commas. Needed only on networks without\n;   broadcast (Tailscale, WireGuard), and there on one side is enough. Or 127.0.0.2 to test two copies on one PC with lan_interface=127.0.0.1"},
   {NULL,NULL,NULL}};
 
+static const IniOpt INI_HOTKEYS[]={
+  {"hotkey_screenshot","F3","Screenshot"}, {"hotkey_fps_limit","F4","FPS limit on / off"}, {"hotkey_trace","F5","Diagnostic trace"},
+  {"hotkey_record","F6","Record video"}, {"hotkey_capture","F7","Full resolution capture"}, {"hotkey_fast_forward","F8","Fast-forward"},
+  {"hotkey_normal_speed","F10","Normal speed (1x)"}, {"hotkey_joycon","F9","Pro Controller / one Joy-Con"}, {"hotkey_fullscreen","F11","Fullscreen"},
+  {NULL,NULL,NULL}};
 static const IniOpt INI_AUDIO[]={
-  {"audio_slowdown","1","1 = slow live audio smoothly when the PC cannot keep up; retain every queued sample (F1)"},
+  {"audio_slowdown","1","1 = slow live audio smoothly when the PC cannot keep up; retain every queued sample"},
   {NULL,NULL,NULL}};
 static const IniOpt INI_REC[]={
   {"smooth_recording","1","1 = F6 recordings are always smooth: the game runs in slow motion while recording\n;   if the PC can't keep up, but the exported video plays at normal speed with no stutter"},
@@ -418,7 +423,7 @@ static const IniOpt INI_GAME[]={
   {"game_dump","","Folder with YOUR OWN dump of the game: the one with exefs and romfs inside (nothing is copied).\n;   Empty = the <name>_data folder next to this program. If neither has the game, you are asked for the folder"},
   {NULL,NULL,NULL}};
 
-static const IniSec INI_SECS[]={{"Game",INI_GAME},{"Display",INI_DISPLAY},{"Controls",INI_INPUT},{"Keyboard",INI_KEYS},{"Controller",INI_PADS},{"Graphics",INI_GRAPHICS},{"Performance",INI_PERF},{"Frame generation",INI_FG},{"LAN",INI_LAN},{"Audio",INI_AUDIO},{"Recording",INI_REC},{"Debug",INI_DBG},{NULL,NULL}};
+static const IniSec INI_SECS[]={{"Game",INI_GAME},{"Display",INI_DISPLAY},{"Controls",INI_INPUT},{"Keyboard",INI_KEYS},{"Shortcuts",INI_HOTKEYS},{"Controller",INI_PADS},{"Graphics",INI_GRAPHICS},{"Performance",INI_PERF},{"Frame generation",INI_FG},{"LAN",INI_LAN},{"Audio",INI_AUDIO},{"Recording",INI_REC},{"Debug",INI_DBG},{NULL,NULL}};
 
 static char g_ini_path[1400]; static u64 g_ini_mtime;
 
@@ -490,6 +495,34 @@ int keybind_set(int i, int vk){
     ini_set_apply(INI_KEYS[j].key,out); }
   ini_set_apply(INI_KEYS[i].key,name); return 1; }
 void keybind_reset(void){ for(int i=0;i<keybind_count();i++) ini_set_apply(INI_KEYS[i].key,INI_KEYS[i].def); }
+
+/* shortcut keys (Esc menu > Controls > Shortcuts, [Shortcuts] hotkey_*): Windows key codes; backend_x11.c and
+   backend_sdl.c turn theirs into the same codes. HK_* order is INI_HOTKEYS' order (rt.h) */
+static const struct { int vk; const char* name; } HK_NAMES[]={{0x70,"F1"},{0x71,"F2"},{0x72,"F3"},{0x73,"F4"},{0x74,"F5"},
+  {0x75,"F6"},{0x76,"F7"},{0x77,"F8"},{0x78,"F9"},{0x79,"F10"},{0x7A,"F11"},{0x7B,"F12"},{0x2D,"Insert"},{0x2E,"Delete"},
+  {0x24,"Home"},{0x23,"End"},{0x21,"PageUp"},{0x22,"PageDown"},{0x13,"Pause"},{0x91,"ScrollLock"}};
+const char* hotkey_name(int vk){ for(size_t i=0;i<sizeof HK_NAMES/sizeof HK_NAMES[0];i++) if(HK_NAMES[i].vk==vk) return HK_NAMES[i].name; return NULL; }
+int hotkey_vk(int a){
+  if(a<0 || a>=HK_N) return 0;
+  const char* v=ini_get(INI_HOTKEYS[a].key,INI_HOTKEYS[a].def);
+  for(size_t i=0;i<sizeof HK_NAMES/sizeof HK_NAMES[0];i++){ size_t n=strlen(HK_NAMES[i].name); if(strlen(v)==n && ieq(v,HK_NAMES[i].name,n)) return HK_NAMES[i].vk; }
+  return 0; }   /* empty or unknown: no key */
+int hotkey_action(int vk){ if(vk) for(int a=0;a<HK_N;a++) if(hotkey_vk(a)==vk) return a; return -1; }
+const char* hotkey_label(int a){ return a>=0 && a<HK_N? INI_HOTKEYS[a].help : ""; }
+/* a key another shortcut already has moves over to this one's old key, so nothing is lost */
+int hotkey_set(int a, int vk){
+  const char* name=hotkey_name(vk); if(!name || a<0 || a>=HK_N) return 0;
+  int b=hotkey_action(vk), old=hotkey_vk(a);
+  if(b>=0 && b!=a) ini_set_apply(INI_HOTKEYS[b].key,old? hotkey_name(old) : "");
+  ini_set_apply(INI_HOTKEYS[a].key,name); return 1; }
+void hotkey_reset(void){ for(int a=0;a<HK_N;a++) ini_set_apply(INI_HOTKEYS[a].key,INI_HOTKEYS[a].def); }
+const char* hotkey_fps_toggle(void){
+  ini_set_apply("fps_limit",g_opt_fps==0? "60" : "0");
+  return g_opt_fps==0? "FPS limit: unlimited" : "FPS limit: 60"; }
+const char* hotkey_joycon_toggle(void){   /* motion minigames ask for one Joy-Con: switch here, then answer Yes */
+  extern int hid_get_single(void); extern void hid_set_single(int);
+  int on=!hid_get_single(); hid_set_single(on); ini_set_apply("single_joycon",on? "1" : "0");
+  return on? "Controller: one Joy-Con (motion: right stick tilts, O shakes)" : "Controller: Pro Controller"; }
 
 /* the controller's buttons in XInput bits (LT/RT as 0x10000/0x20000), the Switch bit each line of INI_PADS feeds, and
    the default controller button of each line (by label: + = Start, - = Back) */

@@ -681,7 +681,7 @@ static void sighandler(int sig, siginfo_t* si, void* uc_){
       void* bt[40]; int n=backtrace(bt,40); fprintf(stderr,"host pc %p\n",pc); backtrace_symbols_fd(bt,n,2); } }
   crash_report(pc,si->si_addr,sig); _exit(1); }
 
-/* errors and the F1 help as a desktop dialog: zenity (GNOME and most desktops) or kdialog (KDE, steam deck).
+/* errors as a desktop dialog: zenity (GNOME and most desktops) or kdialog (KDE, steam deck).
    without either the text only goes to the log. wait=0 leaves the dialog open while the game runs */
 #include <spawn.h>
 #include <sys/wait.h>
