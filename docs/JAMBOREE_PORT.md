@@ -48,7 +48,7 @@ Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | runtime and game C build; arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
 | Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS, on a local build with bug 37's fix (the black-screen freeze and the lobby). Main only got that fix for Linux on 2026-12-06: v0.3.6 to v0.3.9 had it in the Windows code by mistake. the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
-| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). 2026-12-06: a whole party between the owner (Windows host) and a friend on Linux over ZeroTier; the friend dropped twice and rejoined, and the party went on (bug 44). Not tested with any VPN other than ZeroTier, nor on macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off |
+| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). 2026-12-06: a whole party between the owner (Windows host) and a friend on Linux over ZeroTier; the friend dropped twice and rejoined, and the party went on (bug 44). Not tested with any VPN other than ZeroTier, nor on macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off. 2026-12-08: a friend's game left open idle in the plaza blocked the auto election (bug 56); an undecided peer idle over a minute no longer counts in the vote |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
@@ -1038,6 +1038,25 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   names `glBindBuffer`, `glCopyBufferSubData` and `glDrawElementsInstancedBaseVertexBaseInstance` from their
   wrappers' offsets in that build's exe (checked against its symbol table). Not checked on AMD.
 
+### Bug 56: a game left open in the plaza blocks the auto host election (fixed; owner check pending)
+
+- Symptom (2026-12-08, v0.4.4): entering Online never connects. The log cycles `online: no host found on the network
+  (online_host=auto)` and `no host for ...lp1.t.npln.srv.nintendo.net yet`, with the DNS answer `-`. It had worked on
+  v0.4.0 (the 2026-12-06/07 parties).
+- Evidence: the bypass itself was fine (ZeroTier adapter picked, firewall allowed, `internet request accepted`,
+  `id token requested`); only the host election never resolved. Listening on UDP 47450 showed the friend's game still
+  running from the previous session (a hello every 2 s, host byte 0, undecided 1), sitting in the plaza: he had not
+  opened it that day, he had never closed it.
+- Cause: `auto_host` (`lan.c`, unchanged from v0.4.0 to v0.4.4, so not a v0.4.4 code change) elects the lowest-id
+  undecided game. A game that never enters online mode runs the vote only in its first 10 s reach check, but keeps
+  advertising "undecided" forever; with a lower id than the new game's, it blocks the election indefinitely and the
+  npln name has no host to point at.
+- Fix (`lan.c`): a lobby peer records when it was first seen; an undecided peer seen for over a minute without hosting
+  stops counting in the vote, so the next undecided game hosts. Works against old builds too (their hellos are still
+  read). Workaround on old builds: close the idle game, or set `online_host` to an explicit IP (or empty: this PC hosts).
+- Checked: the runtime builds with the change. In play: owner check M17 (alone, with the friend's idle game still
+  open, online should resolve after about a minute; and a normal two-PC party still elects in seconds).
+
 ## 3. Features added
 
 - Shader seed, 2026-12-08 (bug 52): the launcher's setup step lists the game's shader programs from the player's own
@@ -1248,6 +1267,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-08 | Owner, Recomp Launcher build v0.4.4, online alone over ZeroTier (the friend's game left open from the previous session) | Entering Online never connected: `no host found on the network (online_host=auto)`, the npln DNS answer `-` on every retry. Adapter, firewall and id token all fine. A UDP 47450 sniff showed the friend's idle game helloing undecided every 2 s | bug 56 (the election is blocked by the idle game); fix built, owner check M17 |
 | 2026-12-08 | Recomp Launcher review: v0.4.0 on an RX 9070 XT (driver 32.0.32029.2010, Ryzen AI Z2 Extreme) closed with an access violation after 8 s. Another: Linux hybrid laptop (Radeon 780M + RTX 4050, NVIDIA 615.71.09), smooth on the Radeon, slow and stuck on the first loading screen on the NVIDIA | AMD: bug 54 (the same crash as upstream issue #32). Linux NVIDIA offload: no log yet, next step 24 |
 | 2026-12-08 | Background cold-cache route to Mega Wiggler's Tree Party, before and after the shader seed | Before: 290 frames over 50 ms, 9 over 1 s, ~140,000 draws skipped while compiling (missing/black models). With the seed compiled: 90 slow frames, 2,177 skipped draws; 2-3 s gaps without a shader pending remain on board entry. | improved (bug 52); loading gaps open |
 | 2026-12-08 | Windows background run, 90 s, two virtual pads, every player one Joy-Con, 21:9 | Players 2 and 3 connected, the hold type and the controller applet answered, HUD camera widened 1920 to 2520, no crash; about 35 FPS with another build running on the PC | bugs 49-51 run; real pads and a motion minigame still to check (M15) |
@@ -1317,6 +1337,7 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 | M16 | Widescreen (bug 47) | Esc menu > Graphics > Aspect ratio 21:9 and Window's shape: the scene widens at once without stretching, the HUD keeps its shape centred (Widescreen HUD on) or stretches (off); back to 16:9 looks as before | pending |
 | M14 | Esc menu with a controller (Xbox and PlayStation) | Up/down and the left stick move between rows, left/right change a value, A selects, LB/RB change tabs, B closes. The Controls table names the controller and draws its buttons. Rebind a Switch button to another controller button, check it in game, and check the button that had it took the old one | pending |
 | M12 | Xbox and Switch board and balloon buttons | Switch between physical Xbox and Switch Pro pads while each menu is open. Check A for Dice Block or the balloon destination, X for Look Around, and Y for Board. | pending |
+| M17 | Online=auto with an idle game open (bug 56) | Leave the friend's game open in the plaza (do not enter online mode there), then enter online on yours alone: after about a minute the log says yours hosts (or joins a host) and Online opens. Then a normal two-PC party still elects in seconds | pending |
 
 ## 8. Next steps
 Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session produces a matching stall log.
@@ -1388,6 +1409,8 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 29. Bug 48: if a player reports unpack exit 3, 5, 6 or 7, check the advice fits; exit 1 needs their log.
 30. Issue #23 (bug 53): decide whether Windows players get a double-click setup without the Recomp Launcher
     (upstream's `OpenJamboree.exe` start screen, or a small file picker around `launcher/prepare.py`).
+31. Bug 56: owner check M17 (an idle game open in the plaza). Until the fix is in a release, tell players to close a
+    game nobody is playing: an idle `online_host=auto` game blocks the election for higher-id games.
 
 ## 9. Board coverage
 

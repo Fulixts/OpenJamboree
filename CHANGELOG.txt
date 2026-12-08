@@ -3,6 +3,9 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Online (online_host=auto): a friend's game left open in the plaza no longer blocks the host election forever; after
+  about a minute idle it stops counting and your game hosts or joins. Until this fix is in your build, close games
+  nobody is playing. Bug 56.
 - Windows zip: README.txt now opens with how to start it (it has no .exe to double-click: install it with the
   Recomp Launcher, or run launcher\prepare.py), and the release notes say so. Issue #23, bug 53.
 - AMD cards that crashed inside the driver about 3 s in: a likely cause changed (buffers a draw wrote are deleted
