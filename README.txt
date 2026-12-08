@@ -156,7 +156,10 @@ notice) that the recompiler and every recompiled game show when they start.
     shadows=1              0 skips shadow maps (faster on weak GPUs)
     lsfg=1                 frame generation with YOUR OWN copy of Lossless
                            Scaling (its Lossless.dll is read at run time, it is
-                           never included or copied)
+                           never included or copied); also in the Esc menu
+                           (Graphics > Frame generation: off / up to 60 / 120).
+                           The game still updates at 60 FPS, generation pauses
+                           in online play
     log=2                  log everything (for bug reports)
     renderer=opengl        opengl (default), vulkan, or eden (Eden's Vulkan GPU)
 

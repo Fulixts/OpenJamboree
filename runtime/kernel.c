@@ -234,12 +234,21 @@ static void unlock_nl(u64 addr){
    against the kernel's writes, so the game could stomp our release and leave a dead owner there. the owner is
    bogus if the mutex word is 0, the thread exited, or it's waiting on this mutex itself (or on a condvar of it) */
 static int g_heal_n;
+static int g_freeze_heal, g_stale_frozen;   /* set by the no-image watchdog in main.c while the game is frozen */
+
+/* the no-image watchdog turns this on when a freeze is declared, off when frames resume (bug 58) */
+void kernel_freeze_heal(int on){ g_freeze_heal=on; }
 
 static int owner_is_stale_nl(u32 tagv, u64 addr){
+  g_stale_frozen=0;
   u32 o=tagv&~HANDLE_WAIT; if(!o) return 1;
   if(o==H_CUR_THREAD) return 0;                                   /* not sure, leave it */
   KObj* ob=h_get_nl(o); if(!ob || ob->type!=KO_THREAD) return 0;  /* same thread; never steal from a real owner */
   KThread* ot=(KThread*)ob; if(ot->state==2) return 1;
+  /* bug 58 freeze recovery: the owner is blocked in WaitSynchronization holding a mutex a waiter needs (an
+     nn::async executor worker waited for its task group while the queued tasks needed that same mutex, so
+     nobody could run them). Only while the watchdog reports no new image: a running game never sees this */
+  if(g_freeze_heal && ot->wait_kind==1){ g_stale_frozen=1; return 1; }
   if((ot->wait_kind==2 || ot->wait_kind==3) && ot->wait_addr==addr && wl_has(ot)) return 1;
   return 0; }
 
@@ -307,7 +316,7 @@ void kernel_heal_mutexes(void){
         wl_del(n); int more=wl_count(2,a)>0; wl_add(n);
         u32 nv=n->wait_tag|(more? HANDLE_WAIT : 0);
         if(__atomic_compare_exchange_n(U32(a),&v,nv,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST)){
-          wl_del(n); n->wait_kind=0; wake(n,0); heal_note("stale owner",a,v); changed=1; break; }
+          wl_del(n); n->wait_kind=0; wake(n,0); heal_note(g_stale_frozen? "frozen owner" : "stale owner",a,v); changed=1; break; }
       } else if(!(v&HANDLE_WAIT)){
         if(__atomic_compare_exchange_n(U32(a),&v,v|HANDLE_WAIT,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST)) heal_note("lost waiter flag",a,v);
       }

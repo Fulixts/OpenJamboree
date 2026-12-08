@@ -9,7 +9,7 @@ int swr_main(int argc, char** argv);
 int shp_main(void);
 
 /* laptops with two GPUs: the NVIDIA and AMD drivers read these exports from the exe and pick the dedicated GPU
-   (without them the game ran on the Intel iGPU at 4-8 FPS; bug 58) */
+   (without them the game ran on the Intel iGPU at 4-8 FPS; bug 59) */
 __declspec(dllexport) unsigned long NvOptimusEnablement = 1;
 __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 

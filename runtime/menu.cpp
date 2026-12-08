@@ -534,6 +534,14 @@ static void tab_graphics(void) {
   combo("FPS limit", "fps_limit", fn, fvv, 5, "60",
         "60 matches the console. 30 draws every other frame while the game keeps its normal speed. Above 60 only works the graphics card harder.");
   toggle("FPS counter", "show_fps", 0, "Frames per second and frame time in the top-left corner. Not in screenshots or recordings.");
+  { /* lsfg/lsfg_target/lsfg_multiplier (main.c lsfg_ini); generation only inserts displayed images, the game's own 60 Hz update never changes */
+    static const char* const lfn[] = {"Off", "Up to 60 (smooth the dips)", "120 (x2, smoother)"};
+    int sel = !strcmp(ini_value("lsfg", "1"), "0") ? 0 : atoi(ini_value("lsfg_target", "60")) >= 120 ? 2 : 1;
+    if (choice_row("Frame generation", lfn, 3, &sel, "Generated images between real frames smooth the motion past 60 FPS. Needs your own Lossless.dll; "
+                   "the game stays at 60 and generation pauses in online play. Enabling it after starting with it off needs a restart."))
+      { ini_set_apply("lsfg", sel ? "1" : "0");
+        if (sel) { ini_set_apply("lsfg_target", sel == 2 ? "120" : "60"); ini_set_apply("lsfg_multiplier", "2"); } }
+  }
   toggle("Force V-Sync", "forced_vsync", 0, "Removes tearing, but can lower the FPS on slow PCs.");
   toggle("Compile shaders in the background", "shader_thread", 1, "Avoids small hitches when a new effect shows up.");
 }

@@ -79,6 +79,10 @@ tool/build_tool_linux.sh SwitchRecomp.bin  # Linux tool
 A game folder holds `<Game>` (or `<Game>.exe`), which is a copy of the runtime, plus `<Game>_code.so` /
 `<Game>_code.dll` (the recompiled game), `<Game>_data/`, `<Game>.ini` and `<Game>.log`.
 
+Playtest builds are kept one folder per branch (see "Build and test" in `AGENTS.md`): `games/` is `main` only, and a
+branch's build goes in `games/branches/<branch>/` (`/` as `-`), deleted when the branch merges and `games/` is rebuilt
+from `main`.
+
 For a local Windows playtest, run `_work/playtest-build.ps1` from the source checkout you want to test.
 A successful build updates `games/Recomp.exe` when the game is closed and keeps the previous executable
 at `games/.playtest/Recomp.rollback.exe`. If the game is running, close it and run
@@ -150,7 +154,7 @@ Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESS
 - **Shaders with jumps** run as `while(true){ switch(pc){...} }` with a loop guard (`loop_limit=` in the `.ini`,
   default 16384). A shader that hits the guard returns zeros and costs seconds per frame on small GPUs.
 - **Intel and AMD on Windows**: "driver exclusive mode" (the GL thread and compiler take turns inside the driver).
-  The Intel driver crashes or hangs when two threads are inside it; AMD's hung (bug 60). `driver_exclusive=0|1`.
+  The Intel driver crashes or hangs when two threads are inside it; AMD's hung (bug 61). `driver_exclusive=0|1`.
 
 ---
 

@@ -1592,7 +1592,7 @@ static void worker_start(void){
   { extern int g_opt_drv_excl; const char* e=getenv("SWR_DRV_EXCL");
     int want= e? atoi(e) : g_opt_drv_excl>=0? g_opt_drv_excl : 0;
 #ifdef _WIN32
-    /* Intel crashes and AMD hangs (bug 60) when a compile and a draw are in their driver at once */
+    /* Intel crashes and AMD hangs (bug 61) when a compile and a draw are in their driver at once */
     if(!e && g_opt_drv_excl<0){ const char* v=(const char*)glGetString(GL_VENDOR); if(v && (strstr(v,"Intel") || strstr(v,"ATI") || strstr(v,"AMD"))) want=1; }
 #endif
     if(want){ if(glq_active()){ glq_excl(); g_excl=1; LOG("shaders: driver exclusive mode (compiling and drawing take turns inside the driver; driver_exclusive=0 turns it off)\n"); }
@@ -3878,7 +3878,7 @@ static void screen_swap(void){ { extern int g_opt_show_fps; if(g_opt_show_fps) f
 
 /* ============================================================ LSFG frame gen (user's own Lossless.dll) */
 extern int lsfg_init(void); extern int lsfg_ready(void); extern int lsfg_context(u32,u32); extern GLuint lsfg_in_tex(void); extern void lsfg_reset(void); extern int lsfg_process(int, GLuint*);
-extern int g_lsfg_mult, g_lsfg_height; extern float g_lsfg_target;
+extern int g_lsfg_opt, g_lsfg_mult, g_lsfg_height; extern float g_lsfg_target;
 static GLuint g_lf_fbo; static u64 g_lf_last, g_lf_int=33333333ull; static int g_lf_on, g_lf_W, g_lf_H;
 typedef struct { GLuint tex; u64 t; } LfQ; static LfQ g_lfq[6]; static int g_lfn; static u64 st_lsfg_gen, st_lsfg_ns;
 
@@ -3907,11 +3907,12 @@ static int lsfg_frame(GLuint tex, const float* xf, int tw, int th){
   double base=1e9/(double)g_lf_int;
   int m=(int)(g_lsfg_target/base+0.5); if(m>g_lsfg_mult) m=g_lsfg_mult;
   if(base>g_lsfg_target*(g_lf_on? 0.92 : 0.85)) m=1;     /* already at target */
+  int lf_off; { extern const char* ini_value(const char*, const char*); lf_off= !g_lsfg_opt || !strcmp(ini_value("online","0"),"1"); if(lf_off) m=1; }   /* off live, and never while online play is on */
   { static int ls=-1; int st= m>=2? m : 0; if(st!=ls){ ls=st;
 #ifdef _WIN32
       extern void backend_lsfg_state(int,int); backend_lsfg_state(st!=0,st);
 #endif
-      LOG("lsfg: %s\n",st? "ON" : "standby (the game already reaches the target)"); } }
+      LOG("lsfg: %s\n",st? "ON" : lf_off? "standby (off, or online play is on)" : "standby (the game already reaches the target)"); } }
   if(m<2){ lf_flush(); g_lf_on=0; return 0; }
   /* at a low res scale the real image is smaller than the window, and generating bigger just burns gpu on
      stretched pixels (x0.25 at 720p cost ~29 ms on an iGPU). min 360 */
@@ -4383,7 +4384,7 @@ static void res_dyn_step(void){
   float mx= g_res_settled>0? g_res_settled : g_opt_resf, mn=g_opt_resmin; if(mn>mx) mn=mx;
   /* gpu bound if the GPU thread spends its time in swap, or busy without using cpu */
   int gpu_bound= swapw>0.20 || (busy>0.90 && cpu<0.55*busy);
-  int headroom= fps>=28.5 && swapw<0.04 && busy<0.65;   /* not at a low frame rate: there the time goes elsewhere (driver, iGPU), bug 59 */
+  int headroom= fps>=28.5 && swapw<0.04 && busy<0.65;   /* not at a low frame rate: there the time goes elsewhere (driver, iGPU), bug 60 */
   if(fps<28.5 && gpu_bound && g_scale>mn+0.01f){ float ns=g_scale-0.1f; if(ns<mn) ns=mn; rt_rescale(ns); rd_hold=2; rd_up=0; rd_lastdown=now; }
   else if(headroom && g_scale<mx-0.01f && now-rd_lastdown>20000000000ull){ if(++rd_up>=4){ float ns=g_scale+0.1f; if(ns>mx) ns=mx; rt_rescale(ns); rd_hold=3; rd_up=0; } }
   else rd_up=0; }

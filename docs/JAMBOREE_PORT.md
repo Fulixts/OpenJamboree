@@ -10,11 +10,12 @@ Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.
 | Area | State |
 | --- | --- |
 | Boot, loading screen | works |
-| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 60: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 58) |
+| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
+| Freeze after alt-tabbing from fullscreen | **recovery added** (bug 58), owner check M19: after 6 s with no image and no GPU submits, the mutex heal also hands over mutexes whose owner is blocked in a wait, breaking the stuck nn::async worker cycle from the 2026-12-08 logs |
 | Intro movie (bq_op.mp4, H.264 via NVDEC → OpenH264) | 60 FPS source, ~3 min 16 s, unskippable on first boot (same as console). See bug 24 for measured playback. |
 | Title screen ("Press L+R") | renders, music plays (SM_BGM_TITLE) |
 | Title screen load | **fixed** (bug 3): no stall, balloon characters no longer black |
@@ -41,7 +42,7 @@ Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.
 | Input | Windows picks the active Xbox, PlayStation or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. Every controller button can be rebound in the Esc menu (`[Controller]` `pad_*=`, Windows and Linux; bug 39). F9 switches every player to one Joy-Con. Local multiplayer on Windows and Linux: one controller per player, in connection order (bugs 46 and 49; `multi_controller=0` for the old behaviour); in motion minigames every player holds one Joy-Con (bug 51) |
 | Button prompts | Windows OpenGL follows the active controller for the shared face-button glyphs and balloon destination icons (bugs 11 and 22) |
 | Minigame select background | worked around (bug 12): the board shows behind the list instead of black; the real cause is open |
-| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu (English, bigger, redesigned on 2026-12-05) is driven like a console settings screen by keyboard, mouse or controller, and shows the mouse arrow in fullscreen too (bugs 36, 39). Since 2026-12-07 it also has everything upstream's F1 panel had: texture filtering, FPS limit 30/60/90/120/unlimited, FPS counter, 25-400% resolution with the size it renders at, smooth audio slowdown, mouse on the right stick (Windows) and rebindable shortcut keys. F1 does nothing (the old Windows controls window and the Linux/macOS F1 help are gone) |
+| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu (English, bigger, redesigned on 2026-12-05) is driven like a console settings screen by keyboard, mouse or controller, and shows the mouse arrow in fullscreen too (bugs 36, 39). Since 2026-12-07 it also has everything upstream's F1 panel had: texture filtering, FPS limit 30/60/90/120/unlimited, FPS counter, frame generation off/up to 60/120 (bug 57), 25-400% resolution with the size it renders at, smooth audio slowdown, mouse on the right stick (Windows) and rebindable shortcut keys. F1 does nothing (the old Windows controls window and the Linux/macOS F1 help are gone) |
 | Keyboard keys and controller buttons | the Esc menu's Controls tab is a table: each Switch button, its keyboard keys and its controller button, drawn for the controller in use (Xbox, PlayStation 4/5, Switch). Select a row and press the new key or controller button. Saved as `key_*=` in `[Keyboard]` and `pad_*=` in `[Controller]`; Windows and Linux (Linux only compiled) |
 | Audio | audren mixer runs (DSP-ADPCM voices, BFSTM streams); a stalled output device no longer freezes the game (bug 20). Not checked by ear |
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
@@ -643,7 +644,7 @@ first time they enter each scene, smooth the second time.
 
   | Run | slow frames | over 250 ms | over 1 s | longest | time in slow frames | draws skipped while compiling |
   | --- | --- | --- | --- | --- | --- | --- |
-| 2026-12-08 | Recomp Launcher reviews 14-15 and the RTX 5060 Laptop one (hub logs) | RTX 5060 Laptop: 4-8 FPS, the log shows the Intel iGPU and dynamic resolution rising to 255%. RX 6800 XT: v0.4.4 hangs at the title with RAM filling up (v0.4.0 ran). RTX 5060 desktop: "closes by itself after picking a character"; the log has 12 min at 60 FPS at 300% resolution and ends "closed by the user or the system", no crash recorded | iGPU: bug 58. Resolution: bug 59. AMD hang: bug 60. RTX 5060 close: no cause yet |
+| 2026-12-08 | Recomp Launcher reviews 14-15 and the RTX 5060 Laptop one (hub logs) | RTX 5060 Laptop: 4-8 FPS, the log shows the Intel iGPU and dynamic resolution rising to 255%. RX 6800 XT: v0.4.4 hangs at the title with RAM filling up (v0.4.0 ran). RTX 5060 desktop: "closes by itself after picking a character"; the log has 12 min at 60 FPS at 300% resolution and ends "closed by the user or the system", no crash recorded | iGPU: bug 59. Resolution: bug 60. AMD hang: bug 61. RTX 5060 close: no cause yet |
 | 2026-12-08 | Recomp Launcher reviews (13 in all, 49/100 on v0.4.4) and their logs in the developer hub | "Stuck at 45%" (v0.4.4, RTX 4060) and the unpack exit 3762504530 came with `CHANGELOG.txt` as their log. 2.4.0 update request. Fedora, Radeon 890M: some textures wrong and 16:10 not perfect (its log is a 9 s session, nothing shown). RX 9070 XT log: the bug 54 crash at `atio6axx.dll +714047`. RTX 2060 SUPER at 50 FPS and first-visit compiles: v0.4.0, before bug 52 | setup logs: bug 55 fixed. 45%: next step 31. Textures on the 890M: no log of it yet. 2.4.0: the owner stays on 2.3.0 |
   | before (no seed) | 290 | 52 | 9 | 3.3 s | 58 s | 139,724 |
   | seed, first launch (background still compiling) | 196 | 38 | 4 | 2.4 s | 37 s | 97,172 |
@@ -1077,7 +1078,46 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 - Checked: the runtime builds with the change. In play: owner check M17 (alone, with the friend's idle game still
   open, online should resolve after about a minute; and a normal two-PC party still elects in seconds).
 
-### Bug 58: laptops ran the game on the Intel iGPU at 4-8 FPS (fixed; not checked on a laptop)
+### Bug 57: frame generation had no menu control and `lsfg=0` did not stop it live (fixed)
+
+- Evidence: LSFG frame generation existed only as `.ini` keys (`lsfg`, `lsfg_target`, `lsfg_multiplier`, the shortcut
+  `fps_target=120`). `lsfg_ini("lsfg","0")` cleared `g_lsfg_opt`, but `lsfg_frame` only checked `lsfg_ready()`, so a
+  mid-run switch-off did nothing until the next start; and the Esc menu had no row for it at all.
+- Fix (`gpu_gl.c`, `menu.cpp`): `lsfg_frame` now forces standby when `lsfg=0` or when online play is on (`online=1`),
+  flushing any queued generated frames. Graphics > Smoothness > Frame generation writes the same keys (Off / Up to 60 /
+  120 x2). Generation only ever inserts displayed images between two real frames: the game's 60 Hz update, its clock
+  and every input are untouched, online included (and still generation stands by while online, so it cannot cost the
+  host or a guest a real frame there either).
+- Checked (2026-12-08, Windows, background, this branch): the runtime builds; captures of the Graphics tab
+  (`SWR_MENU_TEST=graphics:9`) show the row and read an `lsfg_target=120` ini as "120 (x2, smoother)"; a 75 s
+  background run boots and plays (2,925 frames by 72 s, no failed shaders) and logs `lsfg: no Lossless.dll...`, so
+  generation itself was not exercised on this PC (no Lossless Scaling installed here): owner check M18. Linux/macOS:
+  CI.
+
+### Bug 58: freeze after alt-tabbing away from the fullscreen game (recovery added)
+
+- Evidence (2026-12-08, owner, Recomp Launcher build v0.4.4): twice in one evening the game froze with
+  stuttering sound after another window had been put in front of the fullscreen game for a while; on
+  returning, the image never moved again. The evening session's log (55 min in, frame 211248) shows FPS
+  decaying 70 -> 30 over ~2.5 min, then 0.0 FPS with an idle GPU ("the GPU finished everything sent to
+  it") for over 10 minutes until the window was closed; no audio device warnings (not bug 20). Its thread
+  dump: main waits on the event thread 86 signals; 86 waits on a condvar; nn::async QueuingExecutor
+  workers 96/98 are blocked in GroupWait waiting for a task group (96 holding the scheduler mutex) and 97
+  blocks on that mutex in DequeueAndCall, so the queued group tasks can never run. The other session's
+  log ends with a normal close and no dump, so only one occurrence is confirmed in a log.
+- Cause: a guest-side worker cycle, not a lost wakeup of ours (`svc_wait_sync` rechecks the objects under
+  the kernel lock before sleeping). Whether the alt-tab triggers it or only coincides (the FPS decay
+  starts minutes before the freeze) the log cannot prove.
+- Fix (`kernel.c`, `main.c`): the mutex heal already handed a mutex to its waiter when the owner was gone
+  or wedged on the mutex itself. While the no-image watchdog reports a freeze, it now also hands over
+  when the owner is blocked in WaitSynchronization, letting the waiter run the queued tasks that signal
+  the owner's group. The watchdog counts GPU submits as well as frames, so a long load (which keeps
+  submitting) never arms it; repairs log as `mutex ... repaired (frozen owner)`.
+- Checked (2026-12-08, Windows, background): the runtime builds; a 35 s background run boots and plays
+  at 60 FPS and exits clean, with no repairs logged (the heal never arms while frames flow). The freeze
+  is not reproducible on demand: owner check M19.
+
+### Bug 59: laptops ran the game on the Intel iGPU at 4-8 FPS (fixed; not checked on a laptop)
 
 - **Evidence** (Recomp Launcher report, 2026-12-08, v0.4.4): "my FPS very low like 4-8-6 fps" on a Core i7-14700HX with
   an RTX 5060 Laptop GPU. Its log: `OpenGL: Intel / Intel(R) RaptorLake-S Mobile Graphics Controller`, 3-9 FPS for
@@ -1088,16 +1128,16 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 - **Fix** (`runtime/entry.c`, Windows only): the exe exports both, set to 1. `objdump -p` lists them in the build.
   Linux is unchanged (PRIME offload is picked by environment variables there).
 
-### Bug 59: dynamic resolution went up while the game ran at 5 FPS (fixed)
+### Bug 60: dynamic resolution went up while the game ran at 5 FPS (fixed)
 
-- **Evidence**: the same laptop log (bug 58): `gpu: internal resolution 225% -> 235%`, then 245% and 255%, while
+- **Evidence**: the same laptop log (bug 59): `gpu: internal resolution 225% -> 235%`, then 245% and 255%, while
   `performance:` read 4.5-6.3 FPS with the GPU thread 22-39% busy.
 - **Cause**: `res_dyn_step` (`gpu_gl.c`) raised the scale whenever the GPU thread had headroom (little time in swap,
   under 65% busy), without looking at the frame rate. On an iGPU the time goes into the driver on another thread, so
   a slow game looked idle and kept getting a higher resolution.
 - **Fix**: headroom also needs at least 28.5 FPS, the same line below which the scale is lowered.
 
-### Bug 60: an RX 6800 XT hung at the title screen on v0.4.4 while memory filled 32 GB (fix untested on AMD)
+### Bug 61: an RX 6800 XT hung at the title screen on v0.4.4 while memory filled 32 GB (fix untested on AMD)
 
 - **Evidence** (Recomp Launcher report, 2026-12-08): ran on v0.4.0, after the update to v0.4.4 "stuck on the start
   screen, RAM use reaches my 32 GB" (Ryzen 5 5500, RX 6800 XT, Adrenalin 26.11.2, frame generation on). Its log
@@ -1115,6 +1155,10 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 
 ## 3. Features added
 
+- Frame generation in the Esc menu, 2026-12-08 (bug 57): Graphics > Smoothness > Frame generation (`lsfg=`,
+  `lsfg_target=`, `lsfg_multiplier=`) — Off, Up to 60 (fills dips to 60 like the console's rate), or 120 (x2, smoother
+  motion) with the player's own Lossless.dll. The game itself still updates at 60 a second at any of these; generation
+  pauses by itself while `online=1`.
 - Shader seed, 2026-12-08 (bug 52): the launcher's setup step lists the game's shader programs from the player's own
   dump (`tools/shader_seed.py`) for the runtime to precompile in the background, so a new install doesn't compile
   every shader on its first visit to each scene.
@@ -1323,10 +1367,12 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-08 | Owner, Recomp Launcher build v0.4.4, fullscreen | Twice in one evening: another window put in front of the game for a while; on returning, the image was frozen and the music stuttered, and only closing the window got out. The session log shows FPS decaying 70 -> 30 over ~2.5 min, then frame 211248 stuck at 0.0 FPS (GPU idle) for over 10 min; its thread dump has the nn::async workers in the cycle of bug 58 | recovery added (bug 58); owner check M19 |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, online alone over ZeroTier (the friend's game left open from the previous session) | Entering Online never connected: `no host found on the network (online_host=auto)`, the npln DNS answer `-` on every retry. Adapter, firewall and id token all fine. A UDP 47450 sniff showed the friend's idle game helloing undecided every 2 s | bug 56 (the election is blocked by the idle game); fix built, owner check M17 |
 | 2026-12-08 | Recomp Launcher review: v0.4.0 on an RX 9070 XT (driver 32.0.32029.2010, Ryzen AI Z2 Extreme) closed with an access violation after 8 s. Another: Linux hybrid laptop (Radeon 780M + RTX 4050, NVIDIA 615.71.09), smooth on the Radeon, slow and stuck on the first loading screen on the NVIDIA | AMD: bug 54 (the same crash as upstream issue #32). Linux NVIDIA offload: no log yet, next step 24 |
 | 2026-12-08 | Background cold-cache route to Mega Wiggler's Tree Party, before and after the shader seed | Before: 290 frames over 50 ms, 9 over 1 s, ~140,000 draws skipped while compiling (missing/black models). With the seed compiled: 90 slow frames, 2,177 skipped draws; 2-3 s gaps without a shader pending remain on board entry. | improved (bug 52); loading gaps open |
 | 2026-12-08 | Windows background run, 90 s, two virtual pads, every player one Joy-Con, 21:9 | Players 2 and 3 connected, the hold type and the controller applet answered, HUD camera widened 1920 to 2520, no crash; about 35 FPS with another build running on the PC | bugs 49-51 run; real pads and a motion minigame still to check (M15) |
+| 2026-12-08 | Frame generation in the Esc menu (background, this branch; isolated folder from the local dump) | Graphics capture (`SWR_MENU_TEST=graphics:9`) shows "Frame generation: 120 (x2, smoother)" from an `lsfg_target=120` ini; a 75 s run plays normally (2,925 frames by 72 s, no failed shaders) and logs `lsfg: no Lossless.dll`, as this PC has no Lossless Scaling | menu verified; generation itself is owner check M18; the online standby is code-reviewed, not run (bug 57) |
 | 2026-12-07 | Recomp Launcher player reviews (6, 33% positive) | Unpack failure `exit 3762504530` (Ryzen 7 9800X3D, RTX 5080). Black screen for a few seconds on the first visit to each scene, fine on the next (i5-13420H, RTX 4060 Laptop); "low FPS and no shader preloading" (RTX 2060 SUPER); hitches while textures load (9800X3D). Low FPS, some textures wrong and slow loads, better in an emulator (Ryzen 5 4600G, RX 6600). A request for online play from inside the launcher | unpack: bug 48 fixed. First-visit stalls: known (load hitches, bugs 16, 26, 31), next step 27. AMD: no log yet, next step 24. Online from the launcher: next step 28 |
 | 2026-12-06 | Owner, online party with the friend on Linux, evening | The friend dropped twice in the middle of the party; both times he came back and the party continued where it stopped. "No fim foi bem legal." Host log: the friend's game stayed connected, the player-to-player link timed out. | open (bug 44) |
 | 2026-12-06 | Owner, online party with a friend (two PCs) | Online works through a whole party: "100% playable". Sometimes text shows with letters missing ("alface est    isuali  ando o tabuleiro."). | online confirmed; letters open (bug 43) |
@@ -1394,9 +1440,13 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 | M14 | Esc menu with a controller (Xbox and PlayStation) | Up/down and the left stick move between rows, left/right change a value, A selects, LB/RB change tabs, B closes. The Controls table names the controller and draws its buttons. Rebind a Switch button to another controller button, check it in game, and check the button that had it took the old one | pending |
 | M12 | Xbox and Switch board and balloon buttons | Switch between physical Xbox and Switch Pro pads while each menu is open. Check A for Dice Block or the balloon destination, X for Look Around, and Y for Board. | pending |
 | M17 | Online=auto with an idle game open (bug 56) | Leave the friend's game open in the plaza (do not enter online mode there), then enter online on yours alone: after about a minute the log says yours hosts (or joins a host) and Online opens. Then a normal two-PC party still elects in seconds | pending |
+| M18 | Frame generation (bug 57) | With Lossless Scaling installed (your Lossless.dll found automatically): Esc > Graphics > Frame generation = 120. The title/log shows `lsfg: ON` and the FPS counter reads about double the real rate while the game plays normally; pick Off and it stands by at once. Then turn online on: generation pauses (`lsfg: standby (off, or online play is on)`) and the party plays as before | pending |
+| M19 | Alt-tab freeze (bug 58) | Put another window in front of the fullscreen game for a while, then come back, a few times. If it ever freezes again instead of resuming, leave it open a minute and send `SuperMarioPartyJamboree.log` (look for `mutex ... repaired (frozen owner)`) | pending |
 
 ## 8. Next steps
 Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session produces a matching stall log.
+Bug 58's alt-tab freeze has a recovery but no confirmed cure yet: if it recurs, read the log for `frozen owner`
+mutex repairs and whether play resumed (owner check M19).
 1. Record the results of owner checks M1-M10 and M12 in the playtest log (section 7).
 2. First-entry board stalls (2.7-7.2 s, section 9) and small lag spikes during play: use `SWR_SLOW_FRAME_MS=50` and
    match frame timestamps to asset loads. For the reproducible board load hitch, investigate the time outside the
@@ -1469,7 +1519,13 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
     45% is the recompile step's progress bar (0.45), so that player's setup most likely stopped in the recompiler.
 32. Bug 56: owner check M17 (an idle game open in the plaza). Until the fix is in a release, tell players to close a
     game nobody is playing: an idle `online_host=auto` game blocks the election for higher-id games.
-33. Bugs 58-60: from the next release, a laptop report should show the dedicated GPU in its `OpenGL:` line, and an AMD
+33. Upstream's native Vulkan renderer (PR #52, `feat/vulkan-nvn`, still open on 2026-12-08): not taken. A test merge
+    into this fork's `main` conflicted in 28 files (`runtime/main.c`, `gpu_gl.c`, `rt.h`, the backends, `svc_hid.c`,
+    `svc_fs.c`), the branch sits on upstream 1.0.6 (before widescreen), it renames this fork's `_work/` layout away,
+    and its own notes still list bring-up gaps (Raceway entry pauses, briefly black assets). Revisit when upstream
+    merges it; take it then as a whole, on top of whatever `main` has by then, and verify on all three platforms
+    before it can replace any OpenGL path.
+34. Bugs 59-61: from the next release, a laptop report should show the dedicated GPU in its `OpenGL:` line, and an AMD
     report `driver exclusive mode`. If AMD gets slower with it, compare against `driver_exclusive=0`.
 
 ## 9. Board coverage
@@ -1575,3 +1631,11 @@ Comparison of 2026-12-07 (upstream at its 1.0.6, PR #59 and the widescreen PR #5
   2.3.0, the rows in the Esc menu), and "button prompts follow the player who pressed last" in `pad_win32.c` only
   (not built by the fork: its prompts follow `pad_buttons`, as before).
 - Not taken: the start screen's multi-controller switch (the `.ini` has it), upstream's port notes renumbering.
+
+Comparison of 2026-12-08 (upstream at its 1.0.7, PR #61; fork at PR #31):
+- Already had: 1.0.6's local multiplayer (taken 2026-12-07) and 1.0.7's widescreen (its commit already came with the
+  1.0.6 take; here it is in the Esc menu instead of F1, bug 47).
+- Taken: PR #56's one-playtest-folder-per-branch rule, adapted to this fork's layout (`games/` is `main` only,
+  `games/branches/<branch>/` for branches; see `AGENTS.md`).
+- Not taken: PR #52's native Vulkan renderer (open, bring-up; see next step 33). Nothing else on upstream `main` was
+  missing here: 1.0.7's own commits after widescreen are release and notes only.
