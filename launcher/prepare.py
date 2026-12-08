@@ -210,6 +210,15 @@ def main():
         import trim_intro
         trim_intro.trim(movie, short, 60)
 
+    # 6) the game's shader programs, read from the player's dump, for the runtime to precompile (bug 49)
+    progress(0.97, "Listing the game's shaders for precompiling")
+    sys.path.insert(0, os.path.join(HERE, 'tools'))
+    try:
+        import shader_seed
+        shader_seed.seed(os.path.join(dump, 'romfs'), games)
+    except Exception as e:   # only a head start: without it the game compiles each shader when first needed
+        print('shader seed skipped: %s' % e, flush=True)
+
     tmp = marker + '.tmp'
     with open(tmp, 'w') as f: json.dump({'inputs': inputs, 'main_sha256': h, 'version': ver, 'build': BUILD_VERSION, 'runtime': runtime, 'release': a.release}, f, indent=1)
     os.replace(tmp, marker)

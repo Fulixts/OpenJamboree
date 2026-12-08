@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-07. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -27,7 +27,7 @@ Last updated 2026-12-07. Keep this table current with every change (see `AGENTS.
 | Motion minigames (25) | **fixed** (bug 19): play as one Joy-Con with F9; right stick tilts, O shakes. Feel still to be checked by the owner (M10) |
 | New party | works: party rules tutorial (scroll with the D-pad), board and settings, turn order, first turn, autosave |
 | Pause menu on the board | works (Resume, exit to the balloon or plaza with its confirmation) |
-| Load hitches | OpenGL texture preparation is faster (bug 26). The tested Mega Wiggler resume route stayed below 1.5 s per frame gap. Other boards showed 2.7-7.2 s gaps on first entry (section 9). On NVIDIA, cold shader compiles no longer hold up the GL thread, and shaders already seen are preloaded after each runtime update (bug 32, from upstream). Long stalls remain open |
+| Load hitches | OpenGL texture preparation is faster (bug 26). On NVIDIA, cold shader compiles no longer hold up the GL thread (bug 32). A new install now gets the game's ~12,000 shader programs from the player's own dump at setup and precompiles them in the background while playing; with them compiled, a cold board route skips 98% fewer draws (the black assets) and has 3x fewer slow frames (bug 49). The full background precompile takes ~25 min of play on an RTX 3060. Multi-second gaps with no shader pending remain on first board entry (texture and asset loading, section 9) |
 | Party Plaza paving and fountain | **fixed** upstream and taken into the fork (bug 30): continuous paving, softer fountain highlights |
 | Save dates | **fixed** (bug 6): parties were dated 12/31/1969 |
 | Mode list backdrop | not reproduced: the gray panel seen there is the game's own Offline Data dialog |
@@ -613,6 +613,47 @@ programs from the runtime cache.
   before their texture update is seen.
 - **Next**: an F5 trace while a new sentence appears, and compare the font sheet texture's uploads with the draw.
 
+### Bug 49: black assets and stalls on every first visit with a new install (shader cache empty; improved)
+
+Players' reviews in the Recomp Launcher (2026-12-07) named this first: a black screen or a freeze of a few seconds the
+first time they enter each scene, smooth the second time.
+- **Evidence.** A background route from launch to a resumed party on Mega Wiggler's Tree Party (230 s, `script=`
+  input, `SWR_SLOW_FRAME_MS=50`) with every cache empty: the runtime's `shader_cache/`, the texture cache and the
+  NVIDIA driver's own GLSL cache (pointed at an empty folder with `__GL_SHADER_DISK_CACHE_PATH`; without that the
+  driver's cache from earlier play makes "cold" compiles warm). On the RTX 3060 one cold program takes 0.4-1.5 s on
+  average and up to 2.9 s, and while it compiles its draws are skipped: ~140,000 skipped draws in the run.
+- **Cause.** The runtime only precompiles shaders seen in an earlier session (`shader_inputs_v1.bin`, bug 32). A new
+  install has none, and the pack can't ship because it is made from the game.
+- **The game's shaders are in the dump.** `romfs/Archive/*.bea` are SCNE archives of `ASST` entries (zstd);
+  `_SHARC` (BFSHA), `_SHARCPK`, `_VFX2SH`, `_LYTSH` and untyped entries hold BNSH files. A BNSH `ShaderCode` entry
+  points at the NVN control section and the code area (a 0x30-byte header, then the SPH and the instructions); the
+  control section's +0x700/+0x704 bound the shader's c1 constants, which are exactly the constant reads the
+  translator records (indirect branch tables). 11,963 distinct programs (10,217 fragment, 1,057 vertex, a few
+  tessellation). Of the 162 shaders recorded in the owner's play, 142 are in it byte for byte with the same c1 words.
+  The only non-default draw state seen in play is vertex attribute 1 as an unsigned integer (35 vertex shaders), so
+  every vertex shader is also translated that way; where it doesn't read attribute 1 the GLSL is the same and is
+  compiled once.
+- **Fix.** `tools/shader_seed.py`, run by the launcher's setup step on the player's own dump, appends those programs
+  to `games/shader_cache/shader_inputs_v1.bin` once (13,068 records, ~1 min; `seeded_v1` marks it). The runtime
+  already translates that file at start and compiles what isn't cached in the background, in file order, so the
+  archives a player meets first go first (opening and title, menus, plaza, effects, characters, boards; minigames
+  later; `_SystemBuiltin*`'s ~2,000 variants, of which play used one, last). The runtime now translates at most 64
+  ahead of the compilers, so the queued GLSL stays small. Nothing from the game is in the repo or the release.
+- **Measured** (same route, same build, empty caches; "slow" = a frame over 50 ms):
+
+  | Run | slow frames | over 250 ms | over 1 s | longest | time in slow frames | draws skipped while compiling |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | before (no seed) | 290 | 52 | 9 | 3.3 s | 58 s | 139,724 |
+  | seed, first launch (background still compiling) | 196 | 38 | 4 | 2.4 s | 37 s | 97,172 |
+  | seed, after the background precompile finished | 90 | 22 | 7 | 3.2 s | 26 s | 2,177 |
+
+  The first launch gains less because ~12,900 programs at ~8 a second (six helper processes) take 24.5 minutes
+  (`SWR_PRECOMPILE_EXIT=1` run, 841 MB of binaries); the work carries over between sessions. Once compiled, the
+  board route compiled 102 programs live instead of 558 (the ~12% of played shaders not found in the archives). The
+  long gaps left (3.2 s at 103 s, 2.3 s at board entry) had no shader queued: asset and texture loading (section 9).
+  In the first 60 s of the first launch the background compiles cost a little: 93 slow frames instead of 72, the
+  longest 0.8 s instead of 1.3 s.
+
 ### Bug 45: a Recomp Launcher update kept playing the old build (fixed)
 
 - **Evidence** (owner, 2026-12-07): after updating in the Recomp Launcher, the game still showed the old Esc menu; only
@@ -919,6 +960,9 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 
 ## 3. Features added
 
+- Shader seed, 2026-12-08 (bug 49): the launcher's setup step lists the game's shader programs from the player's own
+  dump (`tools/shader_seed.py`) for the runtime to precompile in the background, so a new install doesn't compile
+  every shader on its first visit to each scene.
 - Esc menu, 2026-12-07 (upstream's F1 panel folded in; the owner wants nothing on F1): Graphics gets Texture filtering
   (`anisotropic_filtering`), FPS limit 60/30/90/120/Unlimited (`fps_limit`), FPS counter (`show_fps`), resolution
   25-400% with "Rendering the 3D scene at W x H"; Audio gets Smooth audio slowdown (`audio_slowdown`); Controls gets
@@ -1000,6 +1044,7 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 
 | Env var | Effect |
 | --- | --- |
+| `SWR_PRECOMPILE_EXIT=1` | quits once every saved shader input and pack program is compiled, logging how long it took (fills the shader cache ahead of play; bug 49) |
 | `SWR_CS_READBACK=persistent` / `=call` | how compute results are read back: persistently mapped buffers (default outside NVIDIA, bug 42) or a driver call |
 | `SWR_GL_READBACK=map` / `=get` | other GPU buffer readbacks: `glMapBufferRange` (default outside NVIDIA) or `glGetBufferSubData` |
 | `SWR_VIRTUAL_PADS=N` | players 2..N+1 get a controller that presses nothing, also in background mode (tests of the player count screens) |
@@ -1121,6 +1166,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-08 | Background cold-cache route to Mega Wiggler's Tree Party, before and after the shader seed | Before: 290 frames over 50 ms, 9 over 1 s, ~140,000 draws skipped while compiling (missing/black models). With the seed compiled: 90 slow frames, 2,177 skipped draws; 2-3 s gaps without a shader pending remain on board entry. | improved (bug 49); loading gaps open |
 | 2026-12-07 | Recomp Launcher player reviews (6, 33% positive) | Unpack failure `exit 3762504530` (Ryzen 7 9800X3D, RTX 5080). Black screen for a few seconds on the first visit to each scene, fine on the next (i5-13420H, RTX 4060 Laptop); "low FPS and no shader preloading" (RTX 2060 SUPER); hitches while textures load (9800X3D). Low FPS, some textures wrong and slow loads, better in an emulator (Ryzen 5 4600G, RX 6600). A request for online play from inside the launcher | unpack: bug 48 fixed. First-visit stalls: known (load hitches, bugs 16, 26, 31), next step 27. AMD: no log yet, next step 24. Online from the launcher: next step 28 |
 | 2026-12-06 | Owner, online party with the friend on Linux, evening | The friend dropped twice in the middle of the party; both times he came back and the party continued where it stopped. "No fim foi bem legal." Host log: the friend's game stayed connected, the player-to-player link timed out. | open (bug 44) |
 | 2026-12-06 | Owner, online party with a friend (two PCs) | Online works through a whole party: "100% playable". Sometimes text shows with letters missing ("alface est    isuali  ando o tabuleiro."). | online confirmed; letters open (bug 43) |
@@ -1247,12 +1293,11 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 25. Bug 44: the friend's log (and `SWR_ONLINE_UDP=1` on both) from the next party with a drop.
 26. Bug 45: update v0.3.11 to v0.4.0 in the Recomp Launcher and see the setup step run (and whether it asks for the
     files again).
-27. Shader preloading on a fresh install (players' most common complaint, 2026-12-07). Today the runtime only
-    precompiles shaders it saw in an earlier session (`shader_inputs_v1.bin`), so a new install has none. The game's
-    shaders sit in the romfs `.bea` archives (949 of them), but a variant's translation also depends on draw state
-    (render target formats, vertex attribute types, the geometry stage), so a pack made at setup would need: reading
-    the shader programs out of `.bea`/BFRES, a guess of the usual states per program, and timing to show it helps.
-    The pack can't ship in the release (it is made from the game).
+27. Bug 49: the shader seed covers the shaders, but a first launch only gains part of it while ~25 min of
+    background compiling runs. Options: precompile at the end of the setup step (`SWR_PRECOMPILE_EXIT=1`, time-boxed,
+    the earliest archives first), more helpers while nothing is being drawn, or a finer order. Find the 12% of played
+    shaders not in the archives (not in exefs/NROs uncompressed either). Then the 2-3 s gaps with no shader pending on
+    board entry (texture and asset loading). Check the seed on AMD/Intel and Linux, and in a launcher install.
 28. Online play from the Recomp Launcher (player request): today it needs ZeroTier installed and set up by hand.
 29. Bug 48: if a player reports unpack exit 3, 5, 6 or 7, check the advice fits; exit 1 needs their log.
 

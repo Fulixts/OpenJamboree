@@ -195,6 +195,11 @@ Avoid linking to a working executable or DLL that a build might overwrite.
 Keep a separate working save for every replay because the game autosaves. Logs, settings, and
 `Recomp.hints` also belong to the individual replay. For a cold-load test, give the replay its own
 empty shader cache. Restore the original start point by preparing a fresh replay from its named checkpoint.
+On NVIDIA also point the driver's own GLSL cache at an empty folder (`__GL_SHADER_DISK_CACHE_PATH=<folder>`),
+or programs compiled in earlier play load warm. `tools/shader_seed.py <romfs> <game folder>` writes the dump's
+shader programs for the runtime to precompile (what a new launcher install gets); `SWR_PRECOMPILE_EXIT=1` runs
+that precompile to the end and quits; `tools/shader_seed.py <romfs> --check <shader_inputs_v1.bin>` says how much
+of a played inputs file the seed covers (bug 49).
 
 The save-library helper can stage hard links from a prepared build snapshot. Supply the snapshot
 directory, which must contain both binaries and its replay configuration (`Recomp.ini`).
