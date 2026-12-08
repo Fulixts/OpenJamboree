@@ -210,7 +210,8 @@ static int hid_disp(SvcObj* o, IpcCtx* c){
     case 55: case 59: out64(c,0); return 0;                                        /* GetXpadIds: none */
     case 58: case 62: out_copy_h(c,h_new(&kshmem_new(0x1000,"hid lifo")->o)); return 0;
     case 68: out8(c,1); return 0;                                                  /* IsSixAxisSensorFusionEnabled */
-    case 82: out8(c,SINGLE(g_np_style[0])? 0 : 1); return 0;                /* IsSixAxisSensorAtRest: a single Joy-Con is in the player's hand */
+    case 82: { u32 id=(in32(c,0)>>8)&0xFF; int i= id<WIN_PAD_PLAYERS? (int)id : 0;   /* IsSixAxisSensorAtRest: a single Joy-Con is in the player's hand. */
+      out8(c,SINGLE(g_np_style[i])? 0 : 1); return 0; }                         /* handle byte 1 = npad id; handheld (0x20) moves with No1 */
     case 69: case 70: case 71: case 72: case 73: case 74: case 75: case 76: case 77: case 78: case 79: case 80: case 81: case 83: case 84: case 85: case 86: case 87: case 88: case 89:
       if(c->cmd==71||c->cmd==73||c->cmd==79||c->cmd==84||c->cmd==86||c->cmd==88){ out32(c,0); out32(c,0); } return 0;
     case 100: g_style_supported=in32(c,0); no1_setup(); return 0;                  /* SetSupportedNpadStyleSet */
