@@ -7,6 +7,20 @@ using LibHac.Spl; using LibHac.Ncm;
 
 static void Say(string m) { Console.WriteLine(m); Console.Out.Flush(); }
 
+// an unhandled exception ends a .NET program with exit 0xE0434352 (3762504530), which tells the player nothing:
+// say what went wrong and exit with a code launcher/prepare.py turns into advice. 3 keys, 5 disk full, 6 damaged
+// file, 7 no permission, 1 anything else
+AppDomain.CurrentDomain.UnhandledException += (_, e) => {
+    var ex = (Exception)e.ExceptionObject; var n = ex.GetType().Name; int code; string why;
+    if (ex is MissingKeyException || n.Contains("Key")) { code = 3; why = "your prod.keys can't decrypt this game"; }
+    else if (ex is IOException && ((ex.HResult & 0xFFFF) == 112 || (ex.HResult & 0xFFFF) == 39 || ex.Message.Contains("No space left"))) { code = 5; why = "the disk is full"; }   // Windows ERROR_DISK_FULL / HANDLE_DISK_FULL, Linux/macOS ENOSPC text
+    else if (ex is UnauthorizedAccessException) { code = 7; why = "no permission to read the game or write the output folder"; }
+    else if (n.Contains("HorizonResult") || ex is InvalidDataException || ex is EndOfStreamException) { code = 6; why = "the .nsp looks damaged or incomplete"; }
+    else { code = 1; why = "unexpected error"; }
+    Console.Error.WriteLine($"nsp_extract: {why} ({n}: {ex.Message})"); Console.Error.Flush();
+    Environment.Exit(code);
+};
+
 if (args.Length == 3 && args[0] == "--info") {
     // nsp_extract --info <prod.keys> <nsp>: prints "meta <title id> <version> <type>" from the NSP's content meta, in
     // seconds, so a wrong file is refused before minutes of work. exit 3 = the keys can't open it

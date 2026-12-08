@@ -63,6 +63,7 @@ typedef struct RtAPI {
   void (*fpcr_changed)(struct CPU* c);
   void (*sev)(void);
   void (*wfe)(struct CPU* c);
+  const volatile u32* tune;          /* live values the code reads where the recompiler put them (nxloader TUNE_SITES) */
 } RtAPI;
 
 typedef struct CPU {

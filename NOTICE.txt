@@ -51,6 +51,10 @@ offset and words from Lichii's built-in patch list. fix37's geometry stage handl
 handler) follows the same notes. The ARMv8.2/8.3 instructions follow the ARM Architecture Reference Manual; qemu was
 only used as a test oracle, none of its code is included.
 
+Local multiplayer (runtime/pad_win32.c, svc_hid.c): one gamepad per player, given in connection order and kept while
+connected, follows the design of mkw-recomp's runtime/input/input.c (https://github.com/adriadam10/mkw-recomp, MIT,
+(c) 2026 Adrià). The code here was written for this runtime from that design.
+
 Vulkan renderer (renderer=vulkan): runtime/nvn draws the game's NVN calls with Vulkan, on Windows and Linux. It is based
 on nxnative (https://github.com/seedds/nxnative, MIT, (c) seedds) and pokopia-native
 (https://github.com/xFractals/pokopia-native, MIT, (c) the pokopia-native contributors), by way of a Switch2Recomp fork
@@ -70,5 +74,9 @@ carries sirit (BSD-3-Clause), SPIRV-Headers and Vulkan-Headers (Apache-2.0/MIT),
 Vulkan-Utility-Libraries (Apache-2.0), xbyak (BSD-3-Clause, with a small mingw patch), fmt (MIT), frozen (Apache-2.0),
 lz4 (BSD-2-Clause) and zstd (BSD-3-Clause), each with its own licence file. runtime/edenvk/externals has FidelityFX-FSR
 (MIT), bc_decoder (MPL-2.0) and stb (MIT/public domain).
+
+The widescreen option (nxloader.py TUNE_SITES) uses the places where the game builds its 16:9 aspect
+ratio found by Fl4sh's 21:9 Ultrawide mod for emulators (https://github.com/Fl4sh9174); none of the mod's files are
+included, and the live switching and the HUD camera are this port's own.
 
 Thanks to all of these projects.

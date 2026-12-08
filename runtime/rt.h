@@ -327,6 +327,11 @@ int  romfs_read(u64 off, void* dst, u64 size);
 typedef struct { u64 buttons; i32 lx, ly, rx, ry; int touch, tx, ty; } PadState;
 
 extern PadState g_pad;
+/* local multiplayer: g_pad_player[p] is player p+1's controller for p = 1..7 ([0] unused, player 1 is g_pad);
+   g_pad_players bit p: player p+1 has a controller (bit 0, the keyboard's player 1, always). Set by video_poll */
+enum { WIN_PAD_PLAYERS=8 };
+extern PadState g_pad_player[WIN_PAD_PLAYERS];
+extern u32 g_pad_players;
 extern int g_pad_icons_xbox;
 static inline int hid_xbox_layout(void){ return __atomic_load_n(&g_pad_icons_xbox,__ATOMIC_RELAXED); }
 extern volatile int g_quit;

@@ -10,7 +10,9 @@ Last updated 2026-12-07. Keep this table current with every change (see `AGENTS.
 | Area | State |
 | --- | --- |
 | Boot, loading screen | works |
-| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), not yet run on an AMD card |
+| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet |
+| Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47). Not yet played in the fork's build |
+| Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48) |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
 | Intro movie (bq_op.mp4, H.264 via NVDEC → OpenH264) | 60 FPS source, ~3 min 16 s, unskippable on first boot (same as console). See bug 24 for measured playback. |
@@ -36,7 +38,7 @@ Last updated 2026-12-07. Keep this table current with every change (see `AGENTS.
 | Board spaces | **fixed** (bugs 9 and 10): the spaces along the paths show, near and far |
 | Results star graph | **fixed** (bug 17) |
 | Minigame Bay sea | **fixed** (bug 18): no more black stripes |
-| Input | Windows picks the active Xbox, PlayStation or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. Every controller button can be rebound in the Esc menu (`[Controller]` `pad_*=`, Windows and Linux; bug 39). F9 switches to one Joy-Con mode |
+| Input | Windows picks the active Xbox, PlayStation or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. Every controller button can be rebound in the Esc menu (`[Controller]` `pad_*=`, Windows and Linux; bug 39). F9 switches to one Joy-Con mode. Local multiplayer on Windows: one controller per player, in connection order (bug 46; `multi_controller=0` for the old behaviour) |
 | Button prompts | Windows OpenGL follows the active controller for the shared face-button glyphs and balloon destination icons (bugs 11 and 22) |
 | Minigame select background | worked around (bug 12): the board shows behind the list instead of black; the real cause is open |
 | Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu (English, bigger, redesigned on 2026-12-05) is driven like a console settings screen by keyboard, mouse or controller, and shows the mouse arrow in fullscreen too (bugs 36, 39). Since 2026-12-07 it also has everything upstream's F1 panel had: texture filtering, FPS limit 30/60/90/120/unlimited, FPS counter, 25-400% resolution with the size it renders at, smooth audio slowdown, mouse on the right stick (Windows) and rebindable shortcut keys. F1 does nothing (the old Windows controls window and the Linux/macOS F1 help are gone) |
@@ -873,6 +875,48 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   with the helpers on (`programs for skippable draws compile in helper processes`, four required-draw rescues, 2,132
   pack shaders precompiling in the background) and no crash. Boards not played yet in the fork's build.
 
+### Bug 46: several controllers all played as player 1 (fixed, from upstream 1.0.6)
+
+- **Evidence** (upstream's report, 2026-12-06): with two or more pads paired, every pad moved player 1 and the game's
+  controller screen counted one player. The fork had the same limit: `sdl_read` opened only the first SDL pad.
+- **Cause**: the Windows backend merged every pad into one, and `svc_hid.c` only ever connected npad No1.
+- **Fix**: upstream's `svc_hid.c` and `kernel.c` changes taken as they are (players 2-8 are npads No2-No8, the controller
+  applet answers with the number of players with a controller). Upstream reads pads in `pad_win32.c`, which the fork
+  doesn't build, so the per-player reading was written again in the fork's SDL3 path (`backend_win32.c`): each new SDL
+  pad takes the first free slot and keeps it while connected, slot i is player i+1, and every player's buttons go through
+  `[Controller]` (`padbind_bits`), so rebinding applies to all players. Without SDL pads, XInput user i is player i+1.
+  The Esc menu follows the lowest player with a controller; while it is open every player's input is held.
+  `multi_controller=0` keeps one player. Windows only: Linux and macOS still have one player. While the game takes only single Joy-Cons, players 2-8
+  stay disconnected (Codex review on PR 24: they were offered as Pro Controllers, a style the game refuses).
+- **Checked**: Windows build; not yet with two real controllers (owner check M15).
+
+### Bug 47: upstream's widescreen sites were for game 1.1.0 (ported to 2.3.0)
+
+- **Evidence**: upstream 1.0.6 widens the picture by translating the 16:9 constant (0x3FE38E39) at 15 places in
+  `main` into a live value. Loaded against the fork's 2.3.0 `main` (build id D70CE172...), none of its offsets matched.
+- **Cause**: 2.3.0's code is the same code moved: by 0x7F0 below module offset 0x400000 and by 0x880 above. Every
+  site's original word matches after that shift, the HUD camera setter call lands on 2.3.0's setter, and the
+  perspective setter (1.1.0 0x884CDD4) is 0x884D654 with 10 callers.
+- **Fix**: `nxloader.py` builds the site table for both builds from one list (`_smpj_sites`), so the setter's name in the
+  generated C follows the build. 2.3.0 has one extra movk of the ratio (0x849404) that the mod doesn't list; left alone.
+  The aspect ratio and widescreen HUD are rows of the Esc menu's Graphics tab (upstream puts them in its F1 panel).
+  The picture is stretched to the shape only by the OpenGL renderer (as upstream): with renderer=vulkan or eden a wide
+  ratio shows squeezed.
+  The recompiled code's ABI is now 2 and `BUILD_VERSION` 5, so every install recompiles once.
+- **Checked**: all 15 sites resolve on 2.3.0 (`nxloader.tune_sites`). Not yet played (owner check M16).
+
+### Bug 48: a failed unpack in the Recomp Launcher said only `exit 3762504530`
+
+- **Evidence** (player review, 2026-12-07, Windows 11, Ryzen 7 9800X3D): "Unpacking the game failed (exit
+  3762504530)". 3762504530 is 0xE0434352, the code Windows gives a .NET program that ends on an unhandled exception.
+- **Cause**: `tools/nsp_extract` caught key errors only in `--info`; the unpack itself had no handler, so any failure
+  (damaged .nsp, missing key, full disk) ended in a .NET stack trace and that number. The player had passed the version
+  check, so the keys opened the content meta; likely causes are a damaged dump, a full disk or a key for the game data.
+- **Fix**: an unhandled-exception handler in `nsp_extract` prints the reason and exits 3 (keys), 5 (disk full),
+  6 (damaged .nsp), 7 (no permission) or 1; `launcher/prepare.py` turns each into advice for the player.
+- **Checked**: a random 300 KB file as the .nsp exits 6 with "the .nsp looks damaged or incomplete
+  (ResultFsPartitionSignatureVerificationFailed)". Missing keys and a full disk not reproduced.
+
 ## 3. Features added
 
 - Esc menu, 2026-12-07 (upstream's F1 panel folded in; the owner wants nothing on F1): Graphics gets Texture filtering
@@ -947,12 +991,19 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   macOS; `cpu.h` changed, so existing builds on every platform recompile once in full. Not on macOS: Esc menu, F6 recording, `renderer=vulkan`,
   folder picker.
 
+- Local multiplayer (2026-12-07, from upstream 1.0.6, bug 46): one controller per player on Windows; `multi_controller`
+  in `[Input]` (1 default, 0 = every controller is player 1).
+- Widescreen (2026-12-07, from upstream 1.0.6, bug 47): Esc menu > Graphics > Aspect ratio (`aspect_ratio=` 16:9,
+  16:10, 21:9, 32:9 or window) and Widescreen HUD (`wide_hud=`, 1 default), applied live.
+
 ## 4. Diagnostic switches added
 
 | Env var | Effect |
 | --- | --- |
 | `SWR_CS_READBACK=persistent` / `=call` | how compute results are read back: persistently mapped buffers (default outside NVIDIA, bug 42) or a driver call |
 | `SWR_GL_READBACK=map` / `=get` | other GPU buffer readbacks: `glMapBufferRange` (default outside NVIDIA) or `glGetBufferSubData` |
+| `SWR_VIRTUAL_PADS=N` | players 2..N+1 get a controller that presses nothing, also in background mode (tests of the player count screens) |
+| `SWR_NO_TUNE_SITES=1` | at recompile time, leave the widescreen sites (bug 47) as the game's constants |
 | `SWR_VA_CHECK=1` / `=0` | check the bound vertex and index buffers before every draw (default: the first 20000 outside NVIDIA) |
 | `SWR_GL_DEBUG=0` | turns off logging the video driver's own error and warning messages (on by default; the crash report shows the last one) |
 | `SWR_CRASH_TEST=driver` | crashes inside the video driver on purpose, to check the crash report names it |
@@ -1070,6 +1121,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-07 | Recomp Launcher player reviews (6, 33% positive) | Unpack failure `exit 3762504530` (Ryzen 7 9800X3D, RTX 5080). Black screen for a few seconds on the first visit to each scene, fine on the next (i5-13420H, RTX 4060 Laptop); "low FPS and no shader preloading" (RTX 2060 SUPER); hitches while textures load (9800X3D). Low FPS, some textures wrong and slow loads, better in an emulator (Ryzen 5 4600G, RX 6600). A request for online play from inside the launcher | unpack: bug 48 fixed. First-visit stalls: known (load hitches, bugs 16, 26, 31), next step 27. AMD: no log yet, next step 24. Online from the launcher: next step 28 |
 | 2026-12-06 | Owner, online party with the friend on Linux, evening | The friend dropped twice in the middle of the party; both times he came back and the party continued where it stopped. "No fim foi bem legal." Host log: the friend's game stayed connected, the player-to-player link timed out. | open (bug 44) |
 | 2026-12-06 | Owner, online party with a friend (two PCs) | Online works through a whole party: "100% playable". Sometimes text shows with letters missing ("alface est    isuali  ando o tabuleiro."). | online confirmed; letters open (bug 43) |
 | 2026-12-05 | Two copies on one PC (visible, scripted), plaza PC groups | B's "Entrar em um grupo" now lists A's group with name and character (the first draw had letters missing from the name, "A  i riao"; the next one was right). "Sim" joins (host log `joins group ... -> joined`, 2/4 on both), then B leaves on its own 0.5 s later and shows the list again; the owner saw "não foi possível". Later runs: B's stack shows `menu00::JoinSessionFiber` leaving because `IsHost()` is true on B; three runs where A's "Partida online" did nothing were the TLS race (two handshakes at once broke the host's RSA key). | list fixed; TLS race fixed; join still drops (bug 40) |
@@ -1131,6 +1183,8 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 | M10 | Motion minigames | with F9 (one Joy-Con) the right stick tilts and O shakes; do the 25 motion games feel playable? | pending |
 | M11 | Fast-forward audio | Check pitch and continuity at 1x, 2x and 4x during play and when switching back to 1x. | Owner confirmed fast-forward worked after launching the updated executable (bug 21) |
 | M13 | Esc menu in fullscreen, and Controls | The mouse arrow shows as soon as Esc (or View + Menu) opens the menu and hides when it closes (Esc, B, Resume). In Controls, pick a row, press a key, and check it in game; "Reset keys and controller buttons" | pending |
+| M15 | Local multiplayer (bug 46) | Two or more controllers: each moves its own player in the plaza and on the board, the player count screen offers that many players, a controller unplugged and plugged back keeps its player. With `multi_controller=0` every controller is player 1 again | pending |
+| M16 | Widescreen (bug 47) | Esc menu > Graphics > Aspect ratio 21:9 and Window's shape: the scene widens at once without stretching, the HUD keeps its shape centred (Widescreen HUD on) or stretches (off); back to 16:9 looks as before | pending |
 | M14 | Esc menu with a controller (Xbox and PlayStation) | Up/down and the left stick move between rows, left/right change a value, A selects, LB/RB change tabs, B closes. The Controls table names the controller and draws its buttons. Rebind a Switch button to another controller button, check it in game, and check the button that had it took the old one | pending |
 | M12 | Xbox and Switch board and balloon buttons | Switch between physical Xbox and Switch Pro pads while each menu is open. Check A for Dice Block or the balloon destination, X for Look Around, and Y for Board. | pending |
 
@@ -1188,10 +1242,19 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
     filtering and 90/120 FPS in the Esc menu (they are `.ini` options now), remappable hotkeys, `.xci` input, a
     smaller release zip.
 23. Bug 43: letters missing from text (see the bug for the next trace).
-24. Bug 42: a check on a real AMD card (someone with one).
+24. Bug 42: a check on a real AMD card. A player with an RX 6600 reported low FPS and wrong textures (2026-12-07):
+    ask for `SuperMarioPartyJamboree.log` through the Recomp Launcher issue form.
 25. Bug 44: the friend's log (and `SWR_ONLINE_UDP=1` on both) from the next party with a drop.
 26. Bug 45: update v0.3.11 to v0.4.0 in the Recomp Launcher and see the setup step run (and whether it asks for the
     files again).
+27. Shader preloading on a fresh install (players' most common complaint, 2026-12-07). Today the runtime only
+    precompiles shaders it saw in an earlier session (`shader_inputs_v1.bin`), so a new install has none. The game's
+    shaders sit in the romfs `.bea` archives (949 of them), but a variant's translation also depends on draw state
+    (render target formats, vertex attribute types, the geometry stage), so a pack made at setup would need: reading
+    the shader programs out of `.bea`/BFRES, a guess of the usual states per program, and timing to show it helps.
+    The pack can't ship in the release (it is made from the game).
+28. Online play from the Recomp Launcher (player request): today it needs ZeroTier installed and set up by hand.
+29. Bug 48: if a player reports unpack exit 3, 5, 6 or 7, check the advice fits; exit 1 needs their log.
 
 ## 9. Board coverage
 
@@ -1289,3 +1352,10 @@ Comparison of 2026-12-06 (upstream at its 1.0.5, 61 commits past its PR #16 with
   `recomplauncher.json` asks for `prod.keys` as a file (Recomp Launcher 0.95 dropped shared keys).
 - Not taken: its setup for 1.0.0 copies with the 1.1.0 update and `title.keys` (its game version, not the fork's
   2.3.0), the start screen and Update button, and the folder reorganisation.
+
+Comparison of 2026-12-07 (upstream at its 1.0.6, PR #59 and the widescreen PR #55):
+- Taken: local multiplayer (bug 46; `svc_hid.c`, `kernel.c` as they are, the pad reading rewritten in the fork's SDL3
+  path), widescreen (bug 47; `nxloader.py`, `codegen.py`, `main.c`, `gpu_gl.c`, `cpu.h` as they are, sites mapped to
+  2.3.0, the rows in the Esc menu), and "button prompts follow the player who pressed last" in `pad_win32.c` only
+  (not built by the fork: its prompts follow `pad_buttons`, as before).
+- Not taken: the start screen's multi-controller switch (the `.ini` has it), upstream's port notes renumbering.

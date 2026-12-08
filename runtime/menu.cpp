@@ -511,6 +511,16 @@ static void tab_graphics(void) {
   { float vm; int w, h; gpu_gl_res_info(&vm, &w, &h); float f = fv("resolution", 1);
     if (w > 0 && h > 0) info(C_MUTED, "Rendering the 3D scene at %d x %d%s", (int)(w * f + 0.5f), (int)(h * f + 0.5f),
                              vm > 1 && f > vm + 0.01f ? " (limited by the graphics card's free memory)" : ""); }
+  { /* aspect_ratio (main.c swr_aspect_ini); compared as text: combo's number match would take "16:10" for "16:9" */
+    static const char* const arn[] = {"16:9 (console)", "16:10", "21:9", "32:9", "Window's shape"};
+    static const char* const arv[] = {"16:9", "16:10", "21:9", "32:9", "window"};
+    const char* cur = ini_value("aspect_ratio", "16:9"); int sel = 0;
+    for (int i = 0; i < 5; i++) if (!strcmp(cur, arv[i])) sel = i;
+    if (choice_row("Aspect ratio", arn, 5, &sel, "21:9 and 32:9 show more of the scene at the sides on ultrawide screens. "
+                   "Window's shape fills the window. Raise the internal resolution for a sharper wide picture. Changes right away."))
+      ini_set_apply("aspect_ratio", arv[sel]);
+    if (sel) toggle("Widescreen HUD", "wide_hud", 1, "On keeps the HUD and menus at their normal shape, centred. Off stretches them to the screen.");
+  }
   static const char* const an[] = {"Game default", "2x", "4x", "8x", "16x"};
   static const char* const av[] = {"0", "2", "4", "8", "16"};
   combo("Texture filtering", "anisotropic_filtering", an, av, 5, "0",

@@ -18,6 +18,7 @@ static char g_script[8192];
 static HANDLE g_ready;
 static volatile LONG g_mouse_mode, g_mouse_invert, g_mouse_dx, g_mouse_dy;
 static int g_pad_by_position;   /* pad_buttons=1: Switch positions (xbox B = A); 0: by label (xbox A = A) */
+static int g_pad_multi=1;       /* multi_controller=1: one controller per player; 0: every controller is player 1 */
 static volatile LONG g_mouse_sensitivity=100; /* Esc menu scale, curved: 10% = 5x, 500% = 1250x */
 int g_background;   /* SWR_BACKGROUND=1: tests run off-screen without taking focus (win_thread); audio.c mutes */
 static u64 g_mouse_time;
@@ -48,6 +49,7 @@ void backend_ini(const char* k, const char* v){
   }
   else if(!strcmp(k,"mouse_invert")) g_mouse_invert=atoi(v)&3;
   else if(!strcmp(k,"pad_buttons")) g_pad_by_position=atoi(v)==1;
+  else if(!strcmp(k,"multi_controller")) g_pad_multi=atoi(v)!=0;
   else if(!strcmp(k,"single_joycon")){ extern void hid_set_single(int); hid_set_single(atoi(v)==1); }
   else if(!strcmp(k,"script")) strncpy(g_script,v,8191);
   else if(!strcmp(k,"renderer")){   /* opengl (default), vulkan (the NVN layer, runtime/nvn) or eden (edenvk.h) */
@@ -111,7 +113,8 @@ typedef const char* (*SdlName)(void*);
 typedef int (*SdlHint)(const char*, const char*);
 typedef int (*SdlType)(void*);
 static struct { SdlInit init; SdlGetPads pads; SdlOpen open; SdlConnected conn; SdlUpdate update; SdlButton btn; SdlAxis axis;
-  SdlFree free; SdlClose close; SdlName name; SdlHint hint; SdlType type; void* pad; u64 next_scan; int ok; } sdl;
+  SdlFree free; SdlClose close; SdlName name; SdlHint hint; SdlType type; void* pad[WIN_PAD_PLAYERS]; unsigned id[WIN_PAD_PLAYERS];
+  u64 next_scan; int ok; } sdl;
 
 static void sdl_load(void){
   HMODULE h=LoadLibraryA("SDL3.dll"); if(!h){ LOG("pads: no SDL3.dll, XInput pads only (PlayStation pads need SDL3.dll)\n"); return; }
@@ -126,20 +129,30 @@ static void sdl_load(void){
   if(!sdl.init(0x00002000u /* SDL_INIT_GAMEPAD */)){ LOG("pads: SDL_Init failed, XInput pads only\n"); return; }
   sdl.ok=1; LOG("pads: SDL3 on (PlayStation, Xbox, Switch Pro and other pads)\n"); }
 
-/* fills an XInput state from the first SDL pad, 0 = none */
-static int sdl_read(XST* s){
-  if(!sdl.ok) return 0;
+/* local multiplayer, after upstream's pad_win32.c (from mkw-recomp, MIT, see NOTICE.txt): a new SDL pad takes the
+   first free slot, in connection order, and keeps it while connected. slot i is player i+1 (multi_controller=1) */
+static void sdl_pump(void){
+  if(!sdl.ok) return;
   sdl.update();
-  if(sdl.pad && sdl.conn && !sdl.conn(sdl.pad)){ if(sdl.close) sdl.close(sdl.pad); sdl.pad=NULL; LOG("pads: disconnected\n"); }
-  if(!sdl.pad){ u64 now=plat_ns(); if(now<sdl.next_scan) return 0; sdl.next_scan=now+1000000000ull;
-    int n=0; unsigned* ids=sdl.pads(&n); if(ids && n>0){ sdl.pad=sdl.open(ids[0]); if(sdl.pad) LOG("pads: %s\n",sdl.name? sdl.name(sdl.pad) : "connected"); }
-    if(ids && sdl.free) sdl.free(ids);
-    if(!sdl.pad) return 0; }
-  void* p=sdl.pad; WORD x=0;
+  for(int i=0;i<WIN_PAD_PLAYERS;i++) if(sdl.pad[i] && sdl.conn && !sdl.conn(sdl.pad[i])){
+    if(sdl.close) sdl.close(sdl.pad[i]); sdl.pad[i]=NULL; LOG("pads: player %d's controller disconnected\n",i+1); }
+  u64 now=plat_ns(); if(now<sdl.next_scan) return; sdl.next_scan=now+1000000000ull;
+  int n=0; unsigned* ids=sdl.pads(&n);
+  for(int k=0;ids && k<n;k++){ int open=0, slot=-1;
+    for(int i=0;i<WIN_PAD_PLAYERS;i++){ if(sdl.pad[i] && sdl.id[i]==ids[k]) open=1; if(!sdl.pad[i] && slot<0) slot=i; }
+    if(open || slot<0) continue;
+    if(!(sdl.pad[slot]=sdl.open(ids[k]))) continue;
+    sdl.id[slot]=ids[k]; LOG("pads: %s: player %d\n",sdl.name? sdl.name(sdl.pad[slot]) : "connected",slot+1); }
+  if(ids && sdl.free) sdl.free(ids); }
+
+/* fills an XInput state from SDL slot i, 0 = no pad there */
+static int sdl_read(int i, XST* s){
+  void* p= sdl.ok? sdl.pad[i] : NULL; if(!p) return 0;
+  WORD x=0;
   /* SDL buttons: 0 south 1 east 2 west 3 north 4 back 5 guide 6 start 7 lstick 8 rstick 9 lshoulder 10 rshoulder
      11 up 12 down 13 left 14 right. on a PlayStation pad south = cross, east = circle, west = square, north = triangle */
   static const WORD map[15]={0x1000,0x2000,0x4000,0x8000,0x0020,0,0x0010,0x0040,0x0080,0x0100,0x0200,0x0001,0x0002,0x0004,0x0008};
-  for(int i=0;i<15;i++) if(map[i] && sdl.btn(p,i)) x|=map[i];
+  for(int b=0;b<15;b++) if(map[b] && sdl.btn(p,b)) x|=map[b];
   memset(s,0,sizeof *s); XGP* g=&s->Gamepad; g->wButtons=x;
   short ly=sdl.axis(p,1), ry=sdl.axis(p,3);
   g->sThumbLX=sdl.axis(p,0); g->sThumbLY= ly==-32768? 32767 : -ly; g->sThumbRX=sdl.axis(p,2); g->sThumbRY= ry==-32768? 32767 : -ry;
@@ -381,13 +394,15 @@ void video_poll(void){
   static int sdl_tried; if(!sdl_tried){ sdl_tried=1; sdl_load(); }
   int focused=GetForegroundWindow()==g_hwnd && !UI_BLOCK;
   /* the pad also drives the menu: View+Menu (Share+Options on PlayStation) opens it */
-  { XST ms; int got=0; if(GetForegroundWindow()==g_hwnd && !g_background){ got=sdl_read(&ms); if(!got && xget) for(DWORD i=0;i<4 && !got;i++) got=!xget(i,&ms); }
+  if(!g_background) sdl_pump();
+  /* the menu follows the lowest player with a controller */
+  { XST ms; int got=0, slot=-1; if(GetForegroundWindow()==g_hwnd && !g_background){ for(int i=0;i<WIN_PAD_PLAYERS && !got;i++) if((got=sdl_read(i,&ms))) slot=i; if(!got && xget) for(DWORD i=0;i<4 && !got;i++) got=!xget(i,&ms); }
     /* for the menu: the buttons, LT/RT as 0x10000/0x20000 (a controller button can be bound to them), and the left
        stick's directions as 0x40000.. (it moves through the menu like the d-pad) */
     unsigned mb=got? pad_phys(&ms.Gamepad) : 0;
     if(got){ if(ms.Gamepad.sThumbLY>16000) mb|=0x40000; if(ms.Gamepad.sThumbLY<-16000) mb|=0x80000; if(ms.Gamepad.sThumbLX<-16000) mb|=0x100000; if(ms.Gamepad.sThumbLX>16000) mb|=0x200000; }
     /* which controller, for the button pictures in the menu: SDL's type, or Xbox for an XInput pad */
-    g_pad_kind= !got? 0 : sdl.pad && sdl.type? sdl_kind(sdl.type(sdl.pad)) : 1;
+    g_pad_kind= !got? 0 : slot>=0 && sdl.type? sdl_kind(sdl.type(sdl.pad[slot])) : 1;
     menu_pad(mb, got);
     static int menu_was; if(menu_is_open()!=menu_was){ menu_was=!menu_was; PostMessageA(g_hwnd,WM_APP+21,0,0); }
     if(menu_is_open()) focused=0; }
@@ -411,17 +426,39 @@ void video_poll(void){
     rx=(g_mouse_invert&1)?-g_mouse_rx:g_mouse_rx; ry=(g_mouse_invert&2)?-g_mouse_ry:g_mouse_ry;
   }
   __atomic_store_n(&g_pad_icons_xbox,!g_pad_by_position,__ATOMIC_RELAXED);   /* the on-screen button diamonds follow the mapping (gpu_gl.c) */
-  if((xget || sdl.ok) && focused){
-    for(DWORD i=0;i<5;i++){ XST s;
-      if(i==0){ if(!sdl_read(&s)) continue; }   /* SDL3 first: PlayStation and Xbox pads */
-      else if(!xget || xget(i-1,&s)) continue;
-      XGP* g=&s.Gamepad;
-      /* each Switch button reads the controller button set in [Controller] (main.c: padbind_bits). by default A = A
-         (confirm), B = B, X = X, Y = Y; pad_buttons=1 makes the default Switch positions: A right (xbox B), B bottom */
-      b|=padbind_bits(pad_phys(g));
-      if(!lx&&!ly){ lx=dz(g->sThumbLX); ly=dz(g->sThumbLY); } if(!rx&&!ry){ rx=dz(g->sThumbRX); ry=dz(g->sThumbRY); }
-      break; }
+  /* one controller per player (multi_controller=1): SDL slot i, or without SDL pads XInput user i, is player i+1.
+     multi_controller=0: the first controller found is player 1. each Switch button reads the controller button set in
+     [Controller] (main.c: padbind_bits). by default A = A (confirm), B = B, X = X, Y = Y; pad_buttons=1 makes the
+     default Switch positions: A right (xbox B), B bottom */
+  PadState pads[WIN_PAD_PLAYERS]; memset(pads,0,sizeof pads);
+  u32 players=0;
+  if(focused){ XST s; int any_sdl=0;
+    for(int i=0;i<WIN_PAD_PLAYERS;i++){ if(!sdl_read(i,&s)) continue; any_sdl=1;
+      int p=g_pad_multi? i : 0; XGP* g=&s.Gamepad; PadState* o=&pads[p];
+      o->buttons=padbind_bits(pad_phys(g)); o->lx=g->sThumbLX; o->ly=g->sThumbLY; o->rx=g->sThumbRX; o->ry=g->sThumbRY;
+      players|=1u<<p; if(!g_pad_multi) break; }
+    if(!any_sdl && xget) for(DWORD i=0;i<4;i++){ if(xget(i,&s)) continue;
+      int p=g_pad_multi? (int)i : 0; XGP* g=&s.Gamepad; PadState* o=&pads[p];
+      o->buttons=padbind_bits(pad_phys(g)); o->lx=g->sThumbLX; o->ly=g->sThumbLY; o->rx=g->sThumbRX; o->ry=g->sThumbRY;
+      players|=1u<<p; if(!g_pad_multi) break; }
   }
+  { /* out of focus (or with the Esc menu open) the controllers stay connected, so players keep their places, and press nothing */
+    static u32 last; if(focused) last=players; else players=last; }
+  { /* SWR_VIRTUAL_PADS=N (tests): players 2..N+1 have a controller that presses nothing, also in background mode */
+    static int virt=-1; if(virt<0){ const char* e=getenv("SWR_VIRTUAL_PADS"); virt= e? atoi(e) : 0; if(virt>WIN_PAD_PLAYERS-1) virt=WIN_PAD_PLAYERS-1; if(virt<0) virt=0; }
+    for(int p=1;p<=virt;p++) players|=1u<<p; }
+  if(players&1 && focused){
+    b|=pads[0].buttons;
+    if(!lx&&!ly){ lx=dz(pads[0].lx); ly=dz(pads[0].ly); }
+    if(!rx&&!ry){ rx=dz(pads[0].rx); ry=dz(pads[0].ry); }
+  }
+  for(int p=1;p<WIN_PAD_PLAYERS;p++){
+    PadState* o=&g_pad_player[p]; memset(o,0,sizeof *o);
+    if(!(players>>p&1) || !focused) continue;
+    o->buttons=pads[p].buttons; o->lx=dz(pads[p].lx); o->ly=dz(pads[p].ly); o->rx=dz(pads[p].rx); o->ry=dz(pads[p].ry);
+  }
+  { static u32 said=1; u32 now_players=players|1u; if(now_players!=said){ said=now_players; LOG("input: players with a controller %x\n",now_players); } }
+  __atomic_store_n(&g_pad_players,players|1u,__ATOMIC_RELAXED);
   /* stick-as-button bits 16..23 */
   if(lx<-16000) b|=1ull<<16; if(ly>16000) b|=1ull<<17; if(lx>16000) b|=1ull<<18; if(ly<-16000) b|=1ull<<19;
   if(rx<-16000) b|=1ull<<20; if(ry>16000) b|=1ull<<21; if(rx>16000) b|=1ull<<22; if(ry<-16000) b|=1ull<<23;

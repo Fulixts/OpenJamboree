@@ -613,10 +613,15 @@ static void guest_backtrace(CPU* c){
 /* SDK functions we replace with native code. only calls that go through the dispatch table see this, so calls from
    the game into the sdk module (PLT), that's how games get to these. nn::hid::ShowController*: the controller
    applet. tomodachi life (SDK 20) aborts inside ShowControllerSupport with hid 710 (npad not connected) before the
-   applet even launches. with one controller connected the applet returns right away: 1 player, No.1. SWR_NO_HLE=1
+   applet even launches. the applet returns right away: one player per connected controller, No.1. SWR_NO_HLE=1
    turns this off */
 static void hle_ctrl_support(CPU* RESTRICT c, u64 entry){ (void)entry;
-  u64 info=c->x[0]; if(info>=AS_BASE && info<AS_SIZE){ u32 v[2]={1,0}; memcpy(GP(info),v,8); }   /* playerCount=1 (+pad), selectedId=No1 */
+  /* playerCount (+pad), selectedId=No1: one player per connected controller (local multiplayer), at most the arg's
+     max players. Never more than have a controller: with fewer than the game's minimum it keeps waiting, as on the
+     console until enough controllers connect */
+  int count=__builtin_popcount(__atomic_load_n(&g_pad_players,__ATOMIC_RELAXED)|1u);
+  { u64 arg=c->x[1]; if(arg>=AS_BASE && arg<AS_SIZE-2){ i8 mx=(i8)*GP(arg+1); if(mx>0 && count>mx) count=mx; } }
+  u64 info=c->x[0]; if(info>=AS_BASE && info<AS_SIZE){ u32 v[2]={(u32)count,0}; memcpy(GP(info),v,8); }
   /* ControllerSupportArg header: min/max players, take over, left justify, permit dual, single mode, ... a request
      for single mode (motion minigames) turns No1 into one Joy-Con, as the player would on the console */
   { u64 arg=c->x[1]; if(arg>=AS_BASE && arg<AS_SIZE-32){ extern void hid_set_single(int); u8 h[32]; memcpy(h,GP(arg),32);
@@ -626,7 +631,7 @@ static void hle_ctrl_support(CPU* RESTRICT c, u64 entry){ (void)entry;
           (unsigned long long)cs[0],(unsigned long long)cs[1],(unsigned long long)cs[2],(unsigned long long)cs[3],h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7]); }
       if(h[5] && !h[4]) hid_set_single(1); } }   /* single allowed and dual not: the player has to hold one Joy-Con */
   c->x[0]=0; c->pc=c->x[30];   /* return like RET: callers check pc == their return address */
-  static int said; if(!said){ said=1; LOG("hid: ShowControllerSupport answered by the runtime (1 player, controller 1)\n"); } }
+  static int said; if(!said){ said=1; LOG("hid: ShowControllerSupport answered by the runtime (%d player(s), controller 1)\n",count); } }
 
 static void hle_ctrl_other(CPU* RESTRICT c, u64 entry){ (void)entry; c->x[0]=0; c->pc=c->x[30];
   static int said; if(!said){ said=1; LOG("hid: controller applet call answered by the runtime (ok)\n"); } }
