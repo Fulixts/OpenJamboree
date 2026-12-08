@@ -1592,9 +1592,10 @@ static void worker_start(void){
   { extern int g_opt_drv_excl; const char* e=getenv("SWR_DRV_EXCL");
     int want= e? atoi(e) : g_opt_drv_excl>=0? g_opt_drv_excl : 0;
 #ifdef _WIN32
-    if(!e && g_opt_drv_excl<0){ const char* v=(const char*)glGetString(GL_VENDOR); if(v && strstr(v,"Intel")) want=1; }
+    /* Intel crashes and AMD hangs (bug 60) when a compile and a draw are in their driver at once */
+    if(!e && g_opt_drv_excl<0){ const char* v=(const char*)glGetString(GL_VENDOR); if(v && (strstr(v,"Intel") || strstr(v,"ATI") || strstr(v,"AMD"))) want=1; }
 #endif
-    if(want){ if(glq_active()){ glq_excl(); g_excl=1; LOG("shaders: driver exclusive mode (compiling and drawing take turns inside the driver, intel crashes otherwise)\n"); }
+    if(want){ if(glq_active()){ glq_excl(); g_excl=1; LOG("shaders: driver exclusive mode (compiling and drawing take turns inside the driver; driver_exclusive=0 turns it off)\n"); }
       else { extern int g_opt_shader_thread; g_opt_shader_thread=0; } } }
   /* Intel uses the helper after a driver crash. On NVIDIA, large cold programs can block rendering
      across OpenGL contexts. Keep draws that must complete and small programs on the fast in-process path. */
@@ -4382,7 +4383,7 @@ static void res_dyn_step(void){
   float mx= g_res_settled>0? g_res_settled : g_opt_resf, mn=g_opt_resmin; if(mn>mx) mn=mx;
   /* gpu bound if the GPU thread spends its time in swap, or busy without using cpu */
   int gpu_bound= swapw>0.20 || (busy>0.90 && cpu<0.55*busy);
-  int headroom= swapw<0.04 && busy<0.65;
+  int headroom= fps>=28.5 && swapw<0.04 && busy<0.65;   /* not at a low frame rate: there the time goes elsewhere (driver, iGPU), bug 59 */
   if(fps<28.5 && gpu_bound && g_scale>mn+0.01f){ float ns=g_scale-0.1f; if(ns<mn) ns=mn; rt_rescale(ns); rd_hold=2; rd_up=0; rd_lastdown=now; }
   else if(headroom && g_scale<mx-0.01f && now-rd_lastdown>20000000000ull){ if(++rd_up>=4){ float ns=g_scale+0.1f; if(ns>mx) ns=mx; rt_rescale(ns); rd_hold=3; rd_up=0; } }
   else rd_up=0; }

@@ -163,6 +163,8 @@ Intel's Windows driver is where most freezes come from (driver exclusive mode, t
 - Once with `loop_limit=2048` in the game's `.ini`. If that avoids a freeze, a shader is looping.
 - Check that the log says `driver exclusive mode` and that the helper process is off unless the driver crashed
   before (`shader_process`).
+- On AMD under Windows the log also says `driver exclusive mode` (bug 60). On a laptop with two GPUs the `OpenGL:`
+  line names the dedicated card (bug 58).
 
 ---
 
