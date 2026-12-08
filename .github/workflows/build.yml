@@ -173,5 +173,5 @@ jobs:
         run: |
           tag="v${{ needs.version.outputs.v }}"   # a push to main creates the tag on this commit
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "OpenJamboree $tag" --generate-notes \
-            --notes "Builds Super Mario Party Jamboree 2.3.0 from your own dump. Recomp Launcher: pick the base .nsp, the 2.3.0 update .nsp and your prod.keys. macOS (Apple Silicon, not played yet): brew install sdl3 cmake pkg-config python3 mesa, then see README-macOS.txt and docs/MACOS.md." \
+            --notes "Builds Super Mario Party Jamboree 2.3.0 from your own dump. The zips have no .exe to double-click: install them with the Recomp Launcher (https://recomplauncher.com) and pick the base .nsp, the 2.3.0 update .nsp and your prod.keys; or, without it, follow HOW TO START at the top of README.txt. macOS (Apple Silicon, not played yet): brew install sdl3 cmake pkg-config python3 mesa, then see README-macOS.txt and docs/MACOS.md." \
             out/windows/dist/*.zip out/linux/dist/*.tar.xz out/macos/dist/*.tar.xz

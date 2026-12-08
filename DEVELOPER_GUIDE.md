@@ -98,6 +98,9 @@ OpenJamboree releases (`.github/workflows/build.yml`): every push to `main` publ
 Windows, Linux and macOS Recomp Launcher packages, as the next patch version after the last `vX.Y.Z` tag
 (v0.3.0 -> v0.3.1). It is skipped when the commit already has a `v` tag (a pushed tag publishes its own version, so
 a minor bump is still a manual tag) or when the commit message contains `[skip release]`.
+The Windows zip has no exe of its own (the Recomp Launcher runs `launcher/prepare.py` with the bundled Python), so
+`launcher/make_release.ps1` fails when the package lacks `recomplauncher.json`, `python/python.exe`,
+`launcher/prepare.py`, `tools/nsp_extract.exe` or the HOW TO START section at the top of `README.txt` (bug 53).
 
 Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESSION.md.
 

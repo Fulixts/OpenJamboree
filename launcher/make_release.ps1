@@ -38,6 +38,11 @@ Copy-Item tools\sdl3\LICENSE.txt (Join-Path $stage 'tools\SDL3-LICENSE.txt')
 # nothing from the game may be in the zip
 $bad = Get-ChildItem $stage -Recurse -File | Where-Object { $_.Extension -in '.nsp','.nca','.xci','.nso','.nro','.keys' -or $_.Name -in 'main','main.npdm' }
 if ($bad) { throw "game files in the release: $($bad.FullName -join ', ')" }
+# the zip has no .exe of its own: the Recomp Launcher runs these, and README.txt tells a player so (bug 53)
+foreach ($f in 'recomplauncher.json', 'README.txt', 'python\python.exe', 'launcher\prepare.py', 'tools\nsp_extract.exe') {
+    if (-not (Test-Path -LiteralPath (Join-Path $stage $f))) { throw "the release is missing $f" }
+}
+if (-not (Select-String -Quiet -SimpleMatch 'HOW TO START' (Join-Path $stage 'README.txt'))) { throw 'README.txt lost its HOW TO START section' }
 
 $zip = Join-Path $root "dist\OpenJamboree-v$Version-Windows-x64.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }

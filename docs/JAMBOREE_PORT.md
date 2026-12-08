@@ -12,7 +12,7 @@ Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.
 | Boot, loading screen | works |
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
-| Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48) |
+| Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53) |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
 | Intro movie (bq_op.mp4, H.264 via NVDEC → OpenH264) | 60 FPS source, ~3 min 16 s, unskippable on first boot (same as console). See bug 24 for measured playback. |
@@ -988,6 +988,24 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 - **Checked**: background run with `SWR_SINGLE_JOYCON=1` and two virtual pads (see the playtest log). Not yet in a
   motion minigame with several real controllers (owner check M15).
 
+### Bug 53: the Windows release zip "has no launcher exe" (issue #23; fixed in the docs, checked at packaging)
+
+- **Evidence**: issue #23 (v0.4.0): a player unzipped `OpenJamboree-v0.4.0-Windows-x64.zip`, found no `.exe` and
+  could not follow the instructions. The v0.4.0 and v0.4.3 zips list no `.exe` at the top: source, `python/`,
+  `tools/nsp_extract.exe`, `recomplauncher.json` and `README.txt`.
+- **Cause**: the zip never had an exe of its own. It is a Recomp Launcher package: the launcher runs
+  `launcher/prepare.py` with the bundled Python, and the game exe is built on the player's PC. Upstream's
+  `OpenJamboree.exe` start screen (and its smaller zip, 65 MB to 36 MB) was never taken (see the upstream comparisons
+  below), so nothing was dropped. But neither the release notes nor the zip said a separate app was needed, and the
+  first file a player reads, `README.txt`, starts with SwitchRecomp's "Open SwitchRecomp.exe", which this package
+  does not ship.
+- **Fix**: `README.txt` opens with HOW TO START (Recomp Launcher with its link, or the one `prepare.py` command by
+  hand); `README.md` Setup and the release notes in `build.yml` say the zip has no exe to double-click.
+  `launcher/make_release.ps1` now fails when the package lacks `recomplauncher.json`, `README.txt` (or its HOW TO
+  START section), `python/python.exe`, `launcher/prepare.py` or `tools/nsp_extract.exe`.
+- **Not done**: a double-click setup without the Recomp Launcher (upstream's start screen, or a small picker) is the
+  owner's call; see next steps.
+
 ## 3. Features added
 
 - Shader seed, 2026-12-08 (bug 52): the launcher's setup step lists the game's shader programs from the player's own
@@ -1331,6 +1349,8 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
     board entry (texture and asset loading). Check the seed on AMD/Intel and Linux, and in a launcher install.
 28. Online play from the Recomp Launcher (player request): today it needs ZeroTier installed and set up by hand.
 29. Bug 48: if a player reports unpack exit 3, 5, 6 or 7, check the advice fits; exit 1 needs their log.
+30. Issue #23 (bug 53): decide whether Windows players get a double-click setup without the Recomp Launcher
+    (upstream's `OpenJamboree.exe` start screen, or a small file picker around `launcher/prepare.py`).
 
 ## 9. Board coverage
 

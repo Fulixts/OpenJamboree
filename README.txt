@@ -1,6 +1,24 @@
 Switch2Recomp 0.4.1
 See CHANGELOG.txt for how to install and the music settings.
 
+--------------------------------------------------------------------------------
+OPENJAMBOREE: HOW TO START (read this first)
+--------------------------------------------------------------------------------
+  This download has no .exe to double-click: the game itself is built on your PC
+  from your own dump, and that is what makes games\SuperMarioPartyJamboree.exe.
+  You need your base game .nsp, its 2.3.0 update .nsp and your prod.keys.
+
+  Easy way: the Recomp Launcher (https://recomplauncher.com). It installs this
+  release, asks for those three files, builds the game (20 to 40 minutes the
+  first time) and starts it.
+
+  By hand (Windows), in a terminal opened in this folder:
+     python\python.exe launcher\prepare.py --keys prod.keys --base <base game>.nsp --update <update 2.3.0>.nsp
+  then start games\SuperMarioPartyJamboree.exe.
+
+  The SwitchRecomp.exe frontend described below is not part of OpenJamboree's
+  packages.
+
 SwitchRecomp - static recompiler for Nintendo Switch games (ARM64 -> C -> native)
 ================================================================================
 
