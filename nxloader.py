@@ -88,32 +88,42 @@ def apply_builtin_patches(name, image, build_id):
 # Super Mario Party Jamboree 1.1.0: the 16:9 aspect ratio (1.7778, 0x3FE38E39) is built with movz/movk at these
 # places; the movk takes the whole value from tune[0] (the sites are from Fl4sh's 21:9 emulator mod, which writes
 # 2.3889 there).
-_SMPJ = '5A7A58268E5F214883526141DBE4BF2ED2CCC691'
 _AR32 = 'c->x[%d]=(u64)c->rt->tune[0];'
-TUNE_SITES = [('main', _SMPJ, off, orig, _AR32 % rd, 'aspect ratio') for off, orig, rd in (
+
+
+def _smpj_sites(bid, at):
+    """the offsets below are 1.1.0's; at() moves a 1.1.0 module offset to this build's (main loads at 0x8006000)"""
+    setter = 0x8006000 + at(0x846DD4)
+    return [('main', bid, at(off), orig, _AR32 % rd, 'aspect ratio') for off, orig, rd in (
     (0x3F3134, 0x72A7FC68, 8), (0x3F34DC, 0x72A7FC68, 8), (0x498A88, 0x72A7FC68, 8), (0x49AAA8, 0x72A7FC68, 8),
     (0x4A0C2C, 0x72A7FC68, 8), (0x4A0DF0, 0x72A7FC68, 8), (0x845F30, 0x72A7FC68, 8), (0x848B30, 0x72A7FC68, 8),
     (0x845A38, 0x72A7FC69, 9), (0x845C08, 0x72A7FC69, 9), (0x86BA74, 0x72A7FC69, 9), (0x3F1428, 0xF2A7FC69, 9))] + [
-    ('main', _SMPJ, 0x860518, 0xF2E7FC68, 'c->x[8]=(u64)c->rt->tune[0]<<32;', 'aspect ratio (high half)'),
+    ('main', bid, at(0x860518), 0xF2E7FC68, 'c->x[8]=(u64)c->rt->tune[0]<<32;', 'aspect ratio (high half)'),
     # The HUD and menus are drawn with one 2D camera (orthographic, +-BaseWidth/2 x +-BaseHeight/2 = +-960 x +-540),
     # made once at boot by 0x885B070 through the setter 0x884D37C. Its address goes to tune[2..3] (the instruction
     # before that call; x0 is the camera there) and the runtime widens it to the aspect ratio while the game runs, so
     # the HUD keeps its shape, centred, instead of being stretched (see swr_aspect_frame).
-    ('main', _SMPJ, 0x85512C, 0x1E214001,
+    ('main', bid, at(0x85512C), 0x1E214001,
      '+((volatile u32*)c->rt->tune)[2]=(u32)c->x[0]; ((volatile u32*)c->rt->tune)[3]=(u32)(c->x[0]>>32);', 'HUD camera'),
     # The game reads the ratio only when a camera is set up: the perspective setter (0x884CDD4: camera, fovy, aspect,
     # near, far) bakes it into the camera's matrix and keeps fovy/aspect/near/far at +476/+472/+464/+468 (+480 = 0
     # for a perspective camera). Every camera move goes through 0x884CA80 (view x projection), so at its entry a
     # camera whose aspect came from tune[0] (the runtime tags those values: lowest two bits 10) but is no longer the
-    # current one is rebuilt through the setter with the new ratio. A change in F1 then shows on the next frame
+    # current one is rebuilt through the setter with the new ratio. A change in the Esc menu then shows on the next frame
     # instead of when the scene next sets up its camera, so the picture is never shown at the wrong shape.
-    ('main', _SMPJ, 0x846A80, 0xD10103FF,
+    ('main', bid, at(0x846A80), 0xD10103FF,
      '{ u32 a_=RD32(c->x[0]+472), t_=c->rt->tune[0];'
      ' if((a_&3)==2 && a_!=t_ && a_>=0x3F99999Au && a_<=0x40866666u && RD32(c->x[0]+480)==0){'
-     ' void F_884CDD4(CPU* RESTRICT, u64); SETSB(0,RD32(c->x[0]+476)); SETSB(1,t_);'
-     ' SETSB(2,RD32(c->x[0]+464)); SETSB(3,RD32(c->x[0]+468)); F_884CDD4(c,0x884CDD4); return; } }'
-     ' c->x[31]=(u64)(c->x[31]-64);', 'aspect ratio (cameras follow a change)'),
+     ' void F_%X(CPU* RESTRICT, u64); SETSB(0,RD32(c->x[0]+476)); SETSB(1,t_);'
+     ' SETSB(2,RD32(c->x[0]+464)); SETSB(3,RD32(c->x[0]+468)); F_%X(c,0x%X); return; } }'
+     ' c->x[31]=(u64)(c->x[31]-64);' % (setter, setter, setter), 'aspect ratio (cameras follow a change)'),
 ]
+
+
+# 1.1.0 (upstream's build) and 2.3.0 (this fork's, checked word by word): the same code, moved by 0x7F0 below
+# 0x400000 and by 0x880 above. 2.3.0 has one more movk of the ratio (0x849404) the mod doesn't list; left alone
+TUNE_SITES = (_smpj_sites('5A7A58268E5F214883526141DBE4BF2ED2CCC691', lambda o: o) +
+              _smpj_sites('D70CE1726C979E45ED4200E9C2B23B2A258FDC18', lambda o: o + (0x7F0 if o < 0x400000 else 0x880)))
 
 
 def tune_sites(m):

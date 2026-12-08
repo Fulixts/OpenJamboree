@@ -86,6 +86,9 @@ notice) that the recompiler and every recompiled game show when they start.
               X opens Look Around, and Y opens Board. OpenGL shows the matching
               positions. pad_buttons=1 forces Switch positions on any pad.
               Install.bat supplies SDL3 for native controller detection.
+              Windows: each controller is its own player, in the order
+              they connect (player 1 also has the keyboard).
+              multi_controller=0 makes every controller player 1.
     Keyboard: Arrows = D-Pad, WASD = left stick, IJKL = right stick,
               X/Space = A, Z = B, C = X, V = Y, Q = L, E = R, 1 = ZL, 3 = ZR,
               Enter = +, Backspace = -, U / O = left / right stick click
@@ -128,6 +131,9 @@ notice) that the recompiler and every recompiled game show when they start.
     fps_limit=60           60 FPS like the console; 30, 90, 120, or 0 = unlimited
     show_fps=0             1 = FPS counter in the top-left corner
     anisotropic_filtering=0  2 / 4 / 8 / 16 = sharper textures at an angle
+    aspect_ratio=16:9      16:10, 21:9, 32:9 or window (wider shows more at the sides)
+    wide_hud=1             0 = stretch the HUD with a wide aspect_ratio
+    multi_controller=1     0 = every controller plays as player 1
     crash_dump=0           1 = write crash_*.dmp next to the log when the game crashes (bug reports)
     shadows=1              0 skips shadow maps (faster on weak GPUs)
     lsfg=1                 frame generation with YOUR OWN copy of Lossless

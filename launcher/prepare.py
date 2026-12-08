@@ -19,7 +19,7 @@ KNOWN_MAIN = {
     'c84556140322105b8c705feef3dbf5bde2ccb8556fb96687e2c6fe4837db82fb': '2.3.0',
 }
 # bump when a release changes what the build makes (runtime, recompiler, extras): the next run rebuilds
-BUILD_VERSION = 4
+BUILD_VERSION = 5
 PY = sys.executable
 
 
@@ -35,6 +35,18 @@ def fail(msg):
 def run(args, what):
     p = subprocess.run(args, cwd=HERE)
     if p.returncode: fail('%s failed (exit %d). The lines above say why.' % (what, p.returncode))
+
+
+# nsp_extract's exit codes (tools/nsp_extract/Program.cs) as advice for the player
+UNPACK_ERRORS = {
+    3: 'Unpacking the game failed: your prod.keys cannot decrypt it. Dump prod.keys again from your Switch after '
+       'updating its firmware to at least the version the game update needs.',
+    5: 'Unpacking the game failed: the disk is full. It needs about 5 GB free next to the game, plus room for the build.',
+    6: 'Unpacking the game failed: the .nsp looks damaged or incomplete. Dump the game and its update again, or copy '
+       'them again if they came from another disk.',
+    7: 'Unpacking the game failed: no permission to read the .nsp files or to write the game folder. Move them out '
+       'of protected folders (Program Files, OneDrive) and try again.',
+}
 
 
 def sha256(path):
@@ -166,7 +178,8 @@ def main():
     # 2) unpack the user's dump (skipped when the same files were already unpacked)
     if old.get('inputs') != inputs or not os.path.isfile(main_bin):
         progress(0.08, 'Unpacking your game (about 5 GB, a few minutes)')
-        run([tool, a.keys, a.base, a.update, dump], 'Unpacking the game')
+        r = subprocess.run([tool, a.keys, a.base, a.update, dump], cwd=HERE).returncode
+        if r: fail(UNPACK_ERRORS.get(r, 'Unpacking the game failed (exit %d). The lines above say why.' % r))
 
     # 3) backstop: the unpacked code is the one this port knows
     h = sha256(main_bin)
