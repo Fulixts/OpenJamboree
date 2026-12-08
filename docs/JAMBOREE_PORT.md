@@ -12,7 +12,7 @@ Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.
 | Boot, loading screen | works |
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
-| Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53) |
+| Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
 | Intro movie (bq_op.mp4, H.264 via NVDEC → OpenH264) | 60 FPS source, ~3 min 16 s, unskippable on first boot (same as console). See bug 24 for measured playback. |
@@ -643,6 +643,7 @@ first time they enter each scene, smooth the second time.
 
   | Run | slow frames | over 250 ms | over 1 s | longest | time in slow frames | draws skipped while compiling |
   | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-08 | Recomp Launcher reviews (13 in all, 49/100 on v0.4.4) and their logs in the developer hub | "Stuck at 45%" (v0.4.4, RTX 4060) and the unpack exit 3762504530 came with `CHANGELOG.txt` as their log. 2.4.0 update request. Fedora, Radeon 890M: some textures wrong and 16:10 not perfect (its log is a 9 s session, nothing shown). RX 9070 XT log: the bug 54 crash at `atio6axx.dll +714047`. RTX 2060 SUPER at 50 FPS and first-visit compiles: v0.4.0, before bug 52 | setup logs: bug 55 fixed. 45%: next step 31. Textures on the 890M: no log of it yet. 2.4.0: the owner stays on 2.3.0 |
   | before (no seed) | 290 | 52 | 9 | 3.3 s | 58 s | 139,724 |
   | seed, first launch (background still compiling) | 196 | 38 | 4 | 2.4 s | 37 s | 97,172 |
   | seed, after the background precompile finished | 90 | 22 | 7 | 3.2 s | 26 s | 2,177 |
@@ -1038,6 +1039,24 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   names `glBindBuffer`, `glCopyBufferSubData` and `glDrawElementsInstancedBaseVertexBaseInstance` from their
   wrappers' offsets in that build's exe (checked against its symbol table). Not checked on AMD.
 
+### Bug 55: a failed setup's Recomp Launcher report carried `CHANGELOG.txt` instead of a log (fixed)
+
+- **Evidence** (developer hub, 2026-12-08): two "Won't run" reports from a failed setup had a log attached, and both
+  were this fork's `CHANGELOG.txt`: "Won't install. Gets stuck at 45%" (v0.4.4, i5-13400F, RTX 4060) and
+  "Unpacking the game failed (exit 3762504530)" (v0.4.0, Ryzen 7 9800X3D, RTX 5080). Neither could be diagnosed.
+- **Cause**: `recomplauncher.json` gives `{install}/games` as the logs folder, but the setup step (`launcher/prepare.py`)
+  wrote no file there: its tools printed only to the launcher's console. With no game log yet, the launcher picked
+  another text file of the install.
+- **Fix**: `prepare.py` copies everything it prints, and its tools' output (the compiler, the recompiler,
+  `nsp_extract` with its exception and stack), to `games/setup.log`, which starts with the date, OS, Python, free disk
+  space and the picked files. A Python error's traceback goes there too. A failed unpack names the log.
+- **Checked** (2026-12-08, Windows, a scratch copy of the setup step with random bytes as the .nsp files): the setup
+  stops at the copy check and `setup.log` holds the header and `nsp_extract`'s
+  `LibHac ... ResultFsPartitionSignatureVerificationFailed` with its stack; a tool's lines, its stderr and a failed
+  step's message reach the log. Exit `3762504530` is `0xE0434352`, an unhandled .NET exception in `nsp_extract`: the
+  same exit as the 9800X3D report, so its cause will now be in the log. Not checked: a full setup through the
+  Recomp Launcher, and whether the launcher attaches `setup.log` when the game's own log exists too.
+
 ## 3. Features added
 
 - Shader seed, 2026-12-08 (bug 52): the launcher's setup step lists the game's shader programs from the player's own
@@ -1388,6 +1407,8 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
 29. Bug 48: if a player reports unpack exit 3, 5, 6 or 7, check the advice fits; exit 1 needs their log.
 30. Issue #23 (bug 53): decide whether Windows players get a double-click setup without the Recomp Launcher
     (upstream's `OpenJamboree.exe` start screen, or a small file picker around `launcher/prepare.py`).
+31. Bug 55: read `setup.log` from the next "stuck at 45%" or unpack report (developer hub > Reports > Download Log).
+    45% is the recompile step's progress bar (0.45), so that player's setup most likely stopped in the recompiler.
 
 ## 9. Board coverage
 

@@ -7,8 +7,9 @@
 #
 # Windows and Linux. The Recomp Launcher runs it with --data={data}; by hand, --data defaults to ./data.
 # Prints "progress <0..1> <text>" lines for the launcher. Exit 0 = the game is ready. On a failure the reason is the
-# last line printed (the launcher shows the last 10 lines).
-import argparse, hashlib, json, os, shutil, subprocess, sys
+# last line printed (the launcher shows the last 10 lines). Everything printed, its tools' output included, also goes
+# to games/setup.log, the launcher's logs folder, so a player's report of a failed setup carries it (bug 55).
+import argparse, datetime, hashlib, json, os, platform, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the release folder ({install})
 GAME = 'SuperMarioPartyJamboree'
@@ -32,9 +33,40 @@ def fail(msg):
     raise SystemExit(1)
 
 
+class Tee:
+    """stdout/stderr that also write to games/setup.log"""
+    def __init__(self, out, log): self.out, self.log = out, log
+    def write(self, s): self.out.write(s); self.log.write(s); return len(s)
+    def flush(self): self.out.flush(); self.log.flush()
+    def __getattr__(self, name): return getattr(self.out, name)
+
+
+def start_log():
+    games = os.path.join(HERE, 'games')
+    os.makedirs(games, exist_ok=True)
+    for s in (sys.stdout, sys.stderr):   # a tool's odd character must not stop the setup on a cp1252 console
+        try: s.reconfigure(errors='replace')
+        except AttributeError: pass
+    log = open(os.path.join(games, 'setup.log'), 'w', encoding='utf-8', errors='replace')
+    sys.stdout, sys.stderr = Tee(sys.stdout, log), Tee(sys.stderr, log)
+    print('OpenJamboree setup %s, %s, %s, Python %s' % (datetime.datetime.now().isoformat(' ', 'seconds'),
+          platform.platform(), platform.machine(), platform.python_version()), flush=True)
+    try:
+        u = shutil.disk_usage(HERE)
+        print('disk: %.1f GB free of %.1f GB at %s' % (u.free / 1e9, u.total / 1e9, HERE), flush=True)
+    except OSError: pass
+
+
+def run_logged(args):
+    """run a tool with its output passed through line by line (so it reaches setup.log too); returns its exit code"""
+    p = subprocess.Popen(args, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', bufsize=1)
+    for line in p.stdout: sys.stdout.write(line); sys.stdout.flush()
+    return p.wait()
+
+
 def run(args, what):
-    p = subprocess.run(args, cwd=HERE)
-    if p.returncode: fail('%s failed (exit %d). The lines above say why.' % (what, p.returncode))
+    r = run_logged(args)
+    if r: fail('%s failed (exit %d). The lines above say why.' % (what, r))
 
 
 # nsp_extract's exit codes (tools/nsp_extract/Program.cs) as advice for the player
@@ -98,7 +130,8 @@ def nsp_extract():
 
 def nsp_meta(tool, keys, nsp):
     """(title id, version, type) from the NSP's content meta, in seconds"""
-    p = subprocess.run([tool, '--info', keys, nsp], capture_output=True, text=True)
+    p = subprocess.run([tool, '--info', keys, nsp], capture_output=True, text=True, errors='replace')
+    print('nsp_extract --info %s: exit %d %s' % (os.path.basename(nsp), p.returncode, (p.stdout + p.stderr).strip()[-300:]), flush=True)
     if p.returncode == 3: fail("Your prod.keys can't open %s. Dump prod.keys again from your Switch, after updating "
                                "its firmware to the one the game needs." % os.path.basename(nsp))
     for line in p.stdout.splitlines():
@@ -140,6 +173,8 @@ def main():
     # so after an update the launcher runs this step again instead of playing the old build (bug 45)
     ap.add_argument('--release', default='')
     a = ap.parse_args()
+    start_log()
+    print('args: release=%s data=%s base=%s update=%s' % (a.release, a.data, a.base, a.update), flush=True)
     for what, p in (('prod.keys', a.keys), ('base game', a.base), ('update', a.update)):
         if not os.path.isfile(p): fail('The %s file is missing: %s' % (what, p))
 
@@ -178,8 +213,9 @@ def main():
     # 2) unpack the user's dump (skipped when the same files were already unpacked)
     if old.get('inputs') != inputs or not os.path.isfile(main_bin):
         progress(0.08, 'Unpacking your game (about 5 GB, a few minutes)')
-        r = subprocess.run([tool, a.keys, a.base, a.update, dump], cwd=HERE).returncode
-        if r: fail(UNPACK_ERRORS.get(r, 'Unpacking the game failed (exit %d). The lines above say why.' % r))
+        r = run_logged([tool, a.keys, a.base, a.update, dump])
+        if r: fail(UNPACK_ERRORS.get(r, 'Unpacking the game failed (exit %d). The lines above say why.' % r)
+                   + ' Report it with games/setup.log.')
 
     # 3) backstop: the unpacked code is the one this port knows
     h = sha256(main_bin)
@@ -227,4 +263,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try: main()
+    except SystemExit: raise
+    except BaseException:   # a Python error: its traceback goes to setup.log too, last line kept for the launcher
+        import traceback; traceback.print_exc(); sys.stdout.flush(); sys.stderr.flush(); raise SystemExit(1)
