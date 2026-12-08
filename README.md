@@ -49,8 +49,8 @@ Built on **SwitchRecomp by MZ Labs** (AGPL v3), with fixes for this game. See [`
 | Party Plaza flyover | continuous paving and softer fountain highlights on Windows OpenGL |
 | Board spaces | render along the paths |
 | Minigame select | roulette over the board (bonus, 1 vs 3, 2 vs 2 and 4-player rounds seen) |
-| Local multiplayer | one controller per player on Windows (from upstream 1.0.6); not yet checked with real controllers |
-| Widescreen | 16:10, 21:9, 32:9 or the window's shape in the Esc menu's Graphics tab, HUD kept at its shape; not yet played |
+| Local multiplayer | one controller per player on Windows and Linux (from upstream 1.0.6), one Joy-Con each in motion minigames; not yet checked with real controllers |
+| Widescreen | 16:10, 21:9, 32:9 or the window's shape in the Esc menu's Graphics tab, HUD kept at its shape (OpenGL); not yet played |
 | Button prompts | Follow the active Xbox or Nintendo Switch Pro Controller on Windows OpenGL, including the board turn menu and balloon destination selector |
 | macOS (Apple Silicon) | builds, component tests pass; not played with the game (no dump on the dev Mac) |
 | Known issues | first entry to some boards stalls for a few seconds; occasional small lag spikes; full parties and board events still to test (see the playtest log in the port notes) |
@@ -88,9 +88,9 @@ Saves go to `games/<Game>_data/save/`. Controls and options: [`README.txt`](READ
 Keyboard: arrows = D-pad, WASD = left stick, IJKL = right stick, U/O = stick clicks, X/Space = A, Z = B, C = X, V = Y,
 Q = L, E = R, Enter = +, Backspace = -. Change any of them, and any controller button (Xbox, PlayStation, Switch), in the Esc menu's Controls tab (or
 `[Keyboard]` and `[Controller]` in the .ini). The Esc menu works with a controller too: up/down rows, left/right values,
-A selects, LB/RB tabs, B closes; View + Menu (Share + Options) opens it. F9 switches player 1 between a Pro Controller and one Joy-Con (motion games).
+A selects, LB/RB tabs, B closes; View + Menu (Share + Options) opens it. F9 switches every player between a Pro Controller and one Joy-Con (motion games).
 A confirms the selected Dice Block or balloon destination, X opens Look Around, and Y opens Board.
-`pad_buttons=1` forces Switch positions on any controller. On Windows each controller is its own player, in the order
+`pad_buttons=1` forces Switch positions on any controller. On Windows and Linux each controller is its own player, in the order
 they connect (player 1 also has the keyboard); `multi_controller=0` makes every controller player 1.
 F3 saves a screenshot, F5 traces a frame, F6 records video, F7 captures a full-resolution PNG, and F8 changes play
 speed on OpenGL (the window title shows the speed target; starting a recording returns it to 1x).

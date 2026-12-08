@@ -3,6 +3,10 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Linux: local multiplayer too, one controller per player as on Windows. Bug 49.
+- Local multiplayer: in motion minigames every player now holds one Joy-Con (tilt with your right stick, shake with
+  its button); F9 switches every player. Bug 51.
+- Widescreen: with renderer=vulkan or eden the picture stays 16:9 instead of showing squeezed. Bug 50.
 - From upstream 1.0.6: local multiplayer on Windows: each controller is its own player, in connection order (player 1
   also has the keyboard); button rebinding applies to every player. multi_controller=0 in the .ini keeps one player.
   Bug 46.
