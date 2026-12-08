@@ -21,6 +21,7 @@ const SwrModule* g_mod;
 GuestFn* g_disp;
 GuestFn swr_interp_entry;
 char g_datadir[1024], g_dumpdir[1024], g_exename[256], g_exedir[1024];
+static char g_glcheck_path[1300]; static int g_gl_check_s;
 volatile int g_quit;
 int g_frames;
 int g_opt_diag=0;
@@ -273,6 +274,8 @@ void crash_report(void* host_pc, void* fault, int sig){
   if(plat_addr_module((u64)(size_t)host_pc,mod,sizeof mod,&moff))
     logf_(0,"  in %s +%llx, %s\n",mod,(unsigned long long)moff,t? "on a game thread" : "on a runtime thread (GPU, audio or window)");
   { extern void glq_stall_report(char*,size_t); char g[256]; glq_stall_report(g,sizeof g); logf_(0,"  OpenGL thread: %s\n",g); }
+  { extern u64 g_gl_check_until; if(g_gl_check_until && plat_ns()<g_gl_check_until)
+      logf_(0,"  each OpenGL call was being checked: the \"call at\" above is the one the driver failed on (tools/glq_call_name.py names it)\n"); }
   { extern void gl_driver_messages(char*,size_t); char g[400]; gl_driver_messages(g,sizeof g); logf_(0,"  video driver messages: %s\n",g); }
   /* the fallback when the log can't explain a crash: a small crash dump, only when the player turned it on */
   if(g_opt_crash_dump){ char dp[1300]; time_t now=time(NULL); struct tm* lt=localtime(&now); char ts[32]="";
@@ -283,9 +286,10 @@ void crash_report(void* host_pc, void* fault, int sig){
   else logf_(0,"  if this log doesn't explain the crash: set crash_dump=1 under [Debug] in %s.ini, make it crash again, and attach the crash_*.dmp it writes next to this log\n",g_exename);
   save_hints();
   { static const char* const drv[]={"atio","atig","amdx","amdvlk","nvogl","nvoglv","ig9icd","ig11icd","ig12icd","igxelp","iglhx","opengl32"};
-    for(size_t i=0;mod[0] && i<sizeof drv/sizeof drv[0];i++) if(!strncasecmp(mod,drv[i],strlen(drv[i])))
+    for(size_t i=0;mod[0] && i<sizeof drv/sizeof drv[0];i++) if(!strncasecmp(mod,drv[i],strlen(drv[i]))){
+      FILE* f=fopen(g_glcheck_path,"wb"); if(f) fclose(f);   /* the next start checks each OpenGL call (bug 54) */
       fatal("The game crashed inside the graphics driver (%s).\n\nUpdate the graphics driver. If it keeps happening, "
-            "report it with the .log (github.com/Fulixts/OpenJamboree/issues).",mod); }
+            "report it with the .log (github.com/Fulixts/OpenJamboree/issues).",mod); } }
   fatal("The game crashed (invalid memory access). See the .log.");
 }
 
@@ -797,10 +801,18 @@ int swr_main(int argc, char** argv){
   pm_init(&g_hint_lock); pm_init(&g_flock);
   plat_install_crash_handler();
   g_t0=plat_ns();
+  { /* the last session crashed inside the video driver (crash_report left this file), or SWR_GL_CHECK=seconds: each
+       OpenGL call ends with glFinish for the first seconds, so a driver crash happens in, and names, its call (bug 54) */
+    extern u64 g_gl_check_until; snprintf(g_glcheck_path,sizeof g_glcheck_path,"%s%s.gl_check",g_exedir,g_exename);
+    const char* e=getenv("SWR_GL_CHECK"); int s= e? atoi(e) : 0; FILE* f=fopen(g_glcheck_path,"rb");
+    if(f){ fclose(f); remove(g_glcheck_path); if(!e) s=40; }
+    if(s>0){ g_gl_check_until=g_t0+(u64)s*1000000000ull; g_gl_check_s=s; } }
   pm_init(&g_vt_m);
   g_vt_mi=1;
   LOG("SwitchRecomp - %s (runtime %s, built %s)\n",g_exename,SWR_RUNTIME_VERSION,__DATE__);
   log_header();
+  if(g_gl_check_s) LOG("gpu: each OpenGL call is checked for the first %d s (the last session crashed inside the graphics driver, or "
+                       "SWR_GL_CHECK): a slower start, and a driver crash now names its call\n",g_gl_check_s);
   extern int g_edenvk_want, gpu_nvn_wanted(void);
   g_speed_available=!g_edenvk_want && !gpu_nvn_wanted();
   swr_aspect_frame(0,0);   /* again, now that the renderer is known (the .ini can set it after aspect_ratio) */

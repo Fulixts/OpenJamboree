@@ -29,6 +29,9 @@ static volatile u32 g_lock;
 static volatile u64 g_swaps_sent, g_swaps_done;
 
 static void q_wrap_ex(void* p){ (void)p; }
+/* main.c: until this time each queued call ends with glFinish, so a driver crash happens in the call that caused it and
+   the crash report's "call at runtime+X" names it (bug 54). 0 = off */
+u64 g_gl_check_until; extern void (APIENTRY *r_glFinish)(void);
 
 static void q_lock(void){ while(__atomic_exchange_n(&g_lock,1,__ATOMIC_ACQUIRE)){ while(__atomic_load_n(&g_lock,__ATOMIC_RELAXED)) ; } }
 
@@ -418,7 +421,8 @@ static void gl_thread(void* arg){ (void)arg;
     int lk=glq_drv_lock(); g_drv_who=1; g_batch_t0=plat_ns();
     while(t!=h){
       QHdr* hd=(QHdr*)(g_q+t%Q_CAP); u32 sz=hd->size;
-      g_cur_ex=hd->ex; hd->ex(hd->data); if(hd->big) free(hd->data);
+      g_cur_ex=hd->ex; hd->ex(hd->data); if(g_gl_check_until && plat_ns()<g_gl_check_until) r_glFinish();
+      if(hd->big) free(hd->data);
       t+=sz; __atomic_store_n(&g_qt,t,__ATOMIC_RELEASE);
       if(((++n)&255)==0){ if(g_vf_list) q_poll_fences(); if(g_wd_probe) q_wd_poll(); } }
     g_batch_t0=0; g_drv_who=0; if(lk) glq_drv_unlock();

@@ -5,6 +5,8 @@ docs/JAMBOREE_PORT.md under the bug number.
 
 - Windows zip: README.txt now opens with how to start it (it has no .exe to double-click: install it with the
   Recomp Launcher, or run launcher\prepare.py), and the release notes say so. Issue #23, bug 53.
+- After a crash inside the graphics driver (AMD cards, about 3 s in), the next start checks each OpenGL call for
+  40 s, so its log names the call that crashed. Send that second log. Bug 54 (not fixed yet).
 - New installs: the setup step lists the game's ~12,000 shaders from your own dump, and the game precompiles them
   in the background while you play (about 25 minutes in all, carried over between sessions), so scenes stop
   showing black models and stalling on their first visit once those are done. Bug 52.

@@ -1006,6 +1006,29 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 - **Not done**: a double-click setup without the Recomp Launcher (upstream's start screen, or a small picker) is the
   owner's call; see next steps.
 
+### Bug 54: AMD cards still crash inside the driver about 3 s in (open; a self-check added)
+
+- **Evidence**: four logs from upstream issue #32 (RX 9070 on upstream 1.0.4 and 1.0.5, RX 7800 XT on 1.0.3 and
+  1.0.4, Adrenalin 26.11.2) crash at the same place: `atio6axx.dll +714047`, reading address `0x1001b`, about 3.3 s
+  in, right after the first readback of GPU-written buffers starts (`gpu: compute results are read back ...`). Bug
+  42's two fixes (mapping, then persistent mapping) moved the crash from `glGetBufferSubData` to `glMapBufferRange`
+  to `glClientWaitSync`, always the first call that waits on the driver. A Recomp Launcher review (2026-12-08, v0.4.0,
+  RX 9070 XT, driver 32.0.32029.2010) closed with an access violation after 8 s, most likely the same crash.
+  Lossless Scaling frame generation is not the cause: two of the logs crash without it.
+- **What the logs show**: the OpenGL thread's "call at runtime+add80" in upstream 1.0.5 is `q_sync_ex`, the wrapper
+  of a synchronous call; the GPU thread waits on it without a name, which only `glClientWaitSync` does (the readback
+  fence wait in `cs_complete`). So the driver fails while it flushes the commands queued before that wait, not in
+  the wait itself. Which one is not known: the driver defers its work, and no AMD card is available here.
+  Suspects: the draw write-back path (`gbuf_writeback`: copies from buffers a draw wrote, then deletes them at once;
+  the first readback at 3.09 s comes from there, the log counts no compute dispatch), and the copies into the
+  staging buffer.
+- **Added** (`glq.c`, `main.c`): when the game crashes inside a graphics driver, it leaves `<game>.gl_check` next to
+  the exe. The next start removes it and, for its first 40 s, ends every queued OpenGL call with `glFinish`, so a
+  driver crash happens in the call that caused it; the crash report then says the "call at" is that call.
+  `tools/glq_call_name.py <runtime exe> <offset>` turns the offset into the GL function name. `SWR_GL_CHECK=<seconds>`
+  forces it. The player only has to start the game a second time and send that log.
+- **Checked**: the runtime builds on Windows. Not run yet (the session ended); not checked on AMD.
+
 ## 3. Features added
 
 - Shader seed, 2026-12-08 (bug 52): the launcher's setup step lists the game's shader programs from the player's own
@@ -1097,6 +1120,7 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 | `SWR_GL_READBACK=map` / `=get` | other GPU buffer readbacks: `glMapBufferRange` (default outside NVIDIA) or `glGetBufferSubData` |
 | `SWR_VIRTUAL_PADS=N` | players 2..N+1 get a controller that presses nothing, also in background mode (tests of the player count screens) |
 | `SWR_NO_TUNE_SITES=1` | at recompile time, leave the widescreen sites (bug 47) as the game's constants |
+| `SWR_GL_CHECK=<seconds>` | end every queued OpenGL call with `glFinish` for the first seconds, so a driver crash names its call (bug 54); on by itself for 40 s after a crash inside the graphics driver |
 | `SWR_VA_CHECK=1` / `=0` | check the bound vertex and index buffers before every draw (default: the first 20000 outside NVIDIA) |
 | `SWR_GL_DEBUG=0` | turns off logging the video driver's own error and warning messages (on by default; the crash report shows the last one) |
 | `SWR_CRASH_TEST=driver` | crashes inside the video driver on purpose, to check the crash report names it |
