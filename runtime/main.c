@@ -21,7 +21,7 @@ const SwrModule* g_mod;
 GuestFn* g_disp;
 GuestFn swr_interp_entry;
 char g_datadir[1024], g_dumpdir[1024], g_exename[256], g_exedir[1024];
-static char g_glcheck_path[1300]; static int g_gl_check_s;
+static char g_glcheck_path[1300]; static int g_gl_check_s; u64 g_gl_check_until;   /* glq.c checks each OpenGL call until then (bug 54) */
 volatile int g_quit;
 int g_frames;
 int g_opt_diag=0;

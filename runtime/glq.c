@@ -29,9 +29,9 @@ static volatile u32 g_lock;
 static volatile u64 g_swaps_sent, g_swaps_done;
 
 static void q_wrap_ex(void* p){ (void)p; }
-/* main.c: until this time each queued call ends with glFinish, so a driver crash happens in the call that caused it and
+/* main.c (defined there: macOS builds have no glq.c): until this time each queued call ends with glFinish, so a driver crash happens in the call that caused it and
    the crash report's "call at runtime+X" names it (bug 54). 0 = off */
-u64 g_gl_check_until; extern void (APIENTRY *r_glFinish)(void);
+extern u64 g_gl_check_until; extern void (APIENTRY *r_glFinish)(void);
 
 static void q_lock(void){ while(__atomic_exchange_n(&g_lock,1,__ATOMIC_ACQUIRE)){ while(__atomic_load_n(&g_lock,__ATOMIC_RELAXED)) ; } }
 
