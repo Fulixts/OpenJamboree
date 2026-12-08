@@ -2311,13 +2311,21 @@ extern volatile int g_cs_any;
    tomodachi's depth pass does atomicMax per screen tile and the culling compute after it reads that, without it the
    compute only saw the reset values and objects popped in and out */
 static struct { GLuint buf; u64 addr; u32 size, wbase; int slot; } g_gw[24]; static int g_ngw; static GLuint g_gwmb[3]; static int g_gw_full[3];
+/* buffers a draw wrote, deleted only once the readback that copies from them landed: deleting them right after
+   queuing that copy is legal GL, but AMD's driver crashes about 3 s in at the first such readback (bug 54, a suspect;
+   SWR_GW_DELETE_NOW=1 deletes at once as before). pend: since the last kick, fl: covered by the fence in flight */
+static GLuint g_gw_dead_pend[64], g_gw_dead_fl[64]; static int g_gw_npend, g_gw_nfl;
+static void gw_dead_free(GLuint* l, int* n){ if(*n) glDeleteBuffers(*n,l); *n=0; }
 static void gbuf_writeback(void){
   static int off=-1; if(off<0) off=getenv("SWR_NO_DRAW_WRITEBACK")!=NULL;   /* =1: draws' writes stay on the GPU */
   if(!g_ngw || off){ g_ngw=0; return; }
   glMemoryBarrier(0x00000200|0x00002000 /* BUFFER_UPDATE | SHADER_STORAGE */);
   for(int k=0;k<g_ngw;k++) cs_stage_push(g_gw[k].buf,g_gw[k].size,g_gw[k].addr,g_gw_full[g_gw[k].slot]? 0 : g_gwmb[g_gw[k].slot],g_gw[k].wbase);
   for(int k=0;k<g_ngw;k++){ /* a fresh buffer for the next draw so it doesn't wait on this one */
-    for(int s=0;s<3;s++) for(int i=0;i<8;i++) if(g_sbuf[s][i]==g_gw[k].buf){ glDeleteBuffers(1,&g_sbuf[s][i]); g_sbuf[s][i]=0; } }
+    for(int s=0;s<3;s++) for(int i=0;i<8;i++) if(g_sbuf[s][i]==g_gw[k].buf){
+      static int now=-1; if(now<0) now=getenv("SWR_GW_DELETE_NOW")!=NULL;
+      if(now || g_gw_npend>=64) glDeleteBuffers(1,&g_sbuf[s][i]); else g_gw_dead_pend[g_gw_npend++]=g_sbuf[s][i];
+      g_sbuf[s][i]=0; } }
   g_ngw=0; }
 
 /* the size of a global buffer from the words after its pointer in c0: NVN packs {pointer, size (32 bit), 0}. native
@@ -4774,6 +4782,7 @@ static void cs_complete(int wait){
   if(g_cs_fl.map) memcpy(tmp,g_cs_fl.map,g_cs_fl.used);   /* the fence signaled: the copy is in the mapping */
   else { glBindBuffer(GL_COPY_READ_BUFFER,g_cs_fl.buf); gl_buf_read(GL_COPY_READ_BUFFER,g_cs_fl.used,tmp); }
   cs_apply(tmp,g_cs_fl.p,g_cs_fl.n); g_cs_fl.n=0; g_cs_fl.used=0; g_cs_any= g_cs_npend>0; if(!g_cs_any){ g_cs_lo=~0ull; g_cs_hi=0; }
+  gw_dead_free(g_gw_dead_fl,&g_gw_nfl);
   /* submits that finished while this was in flight only count as done now, the game waits on them before reading */
   cs_release_held(); }
 
@@ -4845,7 +4854,8 @@ void cs_flush_pending(void){
     memcpy(tmp,g_cs_stage_map,g_cs_stage_used); }
   else { glBindBuffer(GL_COPY_READ_BUFFER,g_cs_stage); gl_buf_read(GL_COPY_READ_BUFFER,g_cs_stage_used,tmp); }
   cs_apply(tmp,g_cs_pend,g_cs_npend);
-  g_cs_npend=0; g_cs_stage_used=0; g_cs_any=0; g_cs_lo=~0ull; g_cs_hi=0; }
+  g_cs_npend=0; g_cs_stage_used=0; g_cs_any=0; g_cs_lo=~0ull; g_cs_hi=0;
+  gw_dead_free(g_gw_dead_fl,&g_gw_nfl); gw_dead_free(g_gw_dead_pend,&g_gw_npend); }
 
 /* end of submit: pending copy goes in flight with a fence */
 static void cs_kick_async(void){
@@ -4858,6 +4868,7 @@ static void cs_kick_async(void){
   GLuint b=g_cs_fl.buf; u32 c=g_cs_fl.cap; const u8* bm=g_cs_fl.map;
   g_cs_fl.buf=g_cs_stage; g_cs_fl.cap=g_cs_stage_cap; g_cs_fl.map=g_cs_stage_map; g_cs_fl.used=g_cs_stage_used; g_cs_fl.n=g_cs_npend; memcpy(g_cs_fl.p,g_cs_pend,sizeof(CsPend)*g_cs_npend);
   g_cs_fl.fence=p_fs(GL_SYNC_GPU_COMMANDS_COMPLETE,0); g_cs_fl_t0=plat_ns(); glFlush();
+  gw_dead_free(g_gw_dead_fl,&g_gw_nfl); memcpy(g_gw_dead_fl,g_gw_dead_pend,sizeof(GLuint)*g_gw_npend); g_gw_nfl=g_gw_npend; g_gw_npend=0;
   g_cs_stage=b; g_cs_stage_cap=c; g_cs_stage_map=bm;   /* the other staging buffer (0 = create on next use) */
   g_cs_npend=0; g_cs_stage_used=0; g_cs_any=1; }
 

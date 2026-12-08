@@ -50,12 +50,15 @@ def name_of(path, off):
         for op in ins.operands:
             if op.type == capstone.x86.X86_OP_MEM and op.mem.base == capstone.x86.X86_REG_RIP:
                 target = ins.address + ins.size + op.mem.disp
-                i = data.find(struct.pack('<Q', target))
-                while i >= 8:
-                    n = cstr(struct.unpack_from('<Q', data, i - 8)[0])
-                    if n and n.startswith('gl'):
-                        return n
-                    i = data.find(struct.pack('<Q', target), i + 1)
+                to = file_off(target - base)
+                # r_<name> itself, or a .refptr slot holding its address (code outside glq_gen.c, e.g. e_bb in glq.c)
+                for t in (target, struct.unpack_from('<Q', data, to)[0] if to is not None else None):
+                    i = data.find(struct.pack('<Q', t)) if t else -1
+                    while i >= 8:
+                        n = cstr(struct.unpack_from('<Q', data, i - 8)[0])
+                        if n and n.startswith('gl'):
+                            return n
+                        i = data.find(struct.pack('<Q', t), i + 1)
         if ins.mnemonic == 'ret':
             break
     return None
