@@ -869,7 +869,7 @@ int online_is_host(void){
    (UDP broadcast on port 47450 of the chosen adapter, plus lan_peers): "OJLOBBY2", an instance id, 1 if it hosts, its server port, the
    nickname. The Esc menu lists who answered in the last 6 s, so players see each other before the online mode starts */
 #define LOBBY_PORT 47450
-typedef struct { u32 ip, id; int host; u16 port; char nick[32]; u64 seen; } LobbyPeer;
+typedef struct { u32 ip, id; int host; u16 port; char nick[32]; u64 seen, first; } LobbyPeer;
 static LobbyPeer g_lob[16]; static PMutex g_loblk; static u32 g_lobid; static u64 g_lob_t0;
 static void lobby_thread(void* arg){ (void)arg;
   SOCKET s=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP); if(s==INVALID_SOCKET) return;
@@ -899,7 +899,7 @@ static void lobby_thread(void* arg){ (void)arg;
     for(int i=0;i<16 && k<0;i++) if(g_lob[i].seen && g_lob[i].id==id) k=i;
     for(int i=0;i<16 && k<0;i++) if(!g_lob[i].seen || now-g_lob[i].seen>60000000000ull) k=i;
     size_t nl=strlen((char*)in+15); int undecided= 15+(int)nl+1<n && in[15+nl+1];   /* the byte after the nickname */
-    if(k>=0){ g_lob[k].ip=ntohl(f.sin_addr.s_addr); g_lob[k].id=id; g_lob[k].host= in[12]? 1 : undecided? 2 : 0; memcpy(&g_lob[k].port,in+13,2); snprintf(g_lob[k].nick,32,"%s",(char*)in+15); g_lob[k].seen=plat_ns(); }
+    if(k>=0){ u64 t=plat_ns(); if(!g_lob[k].seen || t-g_lob[k].seen>60000000000ull) g_lob[k].first=t; g_lob[k].ip=ntohl(f.sin_addr.s_addr); g_lob[k].id=id; g_lob[k].host= in[12]? 1 : undecided? 2 : 0; memcpy(&g_lob[k].port,in+13,2); snprintf(g_lob[k].nick,32,"%s",(char*)in+15); g_lob[k].seen=t; }
     pm_unlock(&g_loblk); } }
 void lan_lobby_start(void){
   static int started; if(started) return; started=1;
@@ -924,13 +924,15 @@ static u32 lobby_host(u16* port){
   return ip; }
 /* online_host=auto: join the game that hosts; if none does, once the lobby has listened 3 s (a hello goes out every 2 s),
    the undecided auto game with the lowest id hosts. Every game decides the same way from the same hellos, and the
-   winner announces it hosts, so the others join it. A game that hosts keeps hosting, whoever arrives later */
+   winner announces it hosts, so the others join it. A game that hosts keeps hosting, whoever arrives later.
+   An undecided game seen for over a minute without hosting is one left open in the plaza (it says hello every 2 s but
+   never enters online mode, so it never re-runs this vote); it stops counting, or it blocks every higher-id game forever */
 static u32 auto_host(void){
   if(g_auto_me) return lan_ip();
   u32 ip=lobby_host(NULL); if(ip) return ip;
   u64 now=plat_ns(); if(!g_lobid || now-g_lob_t0<3000000000ull) return 0;
   int lowest=1; pm_lock(&g_loblk);
-  for(int i=0;i<16;i++) if(g_lob[i].seen && g_lob[i].host==2 && now-g_lob[i].seen<6000000000ull && g_lob[i].id<g_lobid) lowest=0;
+  for(int i=0;i<16;i++) if(g_lob[i].seen && g_lob[i].host==2 && now-g_lob[i].seen<6000000000ull && g_lob[i].first && now-g_lob[i].first<60000000000ull && g_lob[i].id<g_lobid) lowest=0;
   pm_unlock(&g_loblk);
   if(!lowest || !__sync_bool_compare_and_swap(&g_auto_me,0,1)) return g_auto_me? lan_ip() : 0;
   LOG("online: online_host=auto: no game hosts on this network, this one hosts\n");
