@@ -68,7 +68,9 @@ Full notes, every bug with its cause and fix, and the plan: [`docs/JAMBOREE_PORT
 
 ## Setup
 
-The easy way: the **Recomp Launcher** (download a release, Easy Setup asks for the files below).
+The easy way: the **[Recomp Launcher](https://recomplauncher.com)** (it installs a release, and Easy Setup asks for
+the files below). The release zip has no `.exe` to double-click: the game exe is built on your PC. Without the
+launcher, unzip it and run `python\python.exe launcher\prepare.py ...` (the second command below) in that folder.
 
 By hand, on Windows or Linux (Python 3.9+; Linux also needs its build packages, see [`docs/PLATFORMS.md`](docs/PLATFORMS.md)):
 

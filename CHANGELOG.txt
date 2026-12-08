@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Windows zip: README.txt now opens with how to start it (it has no .exe to double-click: install it with the
+  Recomp Launcher, or run launcher\prepare.py), and the release notes say so. Issue #23, bug 53.
 - New installs: the setup step lists the game's ~12,000 shaders from your own dump, and the game precompiles them
   in the background while you play (about 25 minutes in all, carried over between sessions), so scenes stop
   showing black models and stalling on their first visit once those are done. Bug 52.
