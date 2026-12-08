@@ -86,7 +86,7 @@ notice) that the recompiler and every recompiled game show when they start.
               X opens Look Around, and Y opens Board. OpenGL shows the matching
               positions. pad_buttons=1 forces Switch positions on any pad.
               Install.bat supplies SDL3 for native controller detection.
-              Windows: each controller is its own player, in the order
+              Windows and Linux: each controller is its own player, in the order
               they connect (player 1 also has the keyboard).
               multi_controller=0 makes every controller player 1.
     Keyboard: Arrows = D-Pad, WASD = left stick, IJKL = right stick,
@@ -105,7 +105,7 @@ notice) that the recompiler and every recompiled game show when they start.
     [Shortcuts] hotkey_*= in the .ini; F1 does nothing by default):
     F3 screenshot   F4 FPS limit on / off   F5 diagnostic trace
     F6 record .mp4 video (Windows)   F7 full-resolution PNG   F8 fast-forward (OpenGL)
-    F9 player 1: Pro Controller / one Joy-Con (motion minigames: right stick
+    F9 every player: Pro Controller / one Joy-Con (motion minigames: right stick
        tilts, O shakes; saved as single_joycon= in the .ini)
     F10 back to normal speed (1x)
     F11 or Alt+Enter fullscreen   Esc opens the in-game menu (Windows and Linux); quitting is a button there

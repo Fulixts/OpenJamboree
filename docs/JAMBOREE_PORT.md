@@ -11,7 +11,7 @@ Last updated 2026-12-07. Keep this table current with every change (see `AGENTS.
 | --- | --- |
 | Boot, loading screen | works |
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet |
-| Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47). Not yet played in the fork's build |
+| Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48) |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
@@ -38,7 +38,7 @@ Last updated 2026-12-07. Keep this table current with every change (see `AGENTS.
 | Board spaces | **fixed** (bugs 9 and 10): the spaces along the paths show, near and far |
 | Results star graph | **fixed** (bug 17) |
 | Minigame Bay sea | **fixed** (bug 18): no more black stripes |
-| Input | Windows picks the active Xbox, PlayStation or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. Every controller button can be rebound in the Esc menu (`[Controller]` `pad_*=`, Windows and Linux; bug 39). F9 switches to one Joy-Con mode. Local multiplayer on Windows: one controller per player, in connection order (bug 46; `multi_controller=0` for the old behaviour) |
+| Input | Windows picks the active Xbox, PlayStation or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. Every controller button can be rebound in the Esc menu (`[Controller]` `pad_*=`, Windows and Linux; bug 39). F9 switches every player to one Joy-Con. Local multiplayer on Windows and Linux: one controller per player, in connection order (bugs 46 and 49; `multi_controller=0` for the old behaviour); in motion minigames every player holds one Joy-Con (bug 51) |
 | Button prompts | Windows OpenGL follows the active controller for the shared face-button glyphs and balloon destination icons (bugs 11 and 22) |
 | Minigame select background | worked around (bug 12): the board shows behind the list instead of black; the real cause is open |
 | Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu (English, bigger, redesigned on 2026-12-05) is driven like a console settings screen by keyboard, mouse or controller, and shows the mouse arrow in fullscreen too (bugs 36, 39). Since 2026-12-07 it also has everything upstream's F1 panel had: texture filtering, FPS limit 30/60/90/120/unlimited, FPS counter, 25-400% resolution with the size it renders at, smooth audio slowdown, mouse on the right stick (Windows) and rebindable shortcut keys. F1 does nothing (the old Windows controls window and the Linux/macOS F1 help are gone) |
@@ -886,8 +886,9 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   pad takes the first free slot and keeps it while connected, slot i is player i+1, and every player's buttons go through
   `[Controller]` (`padbind_bits`), so rebinding applies to all players. Without SDL pads, XInput user i is player i+1.
   The Esc menu follows the lowest player with a controller; while it is open every player's input is held.
-  `multi_controller=0` keeps one player. Windows only: Linux and macOS still have one player. While the game takes only single Joy-Cons, players 2-8
-  stay disconnected (Codex review on PR 24: they were offered as Pro Controllers, a style the game refuses).
+  `multi_controller=0` keeps one player. Linux since bug 49; macOS still has one player. While the game takes only single
+  Joy-Cons, players 2-8 first stayed disconnected (Codex review on PR 24: they were offered as Pro Controllers, a style
+  the game refuses); since bug 51 they are single Joy-Cons.
 - **Checked**: Windows build; not yet with two real controllers (owner check M15).
 
 ### Bug 47: upstream's widescreen sites were for game 1.1.0 (ported to 2.3.0)
@@ -916,6 +917,35 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   6 (damaged .nsp), 7 (no permission) or 1; `launcher/prepare.py` turns each into advice for the player.
 - **Checked**: a random 300 KB file as the .nsp exits 6 with "the .nsp looks damaged or incomplete
   (ResultFsPartitionSignatureVerificationFailed)". Missing keys and a full disk not reproduced.
+
+### Bug 49: Linux had one player only
+
+- **Evidence**: after bug 46 the Linux X11 backend (`backend_x11.c`) still opened only the first SDL2 game controller
+  and never set `g_pad_players`, so on Linux every controller after the first did nothing.
+- **Fix**: the same design as Windows, on SDL2: a new pad takes the first free slot (told apart by SDL's joystick instance
+  ids) and keeps it while connected; slot i is player i+1, every player's buttons go through `[Controller]`, the Esc menu
+  follows the lowest player with a pad and holds everyone's input while open. `multi_controller=0` and `SWR_VIRTUAL_PADS`
+  work as on Windows. An SDL2 without the instance-id calls opens one pad, as before. macOS (`backend_sdl.c`) still has one.
+- **Checked**: compiles in WSL (Ubuntu, GCC 15); Linux CI. Not run with real pads on Linux.
+
+### Bug 50: a wide aspect ratio showed squeezed with renderer=vulkan or eden
+
+- **Cause**: the wide camera (bug 47) applies on every renderer, but only OpenGL's present stretches the picture to the
+  chosen shape (upstream has the same limit).
+- **Fix**: `swr_aspect_frame` keeps 16:9 when the renderer is not OpenGL, and runs again once the renderer is known (the
+  .ini can set `renderer` after `aspect_ratio`).
+
+### Bug 51: in local multiplayer only player 1 could hold one Joy-Con
+
+- **Evidence**: motion minigames ask every player for one Joy-Con. The single Joy-Con state (style, its own button
+  LIFO, the motion that follows the right stick) existed for npad No1 only; players 2-8 stayed Pro Controllers or
+  dual Joy-Cons, which those games refuse.
+- **Fix** (`svc_hid.c`): the style, the single button LIFO and the motion state are per npad (`np_apply`,
+  `single_push`, `motion_push`). `SetNpadJoyAssignmentModeSingle`/`Dual` now apply to the npad they name (before: No1
+  only); the controller applet's single mode, F9 and `single_joycon=` switch every player. Each player tilts their Joy-Con
+  with their own right stick and shakes it with their right stick button.
+- **Checked**: background run with `SWR_SINGLE_JOYCON=1` and two virtual pads (see the playtest log). Not yet in a
+  motion minigame with several real controllers (owner check M15).
 
 ## 3. Features added
 
@@ -1121,6 +1151,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-08 | Windows background run, 90 s, two virtual pads, every player one Joy-Con, 21:9 | Players 2 and 3 connected, the hold type and the controller applet answered, HUD camera widened 1920 to 2520, no crash; about 35 FPS with another build running on the PC | bugs 49-51 run; real pads and a motion minigame still to check (M15) |
 | 2026-12-07 | Recomp Launcher player reviews (6, 33% positive) | Unpack failure `exit 3762504530` (Ryzen 7 9800X3D, RTX 5080). Black screen for a few seconds on the first visit to each scene, fine on the next (i5-13420H, RTX 4060 Laptop); "low FPS and no shader preloading" (RTX 2060 SUPER); hitches while textures load (9800X3D). Low FPS, some textures wrong and slow loads, better in an emulator (Ryzen 5 4600G, RX 6600). A request for online play from inside the launcher | unpack: bug 48 fixed. First-visit stalls: known (load hitches, bugs 16, 26, 31), next step 27. AMD: no log yet, next step 24. Online from the launcher: next step 28 |
 | 2026-12-06 | Owner, online party with the friend on Linux, evening | The friend dropped twice in the middle of the party; both times he came back and the party continued where it stopped. "No fim foi bem legal." Host log: the friend's game stayed connected, the player-to-player link timed out. | open (bug 44) |
 | 2026-12-06 | Owner, online party with a friend (two PCs) | Online works through a whole party: "100% playable". Sometimes text shows with letters missing ("alface est    isuali  ando o tabuleiro."). | online confirmed; letters open (bug 43) |
@@ -1183,7 +1214,7 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 | M10 | Motion minigames | with F9 (one Joy-Con) the right stick tilts and O shakes; do the 25 motion games feel playable? | pending |
 | M11 | Fast-forward audio | Check pitch and continuity at 1x, 2x and 4x during play and when switching back to 1x. | Owner confirmed fast-forward worked after launching the updated executable (bug 21) |
 | M13 | Esc menu in fullscreen, and Controls | The mouse arrow shows as soon as Esc (or View + Menu) opens the menu and hides when it closes (Esc, B, Resume). In Controls, pick a row, press a key, and check it in game; "Reset keys and controller buttons" | pending |
-| M15 | Local multiplayer (bug 46) | Two or more controllers: each moves its own player in the plaza and on the board, the player count screen offers that many players, a controller unplugged and plugged back keeps its player. With `multi_controller=0` every controller is player 1 again | pending |
+| M15 | Local multiplayer (bugs 46, 49, 51) | Two or more controllers, on Windows and on Linux: each moves its own player in the plaza and on the board, the player count screen offers that many players, a controller unplugged and plugged back keeps its player. In a motion minigame every player tilts with their right stick and shakes with the right stick button. With `multi_controller=0` every controller is player 1 again | pending |
 | M16 | Widescreen (bug 47) | Esc menu > Graphics > Aspect ratio 21:9 and Window's shape: the scene widens at once without stretching, the HUD keeps its shape centred (Widescreen HUD on) or stretches (off); back to 16:9 looks as before | pending |
 | M14 | Esc menu with a controller (Xbox and PlayStation) | Up/down and the left stick move between rows, left/right change a value, A selects, LB/RB change tabs, B closes. The Controls table names the controller and draws its buttons. Rebind a Switch button to another controller button, check it in game, and check the button that had it took the old one | pending |
 | M12 | Xbox and Switch board and balloon buttons | Switch between physical Xbox and Switch Pro pads while each menu is open. Check A for Dice Block or the balloon destination, X for Look Around, and Y for Board. | pending |

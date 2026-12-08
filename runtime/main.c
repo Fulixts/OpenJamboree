@@ -242,6 +242,7 @@ void swr_aspect_ini(const char* v){
   g_opt_aspect=f; }
 float swr_aspect_frame(int ww, int wh){
   float ar= g_opt_aspect>0? g_opt_aspect : (ww>0 && wh>0? (float)ww/wh : 16.0f/9.0f);
+  { extern int g_edenvk_want, gpu_nvn_wanted(void); if(g_edenvk_want || gpu_nvn_wanted()) ar=16.0f/9.0f; }   /* only OpenGL stretches the picture to the shape: elsewhere it would show squeezed */
   if(ar<1.25f) ar=1.25f;
   if(ar>4) ar=4;
   int native= ar>1.7728f && ar<1.7828f;
@@ -802,6 +803,7 @@ int swr_main(int argc, char** argv){
   log_header();
   extern int g_edenvk_want, gpu_nvn_wanted(void);
   g_speed_available=!g_edenvk_want && !gpu_nvn_wanted();
+  swr_aspect_frame(0,0);   /* again, now that the renderer is known (the .ini can set it after aspect_ratio) */
   const char* speed_option=getenv("SWR_SPEED");
   if(speed_option && (!strcmp(speed_option,"2") || !strcmp(speed_option,"4"))){
     if(swr_speed_available()){
