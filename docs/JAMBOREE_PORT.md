@@ -10,7 +10,7 @@ Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.
 | Area | State |
 | --- | --- |
 | Boot, loading screen | works |
-| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet |
+| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53) |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
@@ -1006,6 +1006,38 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 - **Not done**: a double-click setup without the Recomp Launcher (upstream's start screen, or a small picker) is the
   owner's call; see next steps.
 
+### Bug 54: AMD cards still crash inside the driver about 3 s in (a suspect changed, a self-check added; not confirmed on AMD)
+
+- **Evidence**: four logs from upstream issue #32 (RX 9070 on upstream 1.0.4 and 1.0.5, RX 7800 XT on 1.0.3 and
+  1.0.4, Adrenalin 26.11.2) crash at the same place: `atio6axx.dll +714047`, reading address `0x1001b`, about 3.3 s
+  in, right after the first readback of GPU-written buffers starts (`gpu: compute results are read back ...`). Bug
+  42's two fixes (mapping, then persistent mapping) moved the crash from `glGetBufferSubData` to `glMapBufferRange`
+  to `glClientWaitSync`, always the first call that waits on the driver. A Recomp Launcher review (2026-12-08, v0.4.0,
+  RX 9070 XT, driver 32.0.32029.2010) closed with an access violation after 8 s, most likely the same crash.
+  Lossless Scaling frame generation is not the cause: two of the logs crash without it.
+- **What the logs show**: the OpenGL thread's "call at runtime+add80" in upstream 1.0.5 is `q_sync_ex`, the wrapper
+  of a synchronous call; the GPU thread waits on it without a name, which only `glClientWaitSync` does (the readback
+  fence wait in `cs_complete`). So the driver fails while it flushes the commands queued before that wait, not in
+  the wait itself. Which one is not known: the driver defers its work, and no AMD card is available here.
+  Suspects: the draw write-back path (`gbuf_writeback`: copies from buffers a draw wrote, then deletes them at once;
+  the first readback at 3.09 s comes from there, the log counts no compute dispatch), and the copies into the
+  staging buffer.
+- **Added** (`glq.c`, `main.c`): when the game crashes inside a graphics driver, it leaves `<game>.gl_check` next to
+  the exe. The next start removes it and, for its first 40 s, ends every queued OpenGL call with `glFinish`, so a
+  driver crash happens in the call that caused it; the crash report then says the "call at" is that call.
+  `tools/glq_call_name.py <runtime exe> <offset>` turns the offset into the GL function name. `SWR_GL_CHECK=<seconds>`
+  forces it. The player only has to start the game a second time and send that log.
+- **Suspect 1 changed** (`gpu_gl.c`, `gbuf_writeback`): the buffers a draw wrote are no longer deleted right after
+  the copy out of them is queued. They wait in a list until the readback fence that covers that copy signals (or
+  the sync path waited on it), then they are deleted. On NVIDIA nothing changes; if the AMD crash was this, it is
+  gone. `SWR_GW_DELETE_NOW=1` deletes at once as before.
+- **Checked** (2026-12-08, NVIDIA RTX, this PC, background runs of 60 s on a full build of this branch): a normal
+  start runs (2589 frames by 57 s); `SWR_GL_CHECK=40` runs slower while it checks (1650 frames by 57 s) and keeps
+  going; with a `game.gl_check` file and the AMD paths forced (`SWR_CS_READBACK=persistent SWR_GL_READBACK=map
+  SWR_VA_CHECK=1`) the start logs the 40 s check, deletes the file and runs (1468 frames). `tools/glq_call_name.py`
+  names `glBindBuffer`, `glCopyBufferSubData` and `glDrawElementsInstancedBaseVertexBaseInstance` from their
+  wrappers' offsets in that build's exe (checked against its symbol table). Not checked on AMD.
+
 ## 3. Features added
 
 - Shader seed, 2026-12-08 (bug 52): the launcher's setup step lists the game's shader programs from the player's own
@@ -1097,6 +1129,8 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 | `SWR_GL_READBACK=map` / `=get` | other GPU buffer readbacks: `glMapBufferRange` (default outside NVIDIA) or `glGetBufferSubData` |
 | `SWR_VIRTUAL_PADS=N` | players 2..N+1 get a controller that presses nothing, also in background mode (tests of the player count screens) |
 | `SWR_NO_TUNE_SITES=1` | at recompile time, leave the widescreen sites (bug 47) as the game's constants |
+| `SWR_GL_CHECK=<seconds>` | end every queued OpenGL call with `glFinish` for the first seconds, so a driver crash names its call (bug 54); on by itself for 40 s after a crash inside the graphics driver |
+| `SWR_GW_DELETE_NOW=1` | delete the buffers a draw wrote right after queuing their readback copy, as before bug 54 (by default they wait for the readback) |
 | `SWR_VA_CHECK=1` / `=0` | check the bound vertex and index buffers before every draw (default: the first 20000 outside NVIDIA) |
 | `SWR_GL_DEBUG=0` | turns off logging the video driver's own error and warning messages (on by default; the crash report shows the last one) |
 | `SWR_CRASH_TEST=driver` | crashes inside the video driver on purpose, to check the crash report names it |
@@ -1214,6 +1248,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-08 | Recomp Launcher review: v0.4.0 on an RX 9070 XT (driver 32.0.32029.2010, Ryzen AI Z2 Extreme) closed with an access violation after 8 s. Another: Linux hybrid laptop (Radeon 780M + RTX 4050, NVIDIA 615.71.09), smooth on the Radeon, slow and stuck on the first loading screen on the NVIDIA | AMD: bug 54 (the same crash as upstream issue #32). Linux NVIDIA offload: no log yet, next step 24 |
 | 2026-12-08 | Background cold-cache route to Mega Wiggler's Tree Party, before and after the shader seed | Before: 290 frames over 50 ms, 9 over 1 s, ~140,000 draws skipped while compiling (missing/black models). With the seed compiled: 90 slow frames, 2,177 skipped draws; 2-3 s gaps without a shader pending remain on board entry. | improved (bug 52); loading gaps open |
 | 2026-12-08 | Windows background run, 90 s, two virtual pads, every player one Joy-Con, 21:9 | Players 2 and 3 connected, the hold type and the controller applet answered, HUD camera widened 1920 to 2520, no crash; about 35 FPS with another build running on the PC | bugs 49-51 run; real pads and a motion minigame still to check (M15) |
 | 2026-12-07 | Recomp Launcher player reviews (6, 33% positive) | Unpack failure `exit 3762504530` (Ryzen 7 9800X3D, RTX 5080). Black screen for a few seconds on the first visit to each scene, fine on the next (i5-13420H, RTX 4060 Laptop); "low FPS and no shader preloading" (RTX 2060 SUPER); hitches while textures load (9800X3D). Low FPS, some textures wrong and slow loads, better in an emulator (Ryzen 5 4600G, RX 6600). A request for online play from inside the launcher | unpack: bug 48 fixed. First-visit stalls: known (load hitches, bugs 16, 26, 31), next step 27. AMD: no log yet, next step 24. Online from the launcher: next step 28 |
@@ -1337,8 +1372,10 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
     filtering and 90/120 FPS in the Esc menu (they are `.ini` options now), remappable hotkeys, `.xci` input, a
     smaller release zip.
 23. Bug 43: letters missing from text (see the bug for the next trace).
-24. Bug 42: a check on a real AMD card. A player with an RX 6600 reported low FPS and wrong textures (2026-12-07):
-    ask for `SuperMarioPartyJamboree.log` through the Recomp Launcher issue form.
+24. Bugs 42 and 54: a check on a real AMD card. The first log from a release with bug 54 tells whether the
+    deferred delete fixed the crash; if it still crashes, the second start's log names the call (decode it with
+    `tools/glq_call_name.py` and that release's runtime exe). Also wanted: the RX 6600 player's log (low FPS, wrong
+    textures, 2026-12-07) and the Linux hybrid laptop's log with the NVIDIA card (stuck on the first loading screen).
 25. Bug 44: the friend's log (and `SWR_ONLINE_UDP=1` on both) from the next party with a drop.
 26. Bug 45: update v0.3.11 to v0.4.0 in the Recomp Launcher and see the setup step run (and whether it asks for the
     files again).
