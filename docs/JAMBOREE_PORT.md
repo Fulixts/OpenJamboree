@@ -41,7 +41,7 @@ Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.
 | Input | Windows picks the active Xbox, PlayStation or Switch Pro Controller through SDL3, with XInput fallback. A confirms Dice Block, X opens Look Around, and Y opens Board. `pad_buttons=1` forces Switch positions. Every controller button can be rebound in the Esc menu (`[Controller]` `pad_*=`, Windows and Linux; bug 39). F9 switches every player to one Joy-Con. Local multiplayer on Windows and Linux: one controller per player, in connection order (bugs 46 and 49; `multi_controller=0` for the old behaviour); in motion minigames every player holds one Joy-Con (bug 51) |
 | Button prompts | Windows OpenGL follows the active controller for the shared face-button glyphs and balloon destination icons (bugs 11 and 22) |
 | Minigame select background | worked around (bug 12): the board shows behind the list instead of black; the real cause is open |
-| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu (English, bigger, redesigned on 2026-12-05) is driven like a console settings screen by keyboard, mouse or controller, and shows the mouse arrow in fullscreen too (bugs 36, 39). Since 2026-12-07 it also has everything upstream's F1 panel had: texture filtering, FPS limit 30/60/90/120/unlimited, FPS counter, 25-400% resolution with the size it renders at, smooth audio slowdown, mouse on the right stick (Windows) and rebindable shortcut keys. F1 does nothing (the old Windows controls window and the Linux/macOS F1 help are gone) |
+| Esc | no longer quits on a tap: hold it 1.5 s (the title bar says so). The Esc menu (English, bigger, redesigned on 2026-12-05) is driven like a console settings screen by keyboard, mouse or controller, and shows the mouse arrow in fullscreen too (bugs 36, 39). Since 2026-12-07 it also has everything upstream's F1 panel had: texture filtering, FPS limit 30/60/90/120/unlimited, FPS counter, frame generation off/up to 60/120 (bug 57), 25-400% resolution with the size it renders at, smooth audio slowdown, mouse on the right stick (Windows) and rebindable shortcut keys. F1 does nothing (the old Windows controls window and the Linux/macOS F1 help are gone) |
 | Keyboard keys and controller buttons | the Esc menu's Controls tab is a table: each Switch button, its keyboard keys and its controller button, drawn for the controller in use (Xbox, PlayStation 4/5, Switch). Select a row and press the new key or controller button. Saved as `key_*=` in `[Keyboard]` and `pad_*=` in `[Controller]`; Windows and Linux (Linux only compiled) |
 | Audio | audren mixer runs (DSP-ADPCM voices, BFSTM streams); a stalled output device no longer freezes the game (bug 20). Not checked by ear |
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
@@ -1076,8 +1076,28 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 - Checked: the runtime builds with the change. In play: owner check M17 (alone, with the friend's idle game still
   open, online should resolve after about a minute; and a normal two-PC party still elects in seconds).
 
+### Bug 57: frame generation had no menu control and `lsfg=0` did not stop it live (fixed)
+
+- Evidence: LSFG frame generation existed only as `.ini` keys (`lsfg`, `lsfg_target`, `lsfg_multiplier`, the shortcut
+  `fps_target=120`). `lsfg_ini("lsfg","0")` cleared `g_lsfg_opt`, but `lsfg_frame` only checked `lsfg_ready()`, so a
+  mid-run switch-off did nothing until the next start; and the Esc menu had no row for it at all.
+- Fix (`gpu_gl.c`, `menu.cpp`): `lsfg_frame` now forces standby when `lsfg=0` or when online play is on (`online=1`),
+  flushing any queued generated frames. Graphics > Smoothness > Frame generation writes the same keys (Off / Up to 60 /
+  120 x2). Generation only ever inserts displayed images between two real frames: the game's 60 Hz update, its clock
+  and every input are untouched, online included (and still generation stands by while online, so it cannot cost the
+  host or a guest a real frame there either).
+- Checked (2026-12-08, Windows, background, this branch): the runtime builds; captures of the Graphics tab
+  (`SWR_MENU_TEST=graphics:9`) show the row and read an `lsfg_target=120` ini as "120 (x2, smoother)"; a 75 s
+  background run boots and plays (2,925 frames by 72 s, no failed shaders) and logs `lsfg: no Lossless.dll...`, so
+  generation itself was not exercised on this PC (no Lossless Scaling installed here): owner check M18. Linux/macOS:
+  CI.
+
 ## 3. Features added
 
+- Frame generation in the Esc menu, 2026-12-08 (bug 57): Graphics > Smoothness > Frame generation (`lsfg=`,
+  `lsfg_target=`, `lsfg_multiplier=`) — Off, Up to 60 (fills dips to 60 like the console's rate), or 120 (x2, smoother
+  motion) with the player's own Lossless.dll. The game itself still updates at 60 a second at any of these; generation
+  pauses by itself while `online=1`.
 - Shader seed, 2026-12-08 (bug 52): the launcher's setup step lists the game's shader programs from the player's own
   dump (`tools/shader_seed.py`) for the runtime to precompile in the background, so a new install doesn't compile
   every shader on its first visit to each scene.
@@ -1290,6 +1310,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 | 2026-12-08 | Recomp Launcher review: v0.4.0 on an RX 9070 XT (driver 32.0.32029.2010, Ryzen AI Z2 Extreme) closed with an access violation after 8 s. Another: Linux hybrid laptop (Radeon 780M + RTX 4050, NVIDIA 615.71.09), smooth on the Radeon, slow and stuck on the first loading screen on the NVIDIA | AMD: bug 54 (the same crash as upstream issue #32). Linux NVIDIA offload: no log yet, next step 24 |
 | 2026-12-08 | Background cold-cache route to Mega Wiggler's Tree Party, before and after the shader seed | Before: 290 frames over 50 ms, 9 over 1 s, ~140,000 draws skipped while compiling (missing/black models). With the seed compiled: 90 slow frames, 2,177 skipped draws; 2-3 s gaps without a shader pending remain on board entry. | improved (bug 52); loading gaps open |
 | 2026-12-08 | Windows background run, 90 s, two virtual pads, every player one Joy-Con, 21:9 | Players 2 and 3 connected, the hold type and the controller applet answered, HUD camera widened 1920 to 2520, no crash; about 35 FPS with another build running on the PC | bugs 49-51 run; real pads and a motion minigame still to check (M15) |
+| 2026-12-08 | Frame generation in the Esc menu (background, this branch; isolated folder from the local dump) | Graphics capture (`SWR_MENU_TEST=graphics:9`) shows "Frame generation: 120 (x2, smoother)" from an `lsfg_target=120` ini; a 75 s run plays normally (2,925 frames by 72 s, no failed shaders) and logs `lsfg: no Lossless.dll`, as this PC has no Lossless Scaling | menu verified; generation itself is owner check M18; the online standby is code-reviewed, not run (bug 57) |
 | 2026-12-07 | Recomp Launcher player reviews (6, 33% positive) | Unpack failure `exit 3762504530` (Ryzen 7 9800X3D, RTX 5080). Black screen for a few seconds on the first visit to each scene, fine on the next (i5-13420H, RTX 4060 Laptop); "low FPS and no shader preloading" (RTX 2060 SUPER); hitches while textures load (9800X3D). Low FPS, some textures wrong and slow loads, better in an emulator (Ryzen 5 4600G, RX 6600). A request for online play from inside the launcher | unpack: bug 48 fixed. First-visit stalls: known (load hitches, bugs 16, 26, 31), next step 27. AMD: no log yet, next step 24. Online from the launcher: next step 28 |
 | 2026-12-06 | Owner, online party with the friend on Linux, evening | The friend dropped twice in the middle of the party; both times he came back and the party continued where it stopped. "No fim foi bem legal." Host log: the friend's game stayed connected, the player-to-player link timed out. | open (bug 44) |
 | 2026-12-06 | Owner, online party with a friend (two PCs) | Online works through a whole party: "100% playable". Sometimes text shows with letters missing ("alface est    isuali  ando o tabuleiro."). | online confirmed; letters open (bug 43) |
@@ -1357,6 +1378,7 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 | M14 | Esc menu with a controller (Xbox and PlayStation) | Up/down and the left stick move between rows, left/right change a value, A selects, LB/RB change tabs, B closes. The Controls table names the controller and draws its buttons. Rebind a Switch button to another controller button, check it in game, and check the button that had it took the old one | pending |
 | M12 | Xbox and Switch board and balloon buttons | Switch between physical Xbox and Switch Pro pads while each menu is open. Check A for Dice Block or the balloon destination, X for Look Around, and Y for Board. | pending |
 | M17 | Online=auto with an idle game open (bug 56) | Leave the friend's game open in the plaza (do not enter online mode there), then enter online on yours alone: after about a minute the log says yours hosts (or joins a host) and Online opens. Then a normal two-PC party still elects in seconds | pending |
+| M18 | Frame generation (bug 57) | With Lossless Scaling installed (your Lossless.dll found automatically): Esc > Graphics > Frame generation = 120. The title/log shows `lsfg: ON` and the FPS counter reads about double the real rate while the game plays normally; pick Off and it stands by at once. Then turn online on: generation pauses (`lsfg: standby (off, or online play is on)`) and the party plays as before | pending |
 
 ## 8. Next steps
 Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session produces a matching stall log.
@@ -1432,6 +1454,12 @@ Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session
     45% is the recompile step's progress bar (0.45), so that player's setup most likely stopped in the recompiler.
 32. Bug 56: owner check M17 (an idle game open in the plaza). Until the fix is in a release, tell players to close a
     game nobody is playing: an idle `online_host=auto` game blocks the election for higher-id games.
+33. Upstream's native Vulkan renderer (PR #52, `feat/vulkan-nvn`, still open on 2026-12-08): not taken. A test merge
+    into this fork's `main` conflicted in 28 files (`runtime/main.c`, `gpu_gl.c`, `rt.h`, the backends, `svc_hid.c`,
+    `svc_fs.c`), the branch sits on upstream 1.0.6 (before widescreen), it renames this fork's `_work/` layout away,
+    and its own notes still list bring-up gaps (Raceway entry pauses, briefly black assets). Revisit when upstream
+    merges it; take it then as a whole, on top of whatever `main` has by then, and verify on all three platforms
+    before it can replace any OpenGL path.
 
 ## 9. Board coverage
 
@@ -1536,3 +1564,11 @@ Comparison of 2026-12-07 (upstream at its 1.0.6, PR #59 and the widescreen PR #5
   2.3.0, the rows in the Esc menu), and "button prompts follow the player who pressed last" in `pad_win32.c` only
   (not built by the fork: its prompts follow `pad_buttons`, as before).
 - Not taken: the start screen's multi-controller switch (the `.ini` has it), upstream's port notes renumbering.
+
+Comparison of 2026-12-08 (upstream at its 1.0.7, PR #61; fork at PR #31):
+- Already had: 1.0.6's local multiplayer (taken 2026-12-07) and 1.0.7's widescreen (its commit already came with the
+  1.0.6 take; here it is in the Esc menu instead of F1, bug 47).
+- Taken: PR #56's one-playtest-folder-per-branch rule, adapted to this fork's layout (`games/` is `main` only,
+  `games/branches/<branch>/` for branches; see `AGENTS.md`).
+- Not taken: PR #52's native Vulkan renderer (open, bring-up; see next step 33). Nothing else on upstream `main` was
+  missing here: 1.0.7's own commits after widescreen are release and notes only.

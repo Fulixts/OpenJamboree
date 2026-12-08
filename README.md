@@ -101,7 +101,8 @@ F3 saves a screenshot, F5 traces a frame, F6 records video, F7 captures a full-r
 speed on OpenGL (the window title shows the speed target; starting a recording returns it to 1x).
 Esc opens the in-game menu; quitting is a button there. Every shortcut key can be changed in the Esc menu's Controls
 tab (Shortcuts), along with the mouse on the right stick (Windows); the Graphics tab has the aspect ratio (16:9, 16:10,
-21:9, 32:9 or the window's shape), texture filtering, the FPS limit (30, 60, 90, 120 or unlimited) and an FPS counter.
+21:9, 32:9 or the window's shape), texture filtering, the FPS limit (30, 60, 90, 120 or unlimited), an FPS counter and
+frame generation (off, up to 60 or 120; needs your own Lossless.dll, pauses in online play, the game itself stays at 60).
 
 ## Playing online with friends
 

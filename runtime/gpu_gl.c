@@ -3877,7 +3877,7 @@ static void screen_swap(void){ { extern int g_opt_show_fps; if(g_opt_show_fps) f
 
 /* ============================================================ LSFG frame gen (user's own Lossless.dll) */
 extern int lsfg_init(void); extern int lsfg_ready(void); extern int lsfg_context(u32,u32); extern GLuint lsfg_in_tex(void); extern void lsfg_reset(void); extern int lsfg_process(int, GLuint*);
-extern int g_lsfg_mult, g_lsfg_height; extern float g_lsfg_target;
+extern int g_lsfg_opt, g_lsfg_mult, g_lsfg_height; extern float g_lsfg_target;
 static GLuint g_lf_fbo; static u64 g_lf_last, g_lf_int=33333333ull; static int g_lf_on, g_lf_W, g_lf_H;
 typedef struct { GLuint tex; u64 t; } LfQ; static LfQ g_lfq[6]; static int g_lfn; static u64 st_lsfg_gen, st_lsfg_ns;
 
@@ -3906,11 +3906,12 @@ static int lsfg_frame(GLuint tex, const float* xf, int tw, int th){
   double base=1e9/(double)g_lf_int;
   int m=(int)(g_lsfg_target/base+0.5); if(m>g_lsfg_mult) m=g_lsfg_mult;
   if(base>g_lsfg_target*(g_lf_on? 0.92 : 0.85)) m=1;     /* already at target */
+  int lf_off; { extern const char* ini_value(const char*, const char*); lf_off= !g_lsfg_opt || !strcmp(ini_value("online","0"),"1"); if(lf_off) m=1; }   /* off live, and never while online play is on */
   { static int ls=-1; int st= m>=2? m : 0; if(st!=ls){ ls=st;
 #ifdef _WIN32
       extern void backend_lsfg_state(int,int); backend_lsfg_state(st!=0,st);
 #endif
-      LOG("lsfg: %s\n",st? "ON" : "standby (the game already reaches the target)"); } }
+      LOG("lsfg: %s\n",st? "ON" : lf_off? "standby (off, or online play is on)" : "standby (the game already reaches the target)"); } }
   if(m<2){ lf_flush(); g_lf_on=0; return 0; }
   /* at a low res scale the real image is smaller than the window, and generating bigger just burns gpu on
      stretched pixels (x0.25 at 720p cost ~29 ms on an iGPU). min 360 */
