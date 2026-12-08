@@ -10,7 +10,7 @@ Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.
 | Area | State |
 | --- | --- |
 | Boot, loading screen | works |
-| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet |
+| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
@@ -644,6 +644,7 @@ first time they enter each scene, smooth the second time.
 
   | Run | slow frames | over 250 ms | over 1 s | longest | time in slow frames | draws skipped while compiling |
   | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-08 | Recomp Launcher reviews 14-15 and the RTX 5060 Laptop one (hub logs) | RTX 5060 Laptop: 4-8 FPS, the log shows the Intel iGPU and dynamic resolution rising to 255%. RX 6800 XT: v0.4.4 hangs at the title with RAM filling up (v0.4.0 ran). RTX 5060 desktop: "closes by itself after picking a character"; the log has 12 min at 60 FPS at 300% resolution and ends "closed by the user or the system", no crash recorded | iGPU: bug 59. Resolution: bug 60. AMD hang: bug 61. RTX 5060 close: no cause yet |
 | 2026-12-08 | Recomp Launcher reviews (13 in all, 49/100 on v0.4.4) and their logs in the developer hub | "Stuck at 45%" (v0.4.4, RTX 4060) and the unpack exit 3762504530 came with `CHANGELOG.txt` as their log. 2.4.0 update request. Fedora, Radeon 890M: some textures wrong and 16:10 not perfect (its log is a 9 s session, nothing shown). RX 9070 XT log: the bug 54 crash at `atio6axx.dll +714047`. RTX 2060 SUPER at 50 FPS and first-visit compiles: v0.4.0, before bug 52 | setup logs: bug 55 fixed. 45%: next step 31. Textures on the 890M: no log of it yet. 2.4.0: the owner stays on 2.3.0 |
   | before (no seed) | 290 | 52 | 9 | 3.3 s | 58 s | 139,724 |
   | seed, first launch (background still compiling) | 196 | 38 | 4 | 2.4 s | 37 s | 97,172 |
@@ -1116,6 +1117,42 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   at 60 FPS and exits clean, with no repairs logged (the heal never arms while frames flow). The freeze
   is not reproducible on demand: owner check M19.
 
+### Bug 59: laptops ran the game on the Intel iGPU at 4-8 FPS (fixed; not checked on a laptop)
+
+- **Evidence** (Recomp Launcher report, 2026-12-08, v0.4.4): "my FPS very low like 4-8-6 fps" on a Core i7-14700HX with
+  an RTX 5060 Laptop GPU. Its log: `OpenGL: Intel / Intel(R) RaptorLake-S Mobile Graphics Controller`, 3-9 FPS for
+  10 minutes. Upstream issue #57 is the same ("forces use of integrated graphics").
+- **Cause**: on hybrid laptops the NVIDIA (Optimus) and AMD (PowerXpress) drivers give a program the dedicated GPU
+  only when a profile or the program asks for it. The exe exported neither `NvOptimusEnablement` nor
+  `AmdPowerXpressRequestHighPerformance`, so Windows kept it on the iGPU.
+- **Fix** (`runtime/entry.c`, Windows only): the exe exports both, set to 1. `objdump -p` lists them in the build.
+  Linux is unchanged (PRIME offload is picked by environment variables there).
+
+### Bug 60: dynamic resolution went up while the game ran at 5 FPS (fixed)
+
+- **Evidence**: the same laptop log (bug 59): `gpu: internal resolution 225% -> 235%`, then 245% and 255%, while
+  `performance:` read 4.5-6.3 FPS with the GPU thread 22-39% busy.
+- **Cause**: `res_dyn_step` (`gpu_gl.c`) raised the scale whenever the GPU thread had headroom (little time in swap,
+  under 65% busy), without looking at the frame rate. On an iGPU the time goes into the driver on another thread, so
+  a slow game looked idle and kept getting a higher resolution.
+- **Fix**: headroom also needs at least 28.5 FPS, the same line below which the scale is lowered.
+
+### Bug 61: an RX 6800 XT hung at the title screen on v0.4.4 while memory filled 32 GB (fix untested on AMD)
+
+- **Evidence** (Recomp Launcher report, 2026-12-08): ran on v0.4.0, after the update to v0.4.4 "stuck on the start
+  screen, RAM use reaches my 32 GB" (Ryzen 5 5500, RX 6800 XT, Adrenalin 26.11.2, frame generation on). Its log
+  stops drawing at 5.5 s: `6 s without a new image`, the GL thread "in a batch" inside a sync call, and the compile
+  thread "in the driver for 6115 ms" at the same moment; 15 s and 30 s later nothing has moved.
+- **Cause (likely)**: two threads inside AMD's OpenGL driver at once, a draw batch with a sync call and a shader
+  compile. v0.4.4 compiles many more programs in the background (bug 52), so the two meet early. Intel's driver
+  does the same and gets driver exclusive mode (`glq_excl`: compiling and drawing take turns inside the driver);
+  AMD did not.
+- **Fix** (`gpu_gl.c`, `worker_start`): on Windows, driver exclusive mode turns on for AMD (`GL_VENDOR` "ATI" or
+  "AMD") as well as Intel. `driver_exclusive=0` in the `.ini` or `SWR_DRV_EXCL=0` turns it off, `=1` forces it.
+  The log line no longer says only Intel. Bug 54's AMD crash also happens in a sync call; this may help it too.
+- **Checked** (2026-12-08, RTX 3060, background run of 60 s of this build next to the v0.4.4 game code): starts
+  and runs at 61-68 FPS; NVIDIA does not use exclusive mode, so nothing changes there. Not checked on AMD.
+
 ## 3. Features added
 
 - Frame generation in the Esc menu, 2026-12-08 (bug 57): Graphics > Smoothness > Frame generation (`lsfg=`,
@@ -1488,6 +1525,8 @@ mutex repairs and whether play resumed (owner check M19).
     and its own notes still list bring-up gaps (Raceway entry pauses, briefly black assets). Revisit when upstream
     merges it; take it then as a whole, on top of whatever `main` has by then, and verify on all three platforms
     before it can replace any OpenGL path.
+34. Bugs 59-61: from the next release, a laptop report should show the dedicated GPU in its `OpenGL:` line, and an AMD
+    report `driver exclusive mode`. If AMD gets slower with it, compare against `driver_exclusive=0`.
 
 ## 9. Board coverage
 

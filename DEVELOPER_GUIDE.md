@@ -153,8 +153,8 @@ Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESS
   return 0 (zero tail), or shaders read leftovers from other draws.
 - **Shaders with jumps** run as `while(true){ switch(pc){...} }` with a loop guard (`loop_limit=` in the `.ini`,
   default 16384). A shader that hits the guard returns zeros and costs seconds per frame on small GPUs.
-- **Intel on Windows**: "driver exclusive mode" (the GL thread and compiler take turns inside the driver). The Intel
-  driver crashes or hangs when two threads are inside it.
+- **Intel and AMD on Windows**: "driver exclusive mode" (the GL thread and compiler take turns inside the driver).
+  The Intel driver crashes or hangs when two threads are inside it; AMD's hung (bug 61). `driver_exclusive=0|1`.
 
 ---
 
