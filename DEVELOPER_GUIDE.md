@@ -79,6 +79,10 @@ tool/build_tool_linux.sh SwitchRecomp.bin  # Linux tool
 A game folder holds `<Game>` (or `<Game>.exe`), which is a copy of the runtime, plus `<Game>_code.so` /
 `<Game>_code.dll` (the recompiled game), `<Game>_data/`, `<Game>.ini` and `<Game>.log`.
 
+Playtest builds are kept one folder per branch (see "Build and test" in `AGENTS.md`): `games/` is `main` only, and a
+branch's build goes in `games/branches/<branch>/` (`/` as `-`), deleted when the branch merges and `games/` is rebuilt
+from `main`.
+
 For a local Windows playtest, run `_work/playtest-build.ps1` from the source checkout you want to test.
 A successful build updates `games/Recomp.exe` when the game is closed and keeps the previous executable
 at `games/.playtest/Recomp.rollback.exe`. If the game is running, close it and run

@@ -66,8 +66,14 @@ changed, so the owner can see they're current.
 
 - A PR is finished only when CI passes on all three builds (`windows`, `linux`, `macos`). The fork's headless macOS
   build links `gpu_nogl.c` instead of the GL files, so new GL-side functions called from shared code need a stub there.
-- For an owner playtest update, run `_work/playtest-build.ps1` on the source checkout they want to test. It applies a
-  successful build when the game is closed and stages it when it is running. Use `-ApplyPending` after exit.
+- **One playtest folder per branch** (upstream PR #56, adapted to this fork's layout): `games/` holds **`main` only** —
+  never install a branch build there, and never a build combining several branches. A branch's playable build goes in
+  `games/branches/<branch>/` (`/` written as `-`): copy `games/` there once, then run that branch checkout's
+  `_work/playtest-build.ps1 -GameDir games/branches/<branch>`; the copy's saves stay apart from main's. Tell the owner
+  that folder's path. When the branch merges, delete its folder and rebuild `games/` from `main`; changes after a merge
+  are rebuilt from `main`, never copied from the old folder.
+- For an owner playtest update of `main`, run `_work/playtest-build.ps1` on the source checkout they want to test. It
+  applies a successful build when the game is closed and stages it when it is running. Use `-ApplyPending` after exit.
   To build for an isolated test, use `python/python.exe _work/build.py <output>`.
 - Run with `_work/run.ps1 -Seconds N -Keys "t:vk,t:vk+vk@ms"`. Add `-ShotList "a,b" -Tag t` for specific F7
   captures. Usually one to three screenshots cover a visual check. Path to a board with a save: see `docs/JAMBOREE_PORT.md`.

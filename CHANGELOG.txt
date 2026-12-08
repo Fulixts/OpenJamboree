@@ -3,6 +3,12 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Freeze after alt-tabbing to another window: if the game produces no new image and no GPU work for 6 s, the
+  runtime now breaks the stuck worker cycle itself instead of hanging until you close it. If it freezes again,
+  leave it open a minute and send SuperMarioPartyJamboree.log. Bug 58.
+- Esc menu > Graphics > Smoothness > Frame generation: Off, up to 60, or 120 (double) — generated in-between images
+  from your own Lossless.dll make the motion smoother; the game still runs at its normal 60 and generation pauses in
+  online play, so nothing desyncs. Turning it off now works right away. Bug 57.
 - Online (online_host=auto): a friend's game left open in the plaza no longer blocks the host election forever; after
   about a minute idle it stops counting and your game hosts or joins. Until this fix is in your build, close games
   nobody is playing. Bug 56.
