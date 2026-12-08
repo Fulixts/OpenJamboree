@@ -1,0 +1,163 @@
+# OpenJamboree - shader seed: the game's own shader programs, read from the player's dump, written as the runtime's
+# "saved translation inputs" (shader_cache/shader_inputs_v1.bin, runtime/gpu_gl.c inputs_load). At start the runtime
+# translates them and compiles whatever isn't in its binary cache yet in the background, so a new install doesn't
+# compile every shader the first time a scene needs it (the black/frozen first visits).
+#
+# Nothing from the game is in this file or in the repo: it runs on the player's PC, on their dump (launcher/prepare.py).
+#
+#   python tools/shader_seed.py <romfs folder> <game folder>      append the seed once (shader_cache/seeded_v1 marks it)
+#   python tools/shader_seed.py <romfs folder> --check <inputs>   how many records of a played inputs file the seed covers
+#   python tools/shader_seed.py --selftest                         the parser on a made-up BNSH
+#
+# Where the programs are: romfs/Archive/*.bea are SCNE archives of ASST entries (+0x14 compressed size, +0x18 size,
+# +0x1c type, +0x38 data offset; zstd when the sizes differ). _SHARC (BFSHA), _SHARCPK, _VFX2SH (effects),
+# _LYTSH (layouts, a SARC) and untyped entries hold BNSH files.
+# A BNSH ShaderCode entry is {u64 control offset, u64 code offset, u32 code size, u32 control size (0x880 or a bit more)}, offsets
+# from the BNSH start. The code area is a 0x30-byte header, then the SPH and the instructions; the NVN control
+# section's +0x700/+0x704 give the shader's embedded constants (bank c1) inside the code area. The translator reads
+# c1 for indirect branch tables, so those words go in the record as its constant reads.
+import os, re, struct, sys
+
+INPUTS_MAGIC = 0x31495753
+CTL = bytes.fromhex('3412769801000000')   # NVN control section, version 1 (Switch 1)
+SPH_STAGE = {1: 0, 2: 1, 3: 2, 4: 3, 5: 4}  # SPH shader type -> runtime ST_VS, ST_TCS, ST_TES, ST_GS, ST_FS
+SHADER_ASSETS = (b'_SHARC', b'_SHARCPK', b'_VFX2SH', b'_LYTSH', b'')   # model, effect, layout shaders; untyped BNSH
+MAX_CODE, MAX_READS = 0x10000, 256         # runtime limits (inputs_load)
+# Archives in roughly the order a player meets them, their shaders queued first (measured on a resumed party: the
+# opening/title flow, menus, plaza, effects and characters, then the board). _SystemBuiltin* hold ~2,000 variants of
+# which play used one, so they go last.
+ORDER = ('flow', 'menu', 'bq', 'font', 'message', 'libbex', 'libca', 'chara', 'bd', 'object', '_SystemLighting',
+         '_SystemModel', '_SystemPostFx', '_Resident', 'ca', 'kb', 'mgm', 'mg', 'rc', 'extra', '_SystemBuiltin')
+
+
+def unzstd():
+    """the repo's zstd (tool/get_deps.py: built into Python 3.14, else the zstandard wheel)"""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tool'))
+    import get_deps
+    return get_deps.unzstd
+
+
+def assets(path, unz):
+    """the shader archive entries of one .bea"""
+    d = open(path, 'rb').read()
+    for m in re.finditer(b'ASST', d):
+        p = m.start()
+        if p + 0x40 > len(d): continue
+        csz, usz = struct.unpack_from('<II', d, p + 0x14)
+        if d[p + 0x1c:p + 0x28].rstrip(b'\0') not in SHADER_ASSETS: continue
+        off, = struct.unpack_from('<Q', d, p + 0x38)
+        if off + csz > len(d): continue
+        try: yield d[off:off + usz] if csz == usz else unz(d[off:off + csz])
+        except Exception: continue
+
+
+def programs(b):
+    """(stage, code, c1) of every shader stage in a decompressed shader archive"""
+    for m in re.finditer(re.escape(CTL), b):
+        c = m.start()
+        bn = b.rfind(b'BNSH', 0, c)
+        if bn < 0: continue
+        for ref in re.finditer(re.escape(struct.pack('<Q', c - bn)), b[bn:]):
+            r = bn + ref.start()
+            if r + 24 > len(b): continue
+            code_off, code_size, ctl_size = struct.unpack_from('<QII', b, r + 8)
+            if not (0x880 <= ctl_size < 0x1000 and 0x80 < code_size and bn + code_off + code_size <= len(b)): continue
+            area = b[bn + code_off:bn + code_off + code_size]
+            code = area[0x30:0x30 + MAX_CODE]
+            st = SPH_STAGE.get((struct.unpack_from('<I', code)[0] >> 10) & 15)
+            if st is None: continue   # compute (no SPH) is not saved by the runtime either
+            a, e = struct.unpack_from('<II', b, c + 0x700)
+            yield st, code, area[a:e] if a <= e <= len(area) else b''
+
+
+def fnv(b):
+    h = 1469598103934665603
+    for x in b: h = ((h ^ x) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def collect(romfs, say=print):
+    arc = os.path.join(romfs, 'Archive')
+    names = [f for f in os.listdir(arc) if f.endswith('.bea') and not f.startswith('sound')]
+    rank = lambda f: (next((i for i, p in enumerate(ORDER) if f.startswith(p)), len(ORDER)), f)
+    unz, seen, out = unzstd(), set(), []
+    for f in sorted(names, key=rank):
+        for b in assets(os.path.join(arc, f), unz):
+            for st, code, c1 in programs(b):
+                k = (st, code)
+                if k in seen: continue
+                seen.add(k); out.append((st, code, c1))
+    say('shader seed: %d shader programs in %d archives' % (len(out), len(names)))
+    return out
+
+
+def variants(st, code):
+    """the vertex attribute integer masks to translate a shader with: none, and for a vertex shader also attribute 1
+    as unsigned integer (the mesh's vertex format sets it: every non-default state seen in play). Where the shader
+    doesn't read attribute 1 both give the same GLSL, and the runtime compiles that once"""
+    return (0, 2) if st == 0 else (0,)
+
+
+def record(st, code, c1, ai=0):
+    reads = [(1, o, 1, struct.unpack_from('<I', c1, o)[0]) for o in range(0, min(len(c1), MAX_READS * 4) & ~3, 4)]
+    rid = fnv(code) ^ (st << 56) ^ (1 << 55) ^ (ai << 40)   # not the runtime's id: the game saves its own once and that is harmless
+    hd = struct.pack('<12I', INPUTS_MAGIC, st, 0, ai, 0, 0, 0, 0, len(reads), len(code), rid & 0xFFFFFFFF, rid >> 32)
+    return hd + b''.join(struct.pack('<4I', *r) for r in reads) + code
+
+
+def seed(romfs, game, say=print):
+    cache = os.path.join(game, 'shader_cache')
+    mark = os.path.join(cache, 'seeded_v1')
+    if os.path.isfile(mark): return
+    progs = collect(romfs, say)
+    os.makedirs(cache, exist_ok=True)
+    with open(os.path.join(cache, 'shader_inputs_v1.bin'), 'ab') as f:
+        n = 0
+        for st, code, c1 in progs:
+            for ai in variants(st, code): f.write(record(st, code, c1, ai)); n += 1
+    open(mark, 'w').write('%d\n' % n)
+    say('shader seed: %d records for the runtime to precompile' % n)
+
+
+def check(romfs, inputs):
+    """how many records of a played inputs file the seed has (same code start, same c1 words for every read)"""
+    d = open(inputs, 'rb').read(); recs = []; i = 0
+    while i + 48 <= len(d):
+        hd = struct.unpack_from('<12I', d, i)
+        if hd[0] != INPUTS_MAGIC: break
+        n, l = hd[8], hd[9]
+        reads = [struct.unpack_from('<4I', d, i + 48 + 16 * k) for k in range(n)]; i += 48 + 16 * n
+        recs.append((hd, reads, d[i:i + l])); i += l
+    by = {}
+    for st, code, c1 in collect(romfs): by.setdefault((st, code[:64]), []).append((code, c1))
+    hit = same_state = 0
+    for hd, reads, code in recs:
+        for sc, c1 in by.get((hd[1], code[:64]), []):
+            if sc[:len(code)] == code and all(r[0] == 1 and r[3] == struct.unpack_from('<I', c1, r[1])[0] for r in reads if r[2]):
+                hit += 1; same_state += not hd[2] and not any(hd[4:8]) and hd[3] in variants(hd[1], sc); break
+    print('played records: %d, in the seed: %d (%d of them with a draw state the seed translates)' % (len(recs), hit, same_state))
+
+
+def selftest():
+    """a made-up BNSH (no game data): one fragment shader whose control section points at 8 bytes of c1"""
+    sph = struct.pack('<I', 5 << 10) + bytes(0x4c)                 # SPH shader type 5 = pixel
+    area = bytes(0x30) + sph + b'' * 0x60 + struct.pack('<2I', 368, 656)
+    ctl = bytearray(0x880); ctl[:8] = CTL; struct.pack_into('<II', ctl, 0x700, len(area) - 8, len(area))
+    b = bytearray(b'BNSH' + bytes(0x3c))                            # BNSH at 0
+    cref = len(b); b += struct.pack('<QQII', 0x100, 0x1000, len(area), len(ctl))
+    b += bytes(0x100 - len(b)); b += ctl; b += bytes(0x1000 - len(b)); b += area
+    got = list(programs(bytes(b)))
+    assert got == [(4, area[0x30:], struct.pack('<2I', 368, 656))], got
+    r = record(*got[0])
+    hd = struct.unpack_from('<12I', r)
+    assert hd[0] == INPUTS_MAGIC and hd[1] == 4 and hd[8] == 2 and hd[9] == len(area) - 0x30
+    assert struct.unpack_from('<4I', r, 48 + 16) == (1, 4, 1, 656) and r.endswith(area[0x30:])
+    assert variants(0, b'') == (0, 2) and variants(4, b'') == (0,)
+    print('shader_seed self-test ok')
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--selftest']: selftest()
+    elif len(sys.argv) == 4 and sys.argv[2] == '--check': check(sys.argv[1], sys.argv[3])
+    elif len(sys.argv) == 3: seed(sys.argv[1], sys.argv[2])
+    else: raise SystemExit(__doc__ or 'usage: shader_seed.py <romfs> <game folder> | <romfs> --check <inputs>')

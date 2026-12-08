@@ -3,6 +3,9 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- New installs: the setup step lists the game's ~12,000 shaders from your own dump, and the game precompiles them
+  in the background while you play (about 25 minutes in all, carried over between sessions), so scenes stop
+  showing black models and stalling on their first visit once those are done. Bug 52.
 - Linux: local multiplayer too, one controller per player as on Windows. Bug 49.
 - Local multiplayer: in motion minigames every player now holds one Joy-Con (tilt with your right stick, shake with
   its button); F9 switches every player. Bug 51.

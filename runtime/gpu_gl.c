@@ -4243,10 +4243,17 @@ static void warm_load(void){
 static WJob* wlo[16]; static int wlo_n;
 
 static void warm_step(void){
-  if(g_in_n && g_worker==1) inputs_step(2000000);   /* 2 ms a frame */
+  /* 2 ms a frame, and only while few translations wait for a compiler: the shader seed from the dump holds ~13,000
+     inputs, and their GLSL all queued at once would take several hundred MB */
+  if(g_in_n && g_worker==1 && wq_n-wq_i<64) inputs_step(2000000);
   if(g_worker==1){   /* compile thread available: give it a few low priority jobs at a time */
     for(int j=0;j<wlo_n;){ if(__atomic_load_n(&wlo[j]->state,__ATOMIC_ACQUIRE)){ free(wlo[j]->own_vs); free(wlo[j]->own_fs); free(wlo[j]); wlo[j]=wlo[--wlo_n]; wq_done++;
         if(wq_done==wq_n && !g_in_n) LOG("shaders: precompiled pack (%u programs)\n",wq_n); } else j++; }
+    /* SWR_PRECOMPILE_EXIT=1: quit once every saved input and pack program is compiled (fills the cache ahead of play) */
+    { static int pce=-1; if(pce<0) pce=getenv("SWR_PRECOMPILE_EXIT")!=NULL;
+      if(pce && !g_in_n && wq_i==wq_n && !wlo_n){ extern u64 g_t0_ns(void); LOG("shaders: precompile finished after %.0f s (%u programs), exiting\n",(plat_ns()-g_t0_ns())/1e9,wq_n);
+        while(g_aw_head) plat_sleep_ns(10000000); plat_sleep_ns(300000000);   /* the writer may still hold the last one */
+        fflush(NULL); _Exit(0); } }
     while(wlo_n<8 && wq_i<wq_n){ PackEnt* e=&wq[wq_i]; WJob* j=calloc(1,sizeof *j); j->own_vs=e->vs; j->own_fs=e->fs; j->vs=e->vs; j->fs=e->fs; j->key=e->key; j->keep=0; j->sep=e->sep; j->stype= e->sep? shader_gl_type((int)e->stage) : GL_VERTEX_SHADER;
       j->use_helper= g_shp_on && g_shp_large && __atomic_load_n(&g_nworkers,__ATOMIC_ACQUIRE)>1;
       if(!wr_push(&wq_lo,j)){ free(j); break; } e->vs=e->fs=NULL; wq_i++; wlo[wlo_n++]=j; }

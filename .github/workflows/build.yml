@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-python@v6
         with: { python-version: '3.14' }
       - name: Python compiles
-        run: python -m compileall -q setup.py switchrecomp.py codegen.py a64.py nxloader.py launcher tool/get_deps.py
+        run: python -m compileall -q setup.py switchrecomp.py codegen.py a64.py nxloader.py launcher tool/get_deps.py tools/shader_seed.py
       - name: recomplauncher.json matches the launcher's schema
         run: |
           pip install -q jsonschema
@@ -35,6 +35,8 @@ jobs:
           python -c "import json,jsonschema; jsonschema.Draft7Validator(json.load(open('/tmp/schema.json'))).validate(json.load(open('recomplauncher.json'))); print('ok')"
       - name: Intro trimmer on a synthetic movie
         run: python tools/ci/test_trim_intro.py
+      - name: Shader seed parser on a made-up BNSH
+        run: python tools/shader_seed.py --selftest
       - name: LAN adapter detection (ZeroTier, Hamachi, Radmin, Tailscale, WireGuard)
         run: gcc -Wall -Iruntime tools/ci/test_lan_kind.c -o /tmp/test_lan_kind && /tmp/test_lan_kind
       - name: No game files or keys tracked
