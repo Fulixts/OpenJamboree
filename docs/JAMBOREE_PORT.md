@@ -15,6 +15,7 @@ Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
+| Freeze after alt-tabbing from fullscreen | **recovery added** (bug 58), owner check M19: after 6 s with no image and no GPU submits, the mutex heal also hands over mutexes whose owner is blocked in a wait, breaking the stuck nn::async worker cycle from the 2026-12-08 logs |
 | Intro movie (bq_op.mp4, H.264 via NVDEC → OpenH264) | 60 FPS source, ~3 min 16 s, unskippable on first boot (same as console). See bug 24 for measured playback. |
 | Title screen ("Press L+R") | renders, music plays (SM_BGM_TITLE) |
 | Title screen load | **fixed** (bug 3): no stall, balloon characters no longer black |
@@ -1092,6 +1093,29 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   generation itself was not exercised on this PC (no Lossless Scaling installed here): owner check M18. Linux/macOS:
   CI.
 
+### Bug 58: freeze after alt-tabbing away from the fullscreen game (recovery added)
+
+- Evidence (2026-12-08, owner, Recomp Launcher build v0.4.4): twice in one evening the game froze with
+  stuttering sound after another window had been put in front of the fullscreen game for a while; on
+  returning, the image never moved again. The evening session's log (55 min in, frame 211248) shows FPS
+  decaying 70 -> 30 over ~2.5 min, then 0.0 FPS with an idle GPU ("the GPU finished everything sent to
+  it") for over 10 minutes until the window was closed; no audio device warnings (not bug 20). Its thread
+  dump: main waits on the event thread 86 signals; 86 waits on a condvar; nn::async QueuingExecutor
+  workers 96/98 are blocked in GroupWait waiting for a task group (96 holding the scheduler mutex) and 97
+  blocks on that mutex in DequeueAndCall, so the queued group tasks can never run. The other session's
+  log ends with a normal close and no dump, so only one occurrence is confirmed in a log.
+- Cause: a guest-side worker cycle, not a lost wakeup of ours (`svc_wait_sync` rechecks the objects under
+  the kernel lock before sleeping). Whether the alt-tab triggers it or only coincides (the FPS decay
+  starts minutes before the freeze) the log cannot prove.
+- Fix (`kernel.c`, `main.c`): the mutex heal already handed a mutex to its waiter when the owner was gone
+  or wedged on the mutex itself. While the no-image watchdog reports a freeze, it now also hands over
+  when the owner is blocked in WaitSynchronization, letting the waiter run the queued tasks that signal
+  the owner's group. The watchdog counts GPU submits as well as frames, so a long load (which keeps
+  submitting) never arms it; repairs log as `mutex ... repaired (frozen owner)`.
+- Checked (2026-12-08, Windows, background): the runtime builds; a 35 s background run boots and plays
+  at 60 FPS and exits clean, with no repairs logged (the heal never arms while frames flow). The freeze
+  is not reproducible on demand: owner check M19.
+
 ## 3. Features added
 
 - Frame generation in the Esc menu, 2026-12-08 (bug 57): Graphics > Smoothness > Frame generation (`lsfg=`,
@@ -1306,6 +1330,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-08 | Owner, Recomp Launcher build v0.4.4, fullscreen | Twice in one evening: another window put in front of the game for a while; on returning, the image was frozen and the music stuttered, and only closing the window got out. The session log shows FPS decaying 70 -> 30 over ~2.5 min, then frame 211248 stuck at 0.0 FPS (GPU idle) for over 10 min; its thread dump has the nn::async workers in the cycle of bug 58 | recovery added (bug 58); owner check M19 |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, online alone over ZeroTier (the friend's game left open from the previous session) | Entering Online never connected: `no host found on the network (online_host=auto)`, the npln DNS answer `-` on every retry. Adapter, firewall and id token all fine. A UDP 47450 sniff showed the friend's idle game helloing undecided every 2 s | bug 56 (the election is blocked by the idle game); fix built, owner check M17 |
 | 2026-12-08 | Recomp Launcher review: v0.4.0 on an RX 9070 XT (driver 32.0.32029.2010, Ryzen AI Z2 Extreme) closed with an access violation after 8 s. Another: Linux hybrid laptop (Radeon 780M + RTX 4050, NVIDIA 615.71.09), smooth on the Radeon, slow and stuck on the first loading screen on the NVIDIA | AMD: bug 54 (the same crash as upstream issue #32). Linux NVIDIA offload: no log yet, next step 24 |
 | 2026-12-08 | Background cold-cache route to Mega Wiggler's Tree Party, before and after the shader seed | Before: 290 frames over 50 ms, 9 over 1 s, ~140,000 draws skipped while compiling (missing/black models). With the seed compiled: 90 slow frames, 2,177 skipped draws; 2-3 s gaps without a shader pending remain on board entry. | improved (bug 52); loading gaps open |
@@ -1379,9 +1404,12 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 | M12 | Xbox and Switch board and balloon buttons | Switch between physical Xbox and Switch Pro pads while each menu is open. Check A for Dice Block or the balloon destination, X for Look Around, and Y for Board. | pending |
 | M17 | Online=auto with an idle game open (bug 56) | Leave the friend's game open in the plaza (do not enter online mode there), then enter online on yours alone: after about a minute the log says yours hosts (or joins a host) and Online opens. Then a normal two-PC party still elects in seconds | pending |
 | M18 | Frame generation (bug 57) | With Lossless Scaling installed (your Lossless.dll found automatically): Esc > Graphics > Frame generation = 120. The title/log shows `lsfg: ON` and the FPS counter reads about double the real rate while the game plays normally; pick Off and it stands by at once. Then turn online on: generation pauses (`lsfg: standby (off, or online play is on)`) and the party plays as before | pending |
+| M19 | Alt-tab freeze (bug 58) | Put another window in front of the fullscreen game for a while, then come back, a few times. If it ever freezes again instead of resuming, leave it open a minute and send `SuperMarioPartyJamboree.log` (look for `mutex ... repaired (frozen owner)`) | pending |
 
 ## 8. Next steps
 Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session produces a matching stall log.
+Bug 58's alt-tab freeze has a recovery but no confirmed cure yet: if it recurs, read the log for `frozen owner`
+mutex repairs and whether play resumed (owner check M19).
 1. Record the results of owner checks M1-M10 and M12 in the playtest log (section 7).
 2. First-entry board stalls (2.7-7.2 s, section 9) and small lag spikes during play: use `SWR_SLOW_FRAME_MS=50` and
    match frame timestamps to asset loads. For the reproducible board load hitch, investigate the time outside the

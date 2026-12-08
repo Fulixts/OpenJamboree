@@ -882,10 +882,14 @@ int swr_main(int argc, char** argv){
          with no image. the shader is on the skip list already, so close with a message instead of hanging forever */
       { extern volatile int g_driver_recovered; static int lf=-1, still; if(!g_driver_recovered || g_frames!=lf){ lf=g_frames; still=0; }
         else if(++still==60*8) fatal("The video driver crashed while compiling a shader and stopped responding.\nThat shader is on the skip list now, open the game again: from now on this game compiles\nits shaders in a separate process, so a driver crash can't stop it.\n(if it keeps happening, update the video driver)"); }
-      { static int last_frames=-1, still=0, dumps=0; if(g_frames!=last_frames){ last_frames=g_frames; still=0; }
+      { static int last_frames=-1, still=0, dumps=0; static u64 last_submits; extern void kernel_freeze_heal(int);
+        /* frames AND GPU submits stopped: a long load keeps submitting, a deadlock does neither (bug 58) */
+        if(g_frames!=last_frames || g_gpu_submits!=last_submits){ last_frames=g_frames; last_submits=g_gpu_submits; still=0; kernel_freeze_heal(0); }
         /* the first dump after 6 s: people close a frozen game before 15 */
         else if(++still==60*(dumps? 15 : 6) && dumps<4){ int sec= dumps? 15 : 6; dumps++; still=0; extern void kernel_dump_threads_stall(void);
-          LOG("warning: %d s without a new image (frames=%d, GPU submits=%llu)\n",sec,g_frames,(unsigned long long)g_gpu_submits); kernel_dump_threads_stall(); } }
+          kernel_freeze_heal(1);   /* bug 58: from here the mutex heal may break a frozen worker cycle */
+          LOG("warning: %d s without a new image (frames=%d, GPU submits=%llu)\n",sec,g_frames,(unsigned long long)g_gpu_submits); kernel_dump_threads_stall(); }
+        else if(still==60*6) kernel_freeze_heal(1); }   /* dumps exhausted: still re-arm after a later freeze */
     }
     u64 wake=next<next_frontend? next : next_frontend;
     now=plat_ns();
