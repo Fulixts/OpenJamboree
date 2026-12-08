@@ -5,7 +5,7 @@ docs/JAMBOREE_PORT.md under the bug number.
 
 - New installs: the setup step lists the game's ~12,000 shaders from your own dump, and the game precompiles them
   in the background while you play (about 25 minutes in all, carried over between sessions), so scenes stop
-  showing black models and stalling on their first visit once those are done. Bug 49.
+  showing black models and stalling on their first visit once those are done. Bug 52.
 - From upstream 1.0.6: local multiplayer on Windows: each controller is its own player, in connection order (player 1
   also has the keyboard); button rebinding applies to every player. multi_controller=0 in the .ini keeps one player.
   Bug 46.

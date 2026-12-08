@@ -210,7 +210,7 @@ def main():
         import trim_intro
         trim_intro.trim(movie, short, 60)
 
-    # 6) the game's shader programs, read from the player's dump, for the runtime to precompile (bug 49)
+    # 6) the game's shader programs, read from the player's dump, for the runtime to precompile (bug 52)
     progress(0.97, "Listing the game's shaders for precompiling")
     sys.path.insert(0, os.path.join(HERE, 'tools'))
     try:

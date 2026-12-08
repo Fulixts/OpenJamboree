@@ -199,7 +199,7 @@ On NVIDIA also point the driver's own GLSL cache at an empty folder (`__GL_SHADE
 or programs compiled in earlier play load warm. `tools/shader_seed.py <romfs> <game folder>` writes the dump's
 shader programs for the runtime to precompile (what a new launcher install gets); `SWR_PRECOMPILE_EXIT=1` runs
 that precompile to the end and quits; `tools/shader_seed.py <romfs> --check <shader_inputs_v1.bin>` says how much
-of a played inputs file the seed covers (bug 49).
+of a played inputs file the seed covers (bug 52).
 
 The save-library helper can stage hard links from a prepared build snapshot. Supply the snapshot
 directory, which must contain both binaries and its replay configuration (`Recomp.ini`).
