@@ -70,6 +70,9 @@ static u64 pad_common_state(const PadState* p, u8 st[0x28]){
 /* players 2-8 (local multiplayer): npad No(i+1) is a Pro Controller when the game takes one, else a Joy-Con pair,
    like No1; on=0 disconnects it (no style, no device) */
 static void extra_setup(u8* b, int i, int on){
+  /* shortcut: when the game takes only single Joy-Cons, players 2-8 stay disconnected instead of being single Joy-Cons
+     (they would need their own single LIFOs); no1_setup connects them again when Pro or JoyDual comes back */
+  if(on && !(g_style_supported&((1u<<0)|(1u<<2)))) on=0;
   if(on){
     if((g_style_supported&1) || !(g_style_supported&(1u<<2))) npad_setup(b,i,1u<<0,1u<<0);
     else npad_setup(b,i,1u<<2,(1u<<4)|(1u<<5));

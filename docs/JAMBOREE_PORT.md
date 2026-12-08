@@ -886,7 +886,8 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   pad takes the first free slot and keeps it while connected, slot i is player i+1, and every player's buttons go through
   `[Controller]` (`padbind_bits`), so rebinding applies to all players. Without SDL pads, XInput user i is player i+1.
   The Esc menu follows the lowest player with a controller; while it is open every player's input is held.
-  `multi_controller=0` keeps one player. Windows only: Linux and macOS still have one player.
+  `multi_controller=0` keeps one player. Windows only: Linux and macOS still have one player. While the game takes only single Joy-Cons, players 2-8
+  stay disconnected (Codex review on PR 24: they were offered as Pro Controllers, a style the game refuses).
 - **Checked**: Windows build; not yet with two real controllers (owner check M15).
 
 ### Bug 47: upstream's widescreen sites were for game 1.1.0 (ported to 2.3.0)
