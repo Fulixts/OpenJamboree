@@ -52,9 +52,10 @@ extern char** environ;
 /* bug 62: launcher/report_issue.py turns this run's .log into a prefilled GitHub issue link (user name, home folder
    and nickname scrubbed). open=1: it opens the browser and the log's folder; 0: it only prints the link (tests) */
 static void report_issue(int open){
-  static const char* const up[]={"../",""};   /* a release keeps the game in games/, a source checkout next to launcher/ */
+  /* a release keeps the game in games/, a source checkout next to launcher/, a branch playtest in games/branches/<branch>/ */
+  static const char* const up[]={"../","","../../../"};
   char sc[1300], lp[1300], py[1300]="python3"; int found=0;
-  for(int i=0;i<2 && !found;i++){ FILE* f;
+  for(int i=0;i<3 && !found;i++){ FILE* f;
     snprintf(sc,sizeof sc,"%s%slauncher/report_issue.py",g_exedir,up[i]); found= (f=fopen(sc,"rb"))!=NULL; if(f) fclose(f);
 #if defined(_WIN32)
     snprintf(py,sizeof py,"%s%spython/python.exe",g_exedir,up[i]); if(found){ if((f=fopen(py,"rb"))) fclose(f); else found=0; }

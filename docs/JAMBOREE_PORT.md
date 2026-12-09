@@ -1162,7 +1162,7 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   `https://github.com/Fulixts/OpenJamboree/issues/new?labels=bug&title=...&body=...` link from a log: the header lines
   (runtime/setup version, OS, CPU, GPU, disk), the error (`FATAL:` line or the setup's failure) and the last 60 lines,
   dropping the oldest lines until the link fits 7,000 characters (GitHub refuses about 8 KB). Before encoding it
-  replaces `C:\Users\<name>`, `/home/<name>`, `/Users/<name>` and `/root`, the user name as a whole word anywhere,
+  replaces `C:\Users\<name>`, `/home/<name>`, `/Users/<name>` and `/root`, the user name as a whole word anywhere (each log line is scrubbed whole before its 300-character cut),
   the `nickname=` from the `.ini` next to the log (not the default `Player`), and any run of 32+ hex digits
   (`prod.keys` values) with placeholders. There is no token and no API call: the player's browser opens the form and
   only their Submit posts it, with their own GitHub login. The body asks them to drag the full log in; the log's
@@ -1171,7 +1171,7 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
     from a console, it asks `[y/N]` before opening the browser.
   - Game (`plat.c` `fatal()`, where the crash handler's "The game crashed..." also ends): the error box becomes a
     Yes/No question (Windows `MessageBox`; Linux `zenity --question` or `kdialog --yesno`, nothing without them or
-    without a display). Yes runs the helper with `--open` (the release's `python/python.exe` on Windows, `python3`
+    without a display). Yes runs the helper with `--open` (found from `games/`, a source checkout or `games/branches/<branch>/`; the release's `python/python.exe` on Windows, `python3`
     elsewhere) and waits up to 30 s before exiting. Background test runs (`SWR_BACKGROUND=1`) keep the plain box.
 - **Checked**: see the playtest log (section 7), and `report_issue.py --selftest` in CI (scrubbing, length cap).
 

@@ -43,7 +43,8 @@ def scrub(text, user=None, nick=''):
 
 def build_url(log_text, title, log_name, user=None, nick=''):
     """the new-issue link, at most MAX_URL characters: the oldest tail lines go first when it is too long"""
-    lines = [l.rstrip()[:300] for l in log_text.splitlines() if l.strip()]
+    # scrubbed whole before the 300-character cut, so a cut can't leave half a nickname or key the scrub misses
+    lines = [scrub(l.rstrip(), user, nick)[:300] for l in log_text.splitlines() if l.strip()]
     header = [l for l in lines[:400] if HEADER.match(l)][:8]
     tail = [l for l in lines if not HEADER.match(l) and not NOISE.match(l)][-TAIL:]
     title = scrub(title, user, nick).strip()[:120] or 'Problem report'
@@ -97,6 +98,8 @@ def selftest():
     for kept in ('C:\\Users\\<user>\\Desktop', '/home/<user>/.local', '<nickname> joined', 'RTX 3060', 'build 26100',
                  'SuperMarioFan99Party stays', 'filler line 2999', 'c84556140322105b', 'drag the full `SuperMarioPartyJamboree.log`'):
         assert kept in body, kept
+    cut = build_url('x' * 292 + ' MarioFan99 ' + 'cd' * 16, 'e', 'a.log', user='', nick='MarioFan99')
+    assert 'MarioF' not in cut and 'cdcdcdcd' not in cut, 'a line cut mid-value leaked it'
     assert scrub('/root/x and /rootfs', user='') == '/<user>/x and /rootfs'
     assert build_url('', '', 'setup.log').startswith(NEW_ISSUE)
     print('report_issue selftest ok (%d characters)' % len(url))
