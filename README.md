@@ -55,6 +55,7 @@ Built on **SwitchRecomp by MZ Labs** (AGPL v3), with fixes for this game. See [`
 | Local multiplayer | one controller per player on Windows and Linux (from upstream 1.0.6), one Joy-Con each in motion minigames; not yet checked with real controllers |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape in the Esc menu's Graphics tab, HUD kept at its shape (OpenGL); not yet played |
 | Button prompts | Follow the active Xbox or Nintendo Switch Pro Controller on Windows OpenGL, including the board turn menu and balloon destination selector |
+| Problem reports | a crash or fatal error asks "Open a GitHub issue with this error?" and a failed setup prints the link: a prefilled issue (your user name, home folder and nickname removed) that only your own Submit sends. Checked on Windows; the Linux question (zenity/kdialog) not run yet |
 | macOS (Apple Silicon) | builds, component tests pass; not played with the game (no dump on the dev Mac) |
 | Known issues | first entry to some boards stalls for a few seconds; occasional small lag spikes; full parties and board events still to test (see the playtest log in the port notes) |
 

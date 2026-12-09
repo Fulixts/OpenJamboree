@@ -3,6 +3,10 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Reporting problems: when the game stops with an error it asks "Open a GitHub issue with this error?", and a failed
+  setup ends with a link. It opens a GitHub issue already filled with your version, system, the error and the last
+  log lines (your user name, home folder and nickname removed) and the log's folder, so you can drag the log in.
+  Nothing is sent until you press Submit on GitHub. Bug 62.
 - Freeze after alt-tabbing to another window: if the game produces no new image and no GPU work for 6 s, the
   runtime now breaks the stuck worker cycle itself instead of hanging until you close it. If it freezes again,
   leave it open a minute and send SuperMarioPartyJamboree.log. Bug 58.
