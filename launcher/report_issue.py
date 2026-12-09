@@ -1,4 +1,4 @@
-# OpenJamboree - "report this problem as a GitHub issue" (bug 61).
+# OpenJamboree - "report this problem as a GitHub issue" (bug 62).
 # Builds a prefilled https://github.com/Fulixts/OpenJamboree/issues/new link from a log (the game's .log or
 # games/setup.log): the version/OS/CPU/GPU header, the error line and the last log lines, with the player's home
 # folder, user name, online nickname and anything shaped like a key removed. Nothing is sent from here and there is

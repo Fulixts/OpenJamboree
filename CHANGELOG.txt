@@ -6,13 +6,18 @@ docs/JAMBOREE_PORT.md under the bug number.
 - Reporting problems: when the game stops with an error it asks "Open a GitHub issue with this error?", and a failed
   setup ends with a link. It opens a GitHub issue already filled with your version, system, the error and the last
   log lines (your user name, home folder and nickname removed) and the log's folder, so you can drag the log in.
-  Nothing is sent until you press Submit on GitHub. Bug 61.
+  Nothing is sent until you press Submit on GitHub. Bug 62.
 - Freeze after alt-tabbing to another window: if the game produces no new image and no GPU work for 6 s, the
   runtime now breaks the stuck worker cycle itself instead of hanging until you close it. If it freezes again,
   leave it open a minute and send SuperMarioPartyJamboree.log. Bug 58.
 - Esc menu > Graphics > Smoothness > Frame generation: Off, up to 60, or 120 (double) — generated in-between images
   from your own Lossless.dll make the motion smoother; the game still runs at its normal 60 and generation pauses in
   online play, so nothing desyncs. Turning it off now works right away. Bug 57.
+- Laptops with an NVIDIA or AMD graphics card: the game asks for that card instead of running on the slow integrated
+  one. Bug 59.
+- Dynamic resolution no longer goes up while the game runs slowly. Bug 60.
+- AMD cards on Windows: shader compiles and drawing take turns inside the driver, as on Intel, so the game no longer
+  hangs at the title screen filling memory (driver_exclusive=0 in the .ini turns it off). Bug 61.
 - Online (online_host=auto): a friend's game left open in the plaza no longer blocks the host election forever; after
   about a minute idle it stops counting and your game hosts or joins. Until this fix is in your build, close games
   nobody is playing. Bug 56.

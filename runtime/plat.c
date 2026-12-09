@@ -49,7 +49,7 @@ void logf_(int lvl, const char* fmt, ...){
 extern char** environ;
 #endif
 
-/* bug 61: launcher/report_issue.py turns this run's .log into a prefilled GitHub issue link (user name, home folder
+/* bug 62: launcher/report_issue.py turns this run's .log into a prefilled GitHub issue link (user name, home folder
    and nickname scrubbed). open=1: it opens the browser and the log's folder; 0: it only prints the link (tests) */
 static void report_issue(int open){
   static const char* const up[]={"../",""};   /* a release keeps the game in games/, a source checkout next to launcher/ */

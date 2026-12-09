@@ -9,7 +9,7 @@
 # Prints "progress <0..1> <text>" lines for the launcher. Exit 0 = the game is ready. On a failure the reason comes
 # just before the issue link below (the launcher shows the last 10 lines). Everything printed, its tools' output included, also goes
 # to games/setup.log, the launcher's logs folder, so a player's report of a failed setup carries it (bug 55).
-# A failure ends with a prefilled GitHub issue link built from that log, scrubbed (report_issue.py, bug 61).
+# A failure ends with a prefilled GitHub issue link built from that log, scrubbed (report_issue.py, bug 62).
 import argparse, datetime, hashlib, json, os, platform, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the release folder ({install})
