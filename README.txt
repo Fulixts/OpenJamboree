@@ -173,6 +173,12 @@ notice) that the recompiler and every recompiled game show when they start.
   If something goes wrong: send MyGame.log (next to the exe); the session before
   it is MyGame.prev.log. The F5 trace
   goes to the captures\ folder. performance.txt summarizes slow frames.
+  When the game stops with an error it asks "Open a GitHub issue with this
+  error?". Yes opens your browser on a prefilled report (your user name, home
+  folder and online nickname removed) and the log's folder: drag the .log into
+  the report and press Submit. Nothing is sent before you press Submit, and you
+  need a GitHub account. A failed setup ends with the same link instead
+  (games\setup.log).
 
 --------------------------------------------------------------------------------
 Thanks

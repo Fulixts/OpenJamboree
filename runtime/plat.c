@@ -43,14 +43,67 @@ void logf_(int lvl, const char* fmt, ...){
   pm_unlock(&g_logm);
 }
 
+#ifndef _WIN32
+#include <spawn.h>
+#include <sys/wait.h>
+extern char** environ;
+#endif
+
+/* bug 61: launcher/report_issue.py turns this run's .log into a prefilled GitHub issue link (user name, home folder
+   and nickname scrubbed). open=1: it opens the browser and the log's folder; 0: it only prints the link (tests) */
+static void report_issue(int open){
+  static const char* const up[]={"../",""};   /* a release keeps the game in games/, a source checkout next to launcher/ */
+  char sc[1300], lp[1300], py[1300]="python3"; int found=0;
+  for(int i=0;i<2 && !found;i++){ FILE* f;
+    snprintf(sc,sizeof sc,"%s%slauncher/report_issue.py",g_exedir,up[i]); found= (f=fopen(sc,"rb"))!=NULL; if(f) fclose(f);
+#if defined(_WIN32)
+    snprintf(py,sizeof py,"%s%spython/python.exe",g_exedir,up[i]); if(found){ if((f=fopen(py,"rb"))) fclose(f); else found=0; }
+#endif
+  }
+  if(!found){ logf_(0,"report: launcher/report_issue.py (or its Python) is missing, no GitHub issue link\n"); return; }
+  snprintf(lp,sizeof lp,"%s%s.log",g_exedir,g_exename[0]? g_exename : "switchrecomp");
+  const char* mode= open? "--open" : "--print";
+  logf_(0,"report: building the GitHub issue link (%s)\n",mode);
+#if defined(_WIN32)
+  char cmd[4200]; snprintf(cmd,sizeof cmd,"\"%s\" -I \"%s\" --log \"%s\" %s",py,sc,lp,mode);
+  STARTUPINFOA si; PROCESS_INFORMATION pi; memset(&si,0,sizeof si); si.cb=sizeof si;
+  si.dwFlags=STARTF_USESTDHANDLES; si.hStdInput=GetStdHandle(STD_INPUT_HANDLE); si.hStdOutput=GetStdHandle(STD_OUTPUT_HANDLE); si.hStdError=GetStdHandle(STD_ERROR_HANDLE);   /* --print reaches our stdout */
+  if(CreateProcessA(NULL,cmd,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi)){ WaitForSingleObject(pi.hProcess,30000); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+  else logf_(0,"report: could not start %s\n",py);
+#else
+  char* av[]={py,"-I",sc,"--log",lp,(char*)mode,NULL}; pid_t pid; int st;
+  if(!posix_spawnp(&pid,py,NULL,NULL,av,environ)) waitpid(pid,&st,0); else logf_(0,"report: could not start python3\n");
+#endif
+}
+
+/* the error as a Yes/No question: 1 = the player wants the GitHub issue */
+static int fatal_ask(const char* text){
+#if defined(_WIN32)
+  return MessageBoxA(NULL,text,"SwitchRecomp",MB_YESNO|MB_ICONERROR|MB_TOPMOST)==IDYES;
+#else
+  if(!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) return 0;
+  char* z[]={"zenity","--question","--no-markup","--no-wrap","--title=SwitchRecomp","--text",(char*)text,NULL};
+  char* k[]={"kdialog","--title","SwitchRecomp","--yesno",(char*)text,NULL};
+  pid_t pid; int st;
+  if(posix_spawnp(&pid,z[0],NULL,NULL,z,environ) && posix_spawnp(&pid,k[0],NULL,NULL,k,environ)) return 0;
+  return waitpid(pid,&st,0)==pid && WIFEXITED(st) && WEXITSTATUS(st)==0;
+#endif
+}
+
 void fatal(const char* fmt, ...){
   char buf[4096]; va_list ap; va_start(ap,fmt); vsnprintf(buf,sizeof buf,fmt,ap); va_end(ap);
   logf_(0,"FATAL: %s\n",buf);
+  const char* ri=getenv("SWR_REPORT_ISSUE"); const char* bg=getenv("SWR_BACKGROUND");
+  if(ri && !strcmp(ri,"print")) report_issue(0);   /* tests: the link goes to stdout, no dialog */
+  else if(bg && *bg=='1'){   /* automated runs keep the plain error box (Windows), no question */
 #if defined(_WIN32)
-  { extern void win_fatal_box(const char*); win_fatal_box(buf); }
-#else
-  { char m[4400]; snprintf(m,sizeof m,"%s\n\nDetails are in %s.log",buf,g_exename); plat_message(m,1,1); }
+    extern void win_fatal_box(const char*); win_fatal_box(buf);
 #endif
+  } else {
+    char m[4600]; snprintf(m,sizeof m,"%s\n\nDetails are in %s.log.\n\nOpen a GitHub issue with this error? Your browser "
+      "opens a prefilled report (your user name and nickname removed) and the log's folder, to drag the .log in. Nothing "
+      "is sent until you press Submit there.",buf,g_exename);
+    if(fatal_ask(m)) report_issue(1); }
   fflush(NULL);
   _exit(1);
 }
@@ -683,9 +736,6 @@ static void sighandler(int sig, siginfo_t* si, void* uc_){
 
 /* errors as a desktop dialog: zenity (GNOME and most desktops) or kdialog (KDE, steam deck).
    without either the text only goes to the log. wait=0 leaves the dialog open while the game runs */
-#include <spawn.h>
-#include <sys/wait.h>
-extern char** environ;
 
 static void reap(void* p){ int st; waitpid((pid_t)(size_t)p,&st,0); }
 

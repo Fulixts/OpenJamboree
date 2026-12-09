@@ -37,6 +37,8 @@ jobs:
         run: python tools/ci/test_trim_intro.py
       - name: Shader seed parser on a made-up BNSH
         run: python tools/shader_seed.py --selftest
+      - name: GitHub issue link (scrubbing, length cap)
+        run: python launcher/report_issue.py --selftest
       - name: LAN adapter detection (ZeroTier, Hamachi, Radmin, Tailscale, WireGuard)
         run: gcc -Wall -Iruntime tools/ci/test_lan_kind.c -o /tmp/test_lan_kind && /tmp/test_lan_kind
       - name: No game files or keys tracked

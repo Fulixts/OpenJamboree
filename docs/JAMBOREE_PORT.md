@@ -13,6 +13,7 @@ Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
+| Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link; posting needs the player's own Submit (bug 61). Checked on Windows in background runs; not yet clicked through or run on Linux |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
 | Freeze after alt-tabbing from fullscreen | **recovery added** (bug 58), owner check M19: after 6 s with no image and no GPU submits, the mutex heal also hands over mutexes whose owner is blocked in a wait, breaking the stuck nn::async worker cycle from the 2026-12-08 logs |
@@ -1116,8 +1117,32 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   at 60 FPS and exits clean, with no repairs logged (the heal never arms while frames flow). The freeze
   is not reproducible on demand: owner check M19.
 
+### Bug 61: player reports reached us without a usable log or error (feature: GitHub issue link)
+
+- **Evidence**: Recomp Launcher hub reports arrive with no log or a wrong one (bug 55), and a crash's box only said
+  "See the .log", so most players never sent it.
+- **Change**: `launcher/report_issue.py` builds a prefilled
+  `https://github.com/Fulixts/OpenJamboree/issues/new?labels=bug&title=...&body=...` link from a log: the header lines
+  (runtime/setup version, OS, CPU, GPU, disk), the error (`FATAL:` line or the setup's failure) and the last 60 lines,
+  dropping the oldest lines until the link fits 7,000 characters (GitHub refuses about 8 KB). Before encoding it
+  replaces `C:\Users\<name>`, `/home/<name>`, `/Users/<name>` and `/root`, the user name as a whole word anywhere,
+  the `nickname=` from the `.ini` next to the log (not the default `Player`), and any run of 32+ hex digits
+  (`prod.keys` values) with placeholders. There is no token and no API call: the player's browser opens the form and
+  only their Submit posts it, with their own GitHub login. The body asks them to drag the full log in; the log's
+  folder opens next to the page.
+  - Setup (`prepare.py`): a failure prints the link as its last lines (the launcher shows the last 10). Run by hand
+    from a console, it asks `[y/N]` before opening the browser.
+  - Game (`plat.c` `fatal()`, where the crash handler's "The game crashed..." also ends): the error box becomes a
+    Yes/No question (Windows `MessageBox`; Linux `zenity --question` or `kdialog --yesno`, nothing without them or
+    without a display). Yes runs the helper with `--open` (the release's `python/python.exe` on Windows, `python3`
+    elsewhere) and waits up to 30 s before exiting. Background test runs (`SWR_BACKGROUND=1`) keep the plain box.
+- **Checked**: see the playtest log (section 7), and `report_issue.py --selftest` in CI (scrubbing, length cap).
+
 ## 3. Features added
 
+- GitHub issue link on errors, 2026-12-08 (bug 61): a crash or fatal error asks "Open a GitHub issue with this
+  error?" and a failed setup prints the link; the report is prefilled from the log, scrubbed of the user name, home
+  folder, nickname and key-like hex, and only the player's own Submit sends it.
 - Frame generation in the Esc menu, 2026-12-08 (bug 57): Graphics > Smoothness > Frame generation (`lsfg=`,
   `lsfg_target=`, `lsfg_multiplier=`) — Off, Up to 60 (fills dips to 60 like the console's rate), or 120 (x2, smoother
   motion) with the player's own Lossless.dll. The game itself still updates at 60 a second at any of these; generation
@@ -1206,6 +1231,7 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
 
 | Env var | Effect |
 | --- | --- |
+| `SWR_REPORT_ISSUE=print` | a fatal error skips its dialog and prints the GitHub issue link `launcher/report_issue.py` builds from the log (tests of bug 61) |
 | `SWR_PRECOMPILE_EXIT=1` | quits once every saved shader input and pack program is compiled, logging how long it took (fills the shader cache ahead of play; bug 52) |
 | `SWR_CS_READBACK=persistent` / `=call` | how compute results are read back: persistently mapped buffers (default outside NVIDIA, bug 42) or a driver call |
 | `SWR_GL_READBACK=map` / `=get` | other GPU buffer readbacks: `glMapBufferRange` (default outside NVIDIA) or `glGetBufferSubData` |
@@ -1330,6 +1356,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-08 | GitHub issue link, scratch `games/` of this branch (runtime and game code built from it), background | Failed setup (`prepare.py` with a missing `prod.keys` under the home folder): the last lines are the reason and a 1,224-character link titled `Setup failed: The prod.keys file is missing: C:\Users\<user>/...`. Forced crash (`SWR_CRASH_TEST=driver`, `SWR_REPORT_ISSUE=print`): crash handler, `FATAL: The game crashed inside the graphics driver (nvoglv64.dll)`, then a 5,191-character link with the runtime, system, OpenGL lines and the last 48 log lines; neither link holds the Windows user name or the test nickname. An older code DLL's `fatal()` gave a correct link too | works (bug 61); the Yes/No box and the browser opening not clicked here, Linux dialogs not run |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, fullscreen | Twice in one evening: another window put in front of the game for a while; on returning, the image was frozen and the music stuttered, and only closing the window got out. The session log shows FPS decaying 70 -> 30 over ~2.5 min, then frame 211248 stuck at 0.0 FPS (GPU idle) for over 10 min; its thread dump has the nn::async workers in the cycle of bug 58 | recovery added (bug 58); owner check M19 |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, online alone over ZeroTier (the friend's game left open from the previous session) | Entering Online never connected: `no host found on the network (online_host=auto)`, the npln DNS answer `-` on every retry. Adapter, firewall and id token all fine. A UDP 47450 sniff showed the friend's idle game helloing undecided every 2 s | bug 56 (the election is blocked by the idle game); fix built, owner check M17 |
 | 2026-12-08 | Recomp Launcher review: v0.4.0 on an RX 9070 XT (driver 32.0.32029.2010, Ryzen AI Z2 Extreme) closed with an access violation after 8 s. Another: Linux hybrid laptop (Radeon 780M + RTX 4050, NVIDIA 615.71.09), smooth on the Radeon, slow and stuck on the first loading screen on the NVIDIA | AMD: bug 54 (the same crash as upstream issue #32). Linux NVIDIA offload: no log yet, next step 24 |
@@ -1488,6 +1515,9 @@ mutex repairs and whether play resumed (owner check M19).
     and its own notes still list bring-up gaps (Raceway entry pauses, briefly black assets). Revisit when upstream
     merges it; take it then as a whole, on top of whatever `main` has by then, and verify on all three platforms
     before it can replace any OpenGL path.
+34. Bug 61: once a release has the issue link, check the first reports it brings (scrubbing held, log dragged in) and
+    whether the Recomp Launcher's 10-line view shows the long link whole; if it is cut, also write it to a file in
+    `games/`. Not checked yet: the Linux zenity/kdialog question on a real desktop, and a real Yes click end to end.
 
 ## 9. Board coverage
 

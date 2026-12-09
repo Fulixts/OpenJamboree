@@ -6,9 +6,10 @@
 #   python launcher/prepare.py --keys prod.keys --base base.nsp --update update.nsp [--data <folder for the unpacked dump>]
 #
 # Windows and Linux. The Recomp Launcher runs it with --data={data}; by hand, --data defaults to ./data.
-# Prints "progress <0..1> <text>" lines for the launcher. Exit 0 = the game is ready. On a failure the reason is the
-# last line printed (the launcher shows the last 10 lines). Everything printed, its tools' output included, also goes
+# Prints "progress <0..1> <text>" lines for the launcher. Exit 0 = the game is ready. On a failure the reason comes
+# just before the issue link below (the launcher shows the last 10 lines). Everything printed, its tools' output included, also goes
 # to games/setup.log, the launcher's logs folder, so a player's report of a failed setup carries it (bug 55).
+# A failure ends with a prefilled GitHub issue link built from that log, scrubbed (report_issue.py, bug 61).
 import argparse, datetime, hashlib, json, os, platform, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the release folder ({install})
@@ -28,7 +29,13 @@ def progress(f, text):
     print('progress %.2f %s' % (f, text), flush=True)
 
 
+LOG = None   # games/setup.log once start_log ran
+LAST_ERROR = ''
+
+
 def fail(msg):
+    global LAST_ERROR
+    LAST_ERROR = msg
     print(msg, flush=True)
     raise SystemExit(1)
 
@@ -47,7 +54,9 @@ def start_log():
     for s in (sys.stdout, sys.stderr):   # a tool's odd character must not stop the setup on a cp1252 console
         try: s.reconfigure(errors='replace')
         except AttributeError: pass
-    log = open(os.path.join(games, 'setup.log'), 'w', encoding='utf-8', errors='replace')
+    global LOG
+    LOG = os.path.join(games, 'setup.log')
+    log = open(LOG, 'w', encoding='utf-8', errors='replace')
     sys.stdout, sys.stderr = Tee(sys.stdout, log), Tee(sys.stderr, log)
     print('OpenJamboree setup %s, %s, %s, Python %s' % (datetime.datetime.now().isoformat(' ', 'seconds'),
           platform.platform(), platform.machine(), platform.python_version()), flush=True)
@@ -262,8 +271,28 @@ def main():
     progress(1.0, 'Ready')
 
 
+def offer_issue():
+    """a failed setup: the GitHub issue link as the last lines (the launcher shows them); by hand, y/N opens it"""
+    if not LOG: return
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import report_issue
+        sys.stdout.flush()
+        url = report_issue.report(LOG, 'Setup failed: ' + LAST_ERROR if LAST_ERROR else None)
+        print('To report this, open this link (a prefilled GitHub issue; nothing is sent until you press Submit) and '
+              'drag games/setup.log into it:\n' + url, flush=True)
+        if sys.stdin and sys.stdin.isatty() and input('Open it in your browser now? [y/N] ').strip().lower() in ('y', 'yes'):
+            report_issue.open_report(url, LOG)
+    except EOFError: print(flush=True)   # stdin looked like a console but had nothing (Git Bash)
+    except Exception as e: print('no issue link: %s' % e, flush=True)
+
+
 if __name__ == '__main__':
     try: main()
-    except SystemExit: raise
-    except BaseException:   # a Python error: its traceback goes to setup.log too, last line kept for the launcher
-        import traceback; traceback.print_exc(); sys.stdout.flush(); sys.stderr.flush(); raise SystemExit(1)
+    except SystemExit as e:
+        if e.code: offer_issue()
+        raise
+    except BaseException as e:   # a Python error: its traceback goes to setup.log too, last line kept for the launcher
+        import traceback; traceback.print_exc(); sys.stdout.flush(); sys.stderr.flush()
+        LAST_ERROR = LAST_ERROR or '%s: %s' % (type(e).__name__, e)
+        offer_issue(); raise SystemExit(1)
