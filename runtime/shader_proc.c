@@ -20,6 +20,12 @@ int shp_main(void);
 #endif
 #include <windows.h>
 #include <wchar.h>
+#include "shader_helper_result.h"
+#ifdef SWR_SHADER_HELPER_TEST_DEADLINE_MS
+#define SHP_REPLY_MS ((DWORD)SWR_SHADER_HELPER_TEST_DEADLINE_MS)
+#else
+#define SHP_REPLY_MS 20000u
+#endif
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -44,7 +50,7 @@ typedef void (WINAPI *F_GI)(unsigned,int*);
 typedef HGLRC (WINAPI *F_CCA)(HDC,HGLRC,const int*);
 
 /* a crash in the driver ends the helper right away, no error box. the game sees the pipe close */
-static LONG WINAPI shp_die(EXCEPTION_POINTERS* e){ (void)e; TerminateProcess(GetCurrentProcess(),0xC0DE); return EXCEPTION_EXECUTE_HANDLER; }
+static LONG WINAPI shp_die(EXCEPTION_POINTERS* e){ (void)e; TerminateProcess(GetCurrentProcess(),SHP_EXCEPTION_EXIT); return EXCEPTION_EXECUTE_HANDLER; }
 
 static void* glp(const char* n){ void* p=(void*)wglGetProcAddress(n);
   if(!p || p==(void*)1 || p==(void*)2 || p==(void*)3 || p==(void*)-1){ static HMODULE gl; if(!gl) gl=LoadLibraryA("opengl32.dll"); p=(void*)GetProcAddress(gl,n); }
@@ -127,15 +133,26 @@ static void shp_kill(ShpSlot* s){
   if(s->rd) CloseHandle(s->rd);
   s->proc=s->wr=s->rd=NULL; }
 
-/* 1 when n bytes came, 0 when the helper died or took longer than ms */
+/* Keep broken transport distinct from a live child exceeding the wait. */
 static int shp_read(ShpSlot* s, void* p, u32 n, DWORD ms){
   u8* b=p; DWORD t0=GetTickCount(); int spin=0;
   while(n){
-    DWORD av=0; if(!PeekNamedPipe(s->rd,NULL,0,NULL,&av,NULL)) return 0;   /* broken pipe: it's gone */
-    if(av){ DWORD got=0; if(!ReadFile(s->rd,b,av<n? av : n,&got,NULL) || !got) return 0; b+=got; n-=got; spin=0; continue; }
-    if(GetTickCount()-t0>ms) return 0;
+    DWORD av=0; if(!PeekNamedPipe(s->rd,NULL,0,NULL,&av,NULL)) return SHP_READ_BROKEN;
+    if(av){ DWORD got=0; if(!ReadFile(s->rd,b,av<n? av : n,&got,NULL) || !got) return SHP_READ_BROKEN; b+=got; n-=got; spin=0; continue; }
+    if(GetTickCount()-t0>ms) return SHP_READ_TIMEOUT;
     if(++spin<200) SwitchToThread(); else Sleep(1); }
-  return 1; }
+  return SHP_READ_OK; }
+
+/* Once the helper received a request, query it BEFORE teardown. Our TerminateProcess in
+   shp_kill is not evidence of a driver exception. Give closing stdout a short exit grace. */
+static int shp_io_failure(ShpSlot* s, int read_status, int awaiting_reply){
+  DWORD code=0;
+  int exited=s->proc && WaitForSingleObject(s->proc,read_status==SHP_READ_BROKEN? 35 : 0)==WAIT_OBJECT_0
+             && GetExitCodeProcess(s->proc,&code);
+  int result=shp_failure_result(read_status,exited,code);
+  /* After a valid response header, a body transfer fault doesn't establish a compile crash. */
+  if(!awaiting_reply && result==SHP_EXCEPTION) result=SHP_UNEXPECTED_EXIT;
+  shp_kill(s); return result; }
 
 static int shp_spawn(ShpSlot* s){
   SECURITY_ATTRIBUTES sa={sizeof sa,NULL,TRUE};
@@ -163,25 +180,27 @@ static int shp_spawn(ShpSlot* s){
   CloseHandle(pi.hThread);
   s->proc=pi.hProcess; s->wr=in_w; s->rd=out_r;
   u32 hd[3]; char id[512];
-  if(!shp_read(s,hd,12,20000) || hd[0]!=SHP_MAGIC || hd[2]>=sizeof id || !shp_read(s,id,hd[2],5000)){ shp_kill(s); return -2; }
+  if(shp_read(s,hd,12,20000)!=SHP_READ_OK || hd[0]!=SHP_MAGIC || hd[2]>=sizeof id || shp_read(s,id,hd[2],5000)!=SHP_READ_OK){ shp_kill(s); return -2; }
   id[hd[2]]=0;
   if(!hd[1] || strcmp(id,g_id)){ shp_kill(s); return -3; }   /* no binaries, or another GPU (laptops with two) */
   __atomic_add_fetch(&g_spawned,1,__ATOMIC_RELAXED);
   return 0; }
 
-/* 1 ok (bin/fmt/len set, free bin), 0 the shader doesn't compile (log set), -1 the helper crashed or hung on it,
-   -2 no helper available */
+/* Result codes are in shader_helper_result.h. Only SHP_EXCEPTION establishes a job-time helper exception. */
 int shp_compile(int slot, int sep, unsigned stype, const char* vs, const char* fs, unsigned* fmt, void** bin, unsigned* len, char* log, int logn){
   if(slot<0 || slot>=SHP_SLOTS) return -2;
   ShpSlot* s=&g_slot[slot]; *bin=NULL;
   if(!s->proc){ int r=shp_spawn(s); if(r<0) return -2; }
   u32 l1=(u32)strlen(vs), l2= fs? (u32)strlen(fs) : 0;
   u32 rq[5]={SHP_MAGIC,(u32)sep,stype,l1,l2};
-  if(!wr_all(s->wr,rq,20) || !wr_all(s->wr,vs,l1) || (l2 && !wr_all(s->wr,fs,l2))){ shp_kill(s); return -1; }
-  u32 rp[3];
-  if(!shp_read(s,rp,12,20000) || rp[2]>(64u<<20)){ shp_kill(s); return -1; }   /* SMO's biggest take ~1 s on intel, 20 s is a hang */
-  u8* d=malloc(rp[2]+1); if(!d){ shp_kill(s); return -1; }
-  if(rp[2] && !shp_read(s,d,rp[2],10000)){ free(d); shp_kill(s); return -1; }
+  if(!wr_all(s->wr,rq,20) || !wr_all(s->wr,vs,l1) || (l2 && !wr_all(s->wr,fs,l2))){
+    shp_kill(s); return SHP_TRANSPORT; /* we cannot attribute an incompletely sent request */
+  }
+  u32 rp[3]; int reply=shp_read(s,rp,12,SHP_REPLY_MS);
+  if(reply!=SHP_READ_OK) return shp_io_failure(s,reply,1);
+  if(rp[0]>1 || rp[2]>(64u<<20) || (rp[0] && (!rp[1] || !rp[2]))){ shp_kill(s); return SHP_TRANSPORT; }
+  u8* d=malloc(rp[2]+1); if(!d){ shp_kill(s); return SHP_NO_MEMORY; }
+  if(rp[2] && (reply=shp_read(s,d,rp[2],10000))!=SHP_READ_OK){ free(d); return shp_io_failure(s,reply,0); }
   if(rp[0]==1){ *fmt=rp[1]; *len=rp[2]; *bin=d; return 1; }
   d[rp[2]]=0; if(logn>0) snprintf(log,logn,"%s",(char*)d); free(d); return 0; }
 

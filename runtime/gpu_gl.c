@@ -1438,13 +1438,13 @@ static void bad_keys_load(void){ if(g_nbad>=0) return; g_nbad=0; PDir d; if(plat
     unsigned long long k=0;
     if(sscanf(d.name+off,"%llx",&k)==1 && k) g_bad_keys[g_nbad++]=k;
   }
-  plat_dir_close(&d); if(g_nbad) LOG("shaders: %d shader(s) crashed the video driver before and will be skipped (shader_cache/crash_*.txt)\n",g_nbad); }
+  plat_dir_close(&d); if(g_nbad) LOG("shaders: %d shader(s) have earlier driver/helper fault markers and will be skipped (shader_cache/crash_*.txt)\n",g_nbad); }
 
 static int bad_key(u64 k){ for(int i=0;i<g_nbad;i++) if(g_bad_keys[i]==k) return 1; return 0; }
 
-static void crash_file(const char* prefix, u64 k, const char* a, const char* b){
+static void crash_file(const char* prefix, u64 k, const char* a, const char* b, const char* evidence){
   plat_mkdir("shader_cache"); char p[200]; snprintf(p,sizeof p,"shader_cache/%s%016llx.txt",prefix,(unsigned long long)k);
-  FILE* f=fopen(p,"w"); if(f){ fprintf(f,"// this program crashed the video driver. delete this file to try it again\n");
+  FILE* f=fopen(p,"w"); if(f){ fputs(evidence,f);
     if(a) fputs(a,f); if(b){ fputs("\n// ----\n",f); fputs(b,f); } fclose(f); } }
 
 void gpu_crash_note(void){ CmpGuard* g=(CmpGuard*)plat_guard_get(); u64 k= g? g->key : 0; if(!k) return;
@@ -1452,7 +1452,7 @@ void gpu_crash_note(void){ CmpGuard* g=(CmpGuard*)plat_guard_get(); u64 k= g? g-
      shaders are fine */
   static volatile int nsaved; if(__atomic_add_fetch(&nsaved,1,__ATOMIC_RELAXED)>1){ logf_(0,"  the video driver crashed again on %016llx (not saved, the driver was already broken)\n",(unsigned long long)k); return; }
   logf_(0,"  the video driver crashed while compiling/linking shader program %016llx; it will be skipped from now on\n",(unsigned long long)k);
-  crash_file(g_shp_large? "crash_" : bad_prefix(),k,g->vs,g->fs); }
+  crash_file(g_shp_large? "crash_" : bad_prefix(),k,g->vs,g->fs,"// this program crashed the video driver. delete this file to try it again\n"); }
 
 /* ---- the helper process (shader_proc.c) */
 int shp_compile(int slot, int sep, unsigned stype, const char* vs, const char* fs, unsigned* fmt, void** bin, unsigned* len, char* log, int logn);
@@ -1473,23 +1473,38 @@ static char* glsl_relax(const char* s, int lv){
   if(lv>=2){ b=str_repl(a,"out gl_PerVertex { vec4 gl_Position; float gl_PointSize; float gl_ClipDistance[8]; };\n","out float gl_ClipDistance[8];\n"); free(a); a=b; }
   return a; }
 
+#include "shader_helper_result.h"
+static ShpDeferred g_shp_deferred;
+
 /* compiles j in the helper: as it is, and the simpler versions if the driver crashes on it.
    1 ok (the binary is in bin), 2 failed or skipped (j->log says why), 0 no helper: compile it here */
 static int shp_job(WJob* j, int slot, u32* fmt, void** bin, u32* len){
-  const char* a=j->vs; const char* b= j->sep? NULL : j->fs; int r=-1, crashed=0, broken=0;
-  for(int t=0;t<3 && r==-1;t++){
+  const char* a=j->vs; const char* b= j->sep? NULL : j->fs; int r=SHP_EXCEPTION, exceptions=0, broken=0;
+  for(int t=0;t<3 && r==SHP_EXCEPTION;t++){
     char* ra= t? glsl_relax(a,t) : NULL; char* rb= t && b? glsl_relax(b,t) : NULL;
     r=shp_compile(slot,j->sep,j->stype,ra? ra : a,rb? rb : b,fmt,bin,len,j->log,sizeof j->log);
     free(ra); free(rb);
-    if(r==-1){ crashed=1; int nc=__atomic_add_fetch(&g_shp_crash,1,__ATOMIC_RELAXED);
-      LOG("shaders: the video driver crashed on %016llx in the helper process (the game is fine)%s\n",(unsigned long long)j->key,t<2? ", trying a simpler version of it" : "");
+    if(r==SHP_EXCEPTION){ ++exceptions; int nc=__atomic_add_fetch(&g_shp_crash,1,__ATOMIC_RELAXED);
+      LOG("shaders: the isolated shader helper faulted compiling %016llx (the game is fine)%s\n",(unsigned long long)j->key,t<2? ", trying a simpler version of it" : "");
       if(nc>=6 && !g_shp_ok){ g_shp_on=0; broken=1; LOG("shaders: the helper process crashes on every shader, compiling in the game instead\n");
         /* then those weren't the shaders' fault */
         for(int i=0;i<g_shp_nsaved && i<8;i++){ char p[200]; snprintf(p,sizeof p,"shader_cache/crashp_%016llx.txt",(unsigned long long)g_shp_saved[i]); remove(p); }
         break; } }
-    else if(r==1 && t) LOG("shaders: %016llx compiled without %s, the driver only crashed on the full version\n",(unsigned long long)j->key,t==1? "precise/invariant" : "precise/invariant and the gl_PerVertex block"); }
+    else if(r==1 && t) LOG("shaders: %016llx compiled without %s after the full version faulted in the helper\n",(unsigned long long)j->key,t==1? "precise/invariant" : "precise/invariant and the gl_PerVertex block"); }
   if(broken) return 0;
-  if(r<0 && crashed){ crash_file("crashp_",j->key,j->vs,j->sep? NULL : j->fs); { int i=__atomic_fetch_add(&g_shp_nsaved,1,__ATOMIC_RELAXED); if(i<8) g_shp_saved[i]=j->key; } snprintf(j->log,sizeof j->log,"skipped: the video driver crashes on every version of it (in the helper process, the game kept going)"); return 2; }
+  /* A deadline, pipe/protocol failure or an unconfirmed exit is not a driver crash. Skip
+     this job rather than rerunning it in the game's own context; leave later launches free
+     to try again. A transient error after one true exception is not three true exceptions. */
+  const char* transient=shp_transient_reason(r);
+  if(transient || (exceptions && r<0 && r!=SHP_EXCEPTION)){
+    if(!transient) transient="the helper became unavailable during the retry";
+    shp_deferred(&g_shp_deferred,j->key,1);
+    snprintf(j->log,sizeof j->log,"%s; skipped this job without permanently blocking the shader",transient);
+    static volatile int messages;
+    if(__atomic_add_fetch(&messages,1,__ATOMIC_RELAXED)<=8) LOG("shaders: %s on %016llx; no crash marker written\n",transient,(unsigned long long)j->key);
+    return 2;
+  }
+  if(shp_permanent_fault(r,exceptions)){ crash_file("crashp_",j->key,j->vs,j->sep? NULL : j->fs,"// the isolated shader helper faulted on all three versions of this program\n"); { int i=__atomic_fetch_add(&g_shp_nsaved,1,__ATOMIC_RELAXED); if(i<8) g_shp_saved[i]=j->key; } snprintf(j->log,sizeof j->log,"skipped: the isolated helper faulted on all three versions; the game kept going"); return 2; }
   if(r<0){ if(g_shp_on){ g_shp_on=0; LOG("shaders: the helper process stopped working, compiling in the game instead\n"); } return 0; }
   if(r==0) return 2;
   __atomic_add_fetch(&g_shp_ok,1,__ATOMIC_RELAXED);
@@ -1552,7 +1567,14 @@ static void shader_worker(void* arg){
         if(cmp_log) LOG("cmp: done %016llx (binary) ok=1 %.1f ms\n",(unsigned long long)j->key,dt/1e6);
         j->prog=p; __atomic_store_n(&j->state,1,__ATOMIC_RELEASE); continue; }
       while(glGetError()!=GL_NO_ERROR){} }
-    if(bad_key(j->key)){ plat_guard_enter(NULL); if(lk){ lk=0; glq_drv_unlock(); } snprintf(j->log,sizeof j->log,"skipped: it crashed the video driver in an earlier run"); j->prog=0; __atomic_store_n(&j->state,2,__ATOMIC_RELEASE); continue; }
+    if(bad_key(j->key)){ plat_guard_enter(NULL); if(lk){ lk=0; glq_drv_unlock(); } snprintf(j->log,sizeof j->log,"skipped: this program has an earlier driver/helper fault marker"); j->prog=0; __atomic_store_n(&j->state,2,__ATOMIC_RELEASE); continue; }
+#ifdef _WIN32
+    if(shp_deferred(&g_shp_deferred,j->key,0)){
+      plat_guard_enter(NULL); if(lk){ lk=0; glq_drv_unlock(); }
+      snprintf(j->log,sizeof j->log,"deferred: an earlier helper attempt did not finish in this session");
+      j->prog=0; __atomic_store_n(&j->state,2,__ATOMIC_RELEASE); continue;
+    }
+#endif
     if(g_shp_on && (!g_shp_large || j->use_helper)){
       /* Compile in the helper and load its binary here. Release the driver lock while compiling. */
       plat_guard_enter(NULL); if(lk){ lk=0; glq_drv_unlock(); }
