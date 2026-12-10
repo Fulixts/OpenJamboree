@@ -7,12 +7,12 @@
 # Add --precompile-shaders (or set SWR_SETUP_PRECOMPILE_SHADERS=1) to warm the local driver during setup.
 # After installation, "python launcher/prepare.py --precompile-shaders" retries just this optional step.
 #
-# Windows and Linux. The Recomp Launcher runs it with --data={data}; by hand, --data defaults to ./data.
+# Windows, Linux and Apple Silicon macOS. The launcher passes --data={data}; by hand it defaults to ./data.
 # Prints "progress <0..1> <text>" lines for the launcher. Exit 0 = the game is ready. On a failure the reason comes
 # just before the issue link below (the launcher shows the last 10 lines). Everything printed, its tools' output included, also goes
 # to games/setup.log, the launcher's logs folder, so a player's report of a failed setup carries it (bug 55).
 # A failure ends with a prefilled GitHub issue link built from that log, scrubbed (report_issue.py, bug 62).
-import argparse, datetime, hashlib, json, mmap, os, platform, re, shutil, subprocess, sys, tempfile
+import argparse, datetime, hashlib, json, mmap, os, platform, re, shutil, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the release folder ({install})
 GAME = 'SuperMarioPartyJamboree'
@@ -234,11 +234,64 @@ def seed_inputs(games, data=None, *, install_deps=False):
         print('shader seed skipped: %s' % e, flush=True)
 
 
+def macos_precompile_image(image):
+    """Read the thin arm64 executable made by switchrecomp; never run an image to identify it.
+
+    The CLI's switch and printed marker live in __TEXT,__cstring. Ignore tags in debug data, signatures,
+    overlays or a different slice/platform. Offsets/layouts below are from mach-o/loader.h.
+    """
+    if len(image) < 32: return False
+    magic, cpu, subtype, kind, count, size = struct.unpack_from('<6I', image)
+    if (magic, cpu, subtype, kind) != (0xfeedfacf, 0x0100000c, 0, 2): return False  # arm64 MH_EXECUTE
+    at, end = 32, 32 + size
+    if end > len(image) or size > 1 << 20 or count > size // 8: return False
+    mac, entry, text, strings = False, None, None, None
+    for _ in range(count):
+        if at + 8 > end: return False
+        cmd, n = struct.unpack_from('<2I', image, at)
+        if n < 8 or n % 8 or at + n > end: return False
+        if cmd == 0x32:  # LC_BUILD_VERSION
+            if n < 24 or mac: return False
+            platform_id, _, _, tools = struct.unpack_from('<4I', image, at + 8)
+            if platform_id != 1 or n != 24 + 8 * tools: return False  # PLATFORM_MACOS
+            mac = True
+        elif cmd == 0x80000028:  # LC_MAIN (entry_point_command)
+            if n != 24 or entry is not None: return False
+            entry, = struct.unpack_from('<Q', image, at + 8)
+        elif cmd == 0x19:  # LC_SEGMENT_64, then nsects instances of section_64
+            if n < 72: return False
+            name, vm, _, off, length, _, prot, sections, _ = struct.unpack_from('<16s4Q4I', image, at + 8)
+            if n != 72 + 80 * sections or off + length > len(image): return False
+            if name == b'__TEXT'.ljust(16, b'\0'):
+                if off != 0 or not prot & 4: return False
+                for s in range(at + 72, at + n, 80):
+                    sect, seg, addr, length_s, offset = struct.unpack_from('<16s16s2QI', image, s)
+                    if seg != name or offset < end or offset + length_s > length or addr != vm + offset: return False
+                    flags, = struct.unpack_from('<I', image, s + 64)
+                    if sect == b'__text'.ljust(16, b'\0') and flags & 0x80000000:
+                        if text is not None: return False
+                        text = (offset, offset + length_s)
+                    elif sect == b'__cstring'.ljust(16, b'\0') and flags & 0xff == 2:  # S_CSTRING_LITERALS
+                        if strings is not None: return False
+                        strings = (offset, offset + length_s)
+        at += n
+    if at != end or not mac or not text or not strings or entry is None or not text[0] <= entry < text[1]:
+        return False
+    start, stop = strings
+    def has_literal(string):
+        marker = string + b'\0'
+        return ((stop - start >= len(marker) and image[start:start + len(marker)] == marker) or
+                image.find(b'\0' + marker, start, stop) >= 0)
+    return has_literal(PRECOMPILE_PROTOCOL) and has_literal(b'--precompile-shaders')
+
+
 def supports_precompile(exe):
     """Old runtimes ignore unknown flags and start playing. Never execute one to probe it."""
     with open(exe, 'rb') as f:
         if os.fstat(f.fileno()).st_size < 64: return False
         with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            if sys.platform == 'darwin':
+                return platform.machine() == 'arm64' and macos_precompile_image(image)
             if os.name == 'nt':
                 pe = int.from_bytes(image[60:64], 'little')
                 if image[:2] != b'MZ' or image[pe:pe+4] != b'PE\0\0': return False

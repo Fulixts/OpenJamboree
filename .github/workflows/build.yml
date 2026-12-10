@@ -165,10 +165,11 @@ jobs:
       - name: Package (Recomp Launcher tar.xz)
         run: |
           bash launcher/make_release_macos.sh "${{ needs.version.outputs.v }}"
-      - name: The package's setup step finds its NSP extractor
+      - name: Installed arm64 shader helper and packaged NSP extractor (no game or GPU)
         run: |
-          mkdir -p /tmp/pkg && tar -C /tmp/pkg -xJf dist/*.tar.xz && cd /tmp/pkg
-          python3 -c "import sys; sys.path.insert(0, 'launcher'); import prepare; p = prepare.nsp_extract_path(); assert p, 'the package has no NSP extractor where launcher/prepare.py looks'; print(p)"
+          pkg="$(mktemp -d)"
+          tar -C "$pkg" -xJf dist/*.tar.xz
+          python3 tools/ci/test_macos_prepare.py bin/runtime_macos_sdl --package "$pkg"
       - uses: actions/upload-artifact@v4
         with:
           name: macos

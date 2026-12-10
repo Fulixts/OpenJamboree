@@ -63,6 +63,12 @@ clang -std=gnu17 -w -fno-strict-aliasing -Iruntime tools/ci/test_mac_pages.c run
 cc -O1 -I runtime -I runtime/khronos tools/ci/test_gl_provider.c runtime/gl_load.c $(pkg-config --cflags --libs sdl3) -o test_gl_provider && ./test_gl_provider
 ```
 
+After a macOS launcher or packaging change, unpack the release into a fresh disposable folder and run
+`python3 tools/ci/test_macos_prepare.py bin/runtime_macos_sdl --package <folder>`. The macOS CI job uses
+the real helper at the manifest's game path, requires `skipped/no_gl_context` through `prepare.sh`, and runs
+the package's extractor with no arguments (usage, exit 2). No dump, display, or gameplay is involved. For
+static recognition checks on another OS, pass a macOS CI runtime and `--headers-only` instead.
+
 Any OS, after a change to `runtime/lan_kind.h` or the adapter pick in `runtime/lan.c` (also in CI's check job):
 
 ```sh
