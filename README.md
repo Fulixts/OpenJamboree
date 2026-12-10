@@ -5,7 +5,9 @@
 >
 > - **Recomp Launcher support** ([`recomplauncher.json`](recomplauncher.json)): pick your base game `.nsp`, the 2.3.0
 >   update `.nsp` and your `prod.keys`, and the launcher's Easy Setup unpacks, checks and builds the game
->   ([`launcher/prepare.py`](launcher/prepare.py), [`tools/nsp_extract`](tools/nsp_extract)).
+>   ([`launcher/prepare.py`](launcher/prepare.py), [`tools/nsp_extract`](tools/nsp_extract)). At 45% it analyzes
+>   the game, then reports generated chunks, compiled files and linking. For Windows hybrid laptops, the game
+>   requests the high-performance GPU; the runtime log's OpenGL line identifies the GPU actually used.
 > - **In-game menu on Esc** (Share + Options / View + Menu on a pad): picture quality (TV 1080p / handheld 720p,
 >   internal resolution up to 400%), dynamic resolution, shadows, 60 FPS lock, V-Sync, language (Português do Brasil
 >   included), fullscreen, quit ([`runtime/menu.cpp`](runtime/menu.cpp), Dear ImGui).

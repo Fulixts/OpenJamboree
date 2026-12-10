@@ -3,6 +3,10 @@
 Every runtime change goes through these checks before it reaches users. They run in order. A level that fails stops
 the release until it is fixed or explained. Report the results with the template at the end.
 
+For the December player-report fixes, run `python tools/ci/test_prepare_progress.py` and build/run
+`gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o test_render_budget`. The former exercises
+real subprocess output and errors; the latter checks frame-rate admission and shader-queue pacing without game assets.
+
 | Level | What | Who runs it | Time |
 | --- | --- | --- | --- |
 | 0 | The four runtimes and the tool build, packages are complete | developer | 5 min |

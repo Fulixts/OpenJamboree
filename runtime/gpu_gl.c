@@ -35,6 +35,7 @@ extern u32 g_submit_epoch;
 static u64 st_compiling, st_cb_skip, st_cb_bytes, st_vb_hashed, st_vb_up, st_tex_up; static u64 st_noshader, st_shfail, st_noprog, st_nort, st_drawn, st_clears, st_pres_rt, st_pres_cpu, st_shaders;
 extern int g_opt_res;
 #include "render_scale.h"
+#include "shader_budget.h"
 static float g_draw_scale=1.0f;
 static void rs_update(void);
 static float g_scale=1.0f;       /* internal res scale, 0.25..4 */
@@ -4204,7 +4205,7 @@ static int sh_cb_replay(u32 idx, u32 off, u32* out){
 /* translate saved inputs for up to budget_ns on the GPU thread (the translator uses its globals) */
 static void inputs_step(u64 budget_ns){
   u64 t0=plat_ns();
-  while(g_in_i<g_in_n && plat_ns()-t0<budget_ns){
+  while(g_in_i<g_in_n && wq_n-wq_i<64 && plat_ns()-t0<budget_ns){
     InRec* r=&g_in[g_in_i++];
     u8* code=calloc(1,0x10000); memcpy(code,r->code,r->len);
     Sh t; memset(&t,0,sizeof t); t.stage=(int)r->stage;
@@ -4255,13 +4256,19 @@ static WJob* wlo[16]; static int wlo_n;
 static void warm_step(void){
   /* 2 ms a frame, and only while few translations wait for a compiler: the shader seed from the dump holds ~13,000
      inputs, and their GLSL all queued at once would take several hundred MB */
-  if(g_in_n && g_worker==1 && wq_n-wq_i<64) inputs_step(2000000);
+  static u64 slice_t, slice_f;
+  static int pce=-1; if(pce<0) pce=getenv("SWR_PRECOMPILE_EXIT")!=NULL;
+  if(g_in_n && g_worker==1 && wq_n-wq_i<64){
+    u64 now=plat_ns();
+    if(pce || swr_warm_slice_due(now-slice_t,g_frame!=slice_f)){
+      slice_t=now; slice_f=g_frame; inputs_step(2000000);
+    }
+  }
   if(g_worker==1){   /* compile thread available: give it a few low priority jobs at a time */
     for(int j=0;j<wlo_n;){ if(__atomic_load_n(&wlo[j]->state,__ATOMIC_ACQUIRE)){ free(wlo[j]->own_vs); free(wlo[j]->own_fs); free(wlo[j]); wlo[j]=wlo[--wlo_n]; wq_done++;
         if(wq_done==wq_n && !g_in_n) LOG("shaders: precompiled pack (%u programs)\n",wq_n); } else j++; }
     /* SWR_PRECOMPILE_EXIT=1: quit once every saved input and pack program is compiled (fills the cache ahead of play) */
-    { static int pce=-1; if(pce<0) pce=getenv("SWR_PRECOMPILE_EXIT")!=NULL;
-      if(pce && !g_in_n && wq_i==wq_n && !wlo_n){ extern u64 g_t0_ns(void); LOG("shaders: precompile finished after %.0f s (%u programs), exiting\n",(plat_ns()-g_t0_ns())/1e9,wq_n);
+    { if(pce && !g_in_n && wq_i==wq_n && !wlo_n){ extern u64 g_t0_ns(void); LOG("shaders: precompile finished after %.0f s (%u programs), exiting\n",(plat_ns()-g_t0_ns())/1e9,wq_n);
         while(g_aw_head) plat_sleep_ns(10000000); plat_sleep_ns(300000000);   /* the writer may still hold the last one */
         fflush(NULL); _Exit(0); } }
     while(wlo_n<8 && wq_i<wq_n){ PackEnt* e=&wq[wq_i]; WJob* j=calloc(1,sizeof *j); j->own_vs=e->vs; j->own_fs=e->fs; j->vs=e->vs; j->fs=e->fs; j->key=e->key; j->keep=0; j->sep=e->sep; j->stype= e->sep? shader_gl_type((int)e->stage) : GL_VERTEX_SHADER;
@@ -4379,12 +4386,12 @@ static void res_dyn_step(void){
   { static int tst=-1; if(tst<0) tst=getenv("SWR_RES_TEST")!=NULL; if(tst){ rt_rescale(g_scale>0.95f? 0.7f : 1.0f); return; } }   /* test: flip the scale back and forth */
   { /* compiling shaders / loading: those hitches aren't gpu load, don't drop res */
     static u64 last_new; u32 pend=sh_pending();
-    if(pend>0 || st_sh_new!=last_new){ last_new=st_sh_new; rd_hold=2; return; } }
+    if(pend>0 || st_sh_new!=last_new){ last_new=st_sh_new; rd_hold=2; rd_up=0; return; } }
   if(rd_hold>0){ rd_hold--; return; }
   float mx= g_res_settled>0? g_res_settled : g_opt_resf, mn=g_opt_resmin; if(mn>mx) mn=mx;
   /* gpu bound if the GPU thread spends its time in swap, or busy without using cpu */
   int gpu_bound= swapw>0.20 || (busy>0.90 && cpu<0.55*busy);
-  int headroom= fps>=28.5 && swapw<0.04 && busy<0.65;   /* not at a low frame rate: there the time goes elsewhere (driver, iGPU), bug 60 */
+  int headroom=swr_res_can_raise(fps,swapw,busy);
   if(fps<28.5 && gpu_bound && g_scale>mn+0.01f){ float ns=g_scale-0.1f; if(ns<mn) ns=mn; rt_rescale(ns); rd_hold=2; rd_up=0; rd_lastdown=now; }
   else if(headroom && g_scale<mx-0.01f && now-rd_lastdown>20000000000ull){ if(++rd_up>=4){ float ns=g_scale+0.1f; if(ns>mx) ns=mx; rt_rescale(ns); rd_hold=3; rd_up=0; } }
   else rd_up=0; }

@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-08. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -1175,6 +1175,32 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
     elsewhere) and waits up to 30 s before exiting. Background test runs (`SWR_BACKGROUND=1`) keep the plain box.
 - **Checked**: see the playtest log (section 7), and `report_issue.py --selftest` in CI (scrubbing, length cap).
 
+### Bug 63: repeated shader warm-up slices on the render submission thread (bounded)
+
+The playtest reports describe cold-scene shader hitches across multiple GPUs. The seed introduced in bug 52 is useful, but the nominal 2 ms translation slice ran on
+*every GPU queue iteration*, even multiple times without a new frame. Now it is admitted at most once per
+fresh frame and at most 60 times a second, with one slice every 100 ms if frames stop. The 64-entry source
+backlog cap is checked inside the slice too. Offline precompilation is not paced. Pending/new shaders also
+reset the dynamic-resolution upshift streak, so precompile-era samples cannot immediately trigger a reallocation.
+A single translation/driver compile can take longer than its budget. No claim that all hitches or black textures are fixed.
+
+### Bug 64: installation can look stuck at 45% during recompilation
+
+The 45% installation report attached a changelog, not the installer's output (see bug 55). At 45% the launcher analyzes
+and generates game code, compiles hundreds of files, and links. It now labels analysis, counts generated chunks
+across 45-50%, counts compiled files up to 90%, and announces linking at 92%. It never invents progress for
+a hung tool. Nonzero exit status and the setup log/issue workflow are preserved. This addresses missing progress,
+not proof of the original install failure. The extractor error also had no usable tool log.
+
+**Triage of the other feedback:** Windows hybrid GPU selection and the low-FPS resolution guard were
+already addressed in bugs 59-60; check the actual OpenGL adapter, not the laptop's spec sheet. The AMD
+startup stall with both GL and compilation blocked is tracked in bug 61; its hardware fix is unconfirmed.
+A separate driver exception has the second-start diagnostics in bug 54. A character-selection crash did
+not include a crashing session; Linux aspect/texture issues lack the affected scene or screenshot.
+The Linux hybrid log covers the working adapter, not the stalled one. Intermittent board stutter needs
+a scene and timestamp even if a session's median FPS is good. Online host/join already exists in the
+launcher (same LAN/VPN). Game update 2.4.0 remains a separate port request, not an installer fix.
+
 ## 3. Features added
 
 - GitHub issue link on errors, 2026-12-08 (bug 62): a crash or fatal error asks "Open a GitHub issue with this
@@ -1471,6 +1497,8 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 | M19 | Alt-tab freeze (bug 58) | Put another window in front of the fullscreen game for a while, then come back, a few times. If it ever freezes again instead of resuming, leave it open a minute and send `SuperMarioPartyJamboree.log` (look for `mutex ... repaired (frozen owner)`) | pending |
 
 ## 8. Next steps
+Retest cold-scene pacing on the reporting GPUs, the 45% installation with a fresh authorized dump, and the
+AMD title-screen hang with the bug 61 build. A failed character-selection session needs its own log (bugs 63-64).
 Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session produces a matching stall log.
 Bug 58's alt-tab freeze has a recovery but no confirmed cure yet: if it recurs, read the log for `frozen owner`
 mutex repairs and whether play resumed (owner check M19).

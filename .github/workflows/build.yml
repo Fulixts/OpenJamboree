@@ -35,6 +35,10 @@ jobs:
           python -c "import json,jsonschema; jsonschema.Draft7Validator(json.load(open('/tmp/schema.json'))).validate(json.load(open('recomplauncher.json'))); print('ok')"
       - name: Intro trimmer on a synthetic movie
         run: python tools/ci/test_trim_intro.py
+      - name: Launcher compilation progress
+        run: python tools/ci/test_prepare_progress.py
+      - name: Dynamic resolution and shader warm-up budgets
+        run: gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o /tmp/test_render_budget && /tmp/test_render_budget
       - name: Shader seed parser on a made-up BNSH
         run: python tools/shader_seed.py --selftest
       - name: GitHub issue link (scrubbing, length cap)

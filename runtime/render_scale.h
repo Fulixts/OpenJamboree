@@ -11,4 +11,9 @@ static inline float swr_rt_scale(unsigned w, unsigned h, float scene_scale){
 static inline unsigned swr_scaled_dim(unsigned v, float scale){
   unsigned n=(unsigned)(v*scale+0.5f); return n? n : 1;
 }
+/* Low worker occupancy is not spare GPU capacity if the game is barely presenting frames.
+   Use the existing 28.5 fps policy (bug 60), including 30 fps modes. */
+static inline int swr_res_can_raise(double fps, double swap_wait, double worker_busy){
+  return fps >= 28.5 && swap_wait < 0.04 && worker_busy < 0.65;
+}
 #endif

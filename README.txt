@@ -10,7 +10,13 @@ OPENJAMBOREE: HOW TO START (read this first)
 
   Easy way: the Recomp Launcher (https://recomplauncher.com). It installs this
   release, asks for those three files, builds the game (20 to 40 minutes the
-  first time) and starts it.
+  first time) and starts it. After 45%, the launcher counts generated chunks and compiled files;
+  linking starts at 92%. For a real error, keep games\setup.log.
+
+  On Windows laptops, the game requests the high-performance GPU. If it is still
+  slow, check the OpenGL line in the game log. If it names your integrated GPU,
+  set Windows Settings > System > Display > Graphics to High performance for
+  games\SuperMarioPartyJamboree.exe (not the launcher) and restart the game.
 
   By hand (Windows), in a terminal opened in this folder:
      python\python.exe launcher\prepare.py --keys prod.keys --base <base game>.nsp --update <update 2.3.0>.nsp

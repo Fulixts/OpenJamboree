@@ -10,7 +10,7 @@
 # just before the issue link below (the launcher shows the last 10 lines). Everything printed, its tools' output included, also goes
 # to games/setup.log, the launcher's logs folder, so a player's report of a failed setup carries it (bug 55).
 # A failure ends with a prefilled GitHub issue link built from that log, scrubbed (report_issue.py, bug 62).
-import argparse, datetime, hashlib, json, os, platform, shutil, subprocess, sys
+import argparse, datetime, hashlib, json, os, platform, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the release folder ({install})
 GAME = 'SuperMarioPartyJamboree'
@@ -66,15 +66,39 @@ def start_log():
     except OSError: pass
 
 
-def run_logged(args):
+def compile_progress(line):
+    """Map real compiler milestones to the setup phase; ignore unrelated tool output."""
+    msg = line.strip()
+    if msg == 'Analyzing the code...':
+        progress(0.45, 'Analyzing game code')
+        return
+    m = re.fullmatch(r'C generated: (\d+)/(\d+) chunks \(\d+s\)', msg)
+    if m:
+        done, total = map(int, m.groups())
+        if 0 <= done <= total and total:
+            progress(0.45 + 0.05 * done / total, 'Generating game code: %d/%d chunks' % (done, total))
+        return
+    m = re.fullmatch(r'compiled (\d+)/(\d+) \(\d+s\)', msg)
+    if m:
+        done, total = map(int, m.groups())
+        if 0 <= done <= total and total:
+            progress(0.50 + 0.40 * done / total, 'Compiling game code: %d/%d files' % (done, total))
+    elif re.fullmatch(r'Linking .+ \.\.\.', line.strip()):
+        progress(0.92, 'Linking compiled game code')
+
+
+def run_logged(args, on_line=None):
     """run a tool with its output passed through line by line (so it reaches setup.log too); returns its exit code"""
-    p = subprocess.Popen(args, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', bufsize=1)
-    for line in p.stdout: sys.stdout.write(line); sys.stdout.flush()
-    return p.wait()
+    with subprocess.Popen(args, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors='replace', bufsize=1) as p:
+        for line in p.stdout:
+            sys.stdout.write(line); sys.stdout.flush()
+            if on_line: on_line(line)
+        return p.wait()
 
 
-def run(args, what):
-    r = run_logged(args)
+def run(args, what, on_line=None):
+    r = run_logged(args, on_line)
     if r: fail('%s failed (exit %d). The lines above say why.' % (what, r))
 
 
@@ -238,7 +262,7 @@ def main():
     progress(0.45, 'Recompiling the game code (10 to 30 minutes the first time)')
     os.makedirs(games, exist_ok=True)
     run([PY, '-u', os.path.join(HERE, 'switchrecomp.py'), dump, '--link', '-o', GAME, '--outdir', games] + cc,
-        'Recompiling the game')
+        'Recompiling the game', compile_progress)
     for f in built:
         if not os.path.isfile(f): fail('The build left no %s.' % os.path.basename(f))
 
