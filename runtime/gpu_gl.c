@@ -5,6 +5,7 @@
    pushbuffers, we run them and signal the syncpoints. textures, buffers and shaders get translated once and cached */
 #include "gpu.h"
 #include "render_condition.h"
+#include "compute_readback.h"
 #include <time.h>
 #include <math.h>
 #include "glfn.h"
@@ -4744,13 +4745,23 @@ static const u8* g_cs_stage_map;   /* g_cs_stage's persistent mapping, NULL = re
    glGetBufferSubData (1.0.3) and glMapBufferRange (1.0.4) on the first read of a staging buffer the GPU had copied
    compute results into. Outside NVIDIA the staging buffers are now mapped once when they are made (glBufferStorage,
    persistent and coherent) and read with a plain memcpy after their fence has signaled: no driver call on the read.
-   SWR_CS_READBACK=persistent or =call picks one on any card */
+   Native Windows desktop RTX 3060 can also avoid the driver-call stall (see compute_readback.h).
+   SWR_CS_READBACK=persistent or =call picks one on any card with the required entry points */
 static int g_cs_pmap=-1; static PFNGLBUFFERSTORAGEPROC p_cs_bs; static PFNGLMAPBUFFERRANGEPROC p_cs_map;
 static int cs_pmap_on(void){
   if(g_cs_pmap<0){ const char* e=getenv("SWR_CS_READBACK"); const char* v=(const char*)glGetString(GL_VENDOR);
     p_cs_bs=(PFNGLBUFFERSTORAGEPROC)backend_gl_proc("glBufferStorage"); p_cs_map=(PFNGLMAPBUFFERRANGEPROC)backend_gl_proc("glMapBufferRange");
-    g_cs_pmap= e? !strcmp(e,"persistent") : !(v && strstr(v,"NVIDIA"));
-    if(g_cs_pmap && (!p_cs_bs || !p_cs_map || !p_fs || !p_cws || !p_ds)) g_cs_pmap=0;
+    int native_windows=0; GLint major=0, minor=0; const char* renderer=NULL;
+#ifdef _WIN32
+    if(!e && v && !strcmp(v,"NVIDIA Corporation")){
+      HMODULE nt=GetModuleHandleA("ntdll.dll");
+      native_windows=nt && !GetProcAddress(nt,"wine_get_version");
+      if(native_windows){ renderer=(const char*)glGetString(GL_RENDERER);
+        glGetIntegerv(GL_MAJOR_VERSION,&major); glGetIntegerv(GL_MINOR_VERSION,&minor); }
+    }
+#endif
+    g_cs_pmap=swr_compute_persistent(e,native_windows,v,renderer,major,minor,
+                                     p_cs_bs && p_cs_map && p_fs && p_cws && p_ds);
     LOG("gpu: compute results are read back %s%s\n",g_cs_pmap? "from persistently mapped buffers" : "by a driver call",e? " (SWR_CS_READBACK)" : ""); }
   return g_cs_pmap; }
 
@@ -4939,6 +4950,8 @@ static int cs_gpu_src(u64 a, u64 n, GLuint* buf, u32* off){
     if(a<pe && pa<a+n){ if(a>=pa && a+n<=pe && g_cs_fl.buf){ *buf=g_cs_fl.buf; *off=g_cs_fl.p[i].off+(u32)(a-pa); return 1; } return 0; } }
   return 0; }
 
+#include "compute_staging.inc"
+
 /* a buffer the GPU wrote (compute or a draw) goes into the staging buffer to be read back: the data, then its write
    bits (wmb at word wbase, 0 = no bits: the whole range goes back) */
 static void cs_stage_push(GLuint src, u32 size, u64 addr, GLuint wmb, u32 wbase){
@@ -4949,12 +4962,7 @@ static void cs_stage_push(GLuint src, u32 size, u64 addr, GLuint wmb, u32 wbase)
     cs_flush_pending(); u32 nc=g_cs_stage_cap? g_cs_stage_cap*2 : (1u<<20); while(nc<dsz+mb) nc*=2;
     /* a new buffer each time: a persistently mapped one has fixed storage, and what it held was just read back */
     if(g_cs_stage) glDeleteBuffers(1,&g_cs_stage); g_cs_stage_map=NULL;
-    glGenBuffers(1,&g_cs_stage); glBindBuffer(GL_COPY_WRITE_BUFFER,g_cs_stage);
-    if(cs_pmap_on()){ const GLbitfield fl=GL_MAP_READ_BIT|GL_MAP_PERSISTENT_BIT|GL_MAP_COHERENT_BIT;
-      p_cs_bs(GL_COPY_WRITE_BUFFER,nc,NULL,fl); g_cs_stage_map=(const u8*)p_cs_map(GL_COPY_WRITE_BUFFER,0,nc,fl);
-      if(!g_cs_stage_map){ LOG("gpu: mapping the compute staging buffer failed (%x), reading back by a driver call\n",glGetError()); g_cs_pmap=0;
-        glDeleteBuffers(1,&g_cs_stage); glGenBuffers(1,&g_cs_stage); glBindBuffer(GL_COPY_WRITE_BUFFER,g_cs_stage); } }
-    if(!g_cs_stage_map) glBufferData(GL_COPY_WRITE_BUFFER,nc,NULL,GL_DYNAMIC_READ);
+    g_cs_stage_map=cs_alloc_staging(&g_cs_stage,nc);
     g_cs_stage_cap=nc; }
   glBindBuffer(GL_COPY_READ_BUFFER,src); glBindBuffer(GL_COPY_WRITE_BUFFER,g_cs_stage);
   glCopyBufferSubData(GL_COPY_READ_BUFFER,GL_COPY_WRITE_BUFFER,0,g_cs_stage_used,size);
