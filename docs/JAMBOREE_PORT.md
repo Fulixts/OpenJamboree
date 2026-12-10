@@ -625,6 +625,12 @@ can vary; the held player's turn supplies the controlled comparison. Native 60 F
 not established. Lowering resolution alone from 100% to 75%/50% in six same-camera intervals
 yielded 51.62/52.04/51.80 FPS, so no resolution default was changed.
 
+In separate real Lumber Tumble rounds with three CPU players, the active Windows minigame measured
+59.90 FPS (p95 18.17; p99 19.26 ms) before and 59.97 FPS (18.44; 20.25 ms) with automatic selection.
+These different rounds do not establish a guaranteed 60 FPS floor or a minigame speedup. The
+three bots, player movement and bridge were checked in live gameplay. On first practice entry the
+bridge still appeared black briefly; warming those shaders is a separate issue.
+
 ### Bug 43: text drawn with letters missing (open)
 
 - **Evidence**: the owner's screenshot of 2026-12-06 (online party, Recomp Launcher build): "alface est    isuali  ando
