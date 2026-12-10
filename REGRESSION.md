@@ -11,6 +11,12 @@ Run `python tools/ci/test_prepare_dump.py` for install recovery (bug 66). A stil
 library must not be rebuilt just to recover data. Extraction, validation and relinking failures must not
 mark the release ready. The tests use invented local files and stub the extractor/build tools.
 
+For shader seed extraction or recovery changes (bug 52), run `python tools/ci/test_shader_seed_repair.py`
+with Python 3.14 for the built-in zstd decoder. The suite uses invented local archives and installed-game
+fixtures. It checks that valid extended effect controls are included, out-of-bounds or truncated data do
+not produce records, and the seed-repair paths preserve existing inputs. Windows, Linux and macOS CI run
+this check without a game dump or a GPU.
+
 | Level | What | Who runs it | Time |
 | --- | --- | --- | --- |
 | 0 | The four runtimes and the tool build, packages are complete | developer | 5 min |
