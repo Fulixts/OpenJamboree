@@ -11,4 +11,17 @@ static inline float swr_rt_scale(unsigned w, unsigned h, float scene_scale){
 static inline unsigned swr_scaled_dim(unsigned v, float scale){
   unsigned n=(unsigned)(v*scale+0.5f); return n? n : 1;
 }
+/* glCopyImageSubData takes origins and extents, not allocation dimensions.
+   Round both edges separately; zero is a legal origin and a subpixel interval may be empty. */
+static inline unsigned swr_scaled_copy_axis(unsigned s, unsigned sl, unsigned d, unsigned dl,
+                                           unsigned n, float scale, unsigned* so, unsigned* ds){
+  if(s>=sl || d>=dl || !n) return 0;
+  if(n>sl-s) n=sl-s;
+  if(n>dl-d) n=dl-d;
+  *so=(unsigned)(s*scale+0.5f); *ds=(unsigned)(d*scale+0.5f);
+  unsigned se=(s+n==sl)? swr_scaled_dim(sl,scale) : (unsigned)((s+n)*scale+0.5f);
+  unsigned de=(d+n==dl)? swr_scaled_dim(dl,scale) : (unsigned)((d+n)*scale+0.5f);
+  if(se<=*so || de<=*ds) return 0;
+  return (se-*so<de-*ds)? se-*so : de-*ds;
+}
 #endif

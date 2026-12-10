@@ -2140,11 +2140,12 @@ int r3d_blit_gl(Surf2Dg* s, Surf2Dg* d, int dx, int dy, int dw, int dh, double s
     Tex* dt=rt_texture(d->addr,d->width,d->height,st->fkey&0xFFFF,tile,1); if(!dt || dt==st || !dt->f.depth || dt->f.ifmt!=st->f.ifmt) return 0;
     int x0=(int)sx, y0=(int)sy, w=dw, h=dh;
     if(x0<0 || y0<0 || dx<0 || dy<0) return 0;
-    if(x0+w>(int)st->w) w=(int)st->w-x0; if(y0+h>(int)st->h) h=(int)st->h-y0;
-    if(dx+w>(int)dt->w) w=(int)dt->w-dx; if(dy+h>(int)dt->h) h=(int)dt->h-dy;
-    if(w<=0 || h<=0) return 0;
-    if(TS(st)!=TS(dt)) return 0;
-    p_cis(st->id,GL_TEXTURE_2D,0,(GLint)TD(st,x0),(GLint)TD(st,y0),0,dt->id,GL_TEXTURE_2D,0,(GLint)TD(dt,dx),(GLint)TD(dt,dy),0,(GLsizei)TD(st,w),(GLsizei)TD(st,h),1);
+    if(w<=0 || h<=0 || TS(st)!=TS(dt)) return 0;
+    u32 ox=0,oy=0,tx=0,ty=0;
+    u32 cw=swr_scaled_copy_axis((u32)x0,st->w,(u32)dx,dt->w,(u32)w,TS(st),&ox,&tx);
+    u32 ch=swr_scaled_copy_axis((u32)y0,st->h,(u32)dy,dt->h,(u32)h,TS(st),&oy,&ty);
+    if(!cw || !ch) return 1;
+    p_cis(st->id,GL_TEXTURE_2D,0,(GLint)ox,(GLint)oy,0,dt->id,GL_TEXTURE_2D,0,(GLint)tx,(GLint)ty,0,(GLsizei)cw,(GLsizei)ch,1);
     dt->last_used=g_frame; dt->wgen++; dt->gpu_written=1;
     static int said; if(!said){ said=1; LOG("gpu: depth buffer %llx copied to %llx on the GPU (2D engine copy of a depth RT)\n",(unsigned long long)st->gva,(unsigned long long)d->addr); }
     return 1; }
