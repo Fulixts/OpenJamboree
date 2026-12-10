@@ -793,7 +793,21 @@ static void log_header(void){
 int swr_main(int argc, char** argv){
   split_path(argv[0]);
   char ini[1400];
-  snprintf(ini,sizeof ini,"%s%s.ini",g_exedir,g_exename); ini_open(ini);
+  snprintf(ini,sizeof ini,"%s%s.ini",g_exedir,g_exename);
+  if(argc>1 && !strcmp(argv[1],"--precompile-shaders")){
+    /* Run before ini_open (which rewrites the ini), crash recovery, dump loading or guest boot. */
+    extern __thread FILE* g_log_redirect;
+    extern int gpu_seed_prepare(const char** reason, unsigned* compiled, unsigned* cached);
+    extern int g_edenvk_want, gpu_nvn_wanted(void);
+    const char* reason="unsupported_renderer"; unsigned compiled=0,cached=0;
+    puts("SWR_PRECOMPILE_PROTOCOL_1"); fflush(stdout);
+    g_log_redirect=stderr; ini_load(ini);
+    int rc=(g_edenvk_want || gpu_nvn_wanted())? 2 : gpu_seed_prepare(&reason,&compiled,&cached);
+    printf("SWR_PRECOMPILE status=%s reason=%s compiled=%u cached=%u\n",
+           rc==0? "ready" : rc==2? "skipped" : "partial",reason,compiled,cached);
+    fflush(stdout); return rc;
+  }
+  ini_open(ini);
   for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-v")) g_verbose=2; else if(!strncmp(argv[i],"--",2) && strchr(argv[i],'=')){ char k[256]; snprintf(k,sizeof k,"%s",argv[i]+2); char* e=strchr(k,'='); if(!e) continue; *e=0; backend_ini(k,e+1); if(!strcmp(k,"docked")) g_opt_docked=atoi(e+1); if(!strcmp(k,"fps_limit")){ g_opt_fps=atoi(e+1); if(g_opt_fps!=30 && g_opt_fps<60 && g_opt_fps!=0) g_opt_fps=60; } } }
   { extern int plat_identity_early(void); plat_identity_early(); }   /* before anything can land in the game's address range */
   snprintf(g_datadir,sizeof g_datadir,"%s%s_data/",g_exedir,g_exename);

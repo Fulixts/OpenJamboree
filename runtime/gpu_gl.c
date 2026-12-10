@@ -4207,21 +4207,26 @@ static int sh_cb_replay(u32 idx, u32 off, u32* out){
   for(u32 i=0;i<r->nreads;i++) if(r->reads[i].idx==idx && r->reads[i].off==off){ if(r->reads[i].ok) *out=r->reads[i].val; return (int)r->reads[i].ok; }
   return 0; }
 
+/* Both loading-time and gameplay compilation must emit byte-identical source/cache keys. */
+static char* input_glsl(Sh* t, const InRec* r, const u8* code){
+  t->stage=(int)r->stage;
+  if(t->stage==ST_FS){ t->si.tex_int_mask=r->ai; t->si.tex_sint_mask=r->as; t->si.rt_int_mask=r->rtm; t->si.rt_sint_mask=r->rts; }
+  else { t->si.attr_int_mask=r->ai; t->si.attr_sint_mask=r->as; }
+  if(t->stage==ST_GS) t->si.gs_input_vertices=r->gsv;
+  int ob=g_sh_bind; g_sh_bind= t->stage==ST_VS? 0 : t->stage==ST_GS? 3 : 4;
+  g_in_cur=r; g_shader_cb_read=sh_cb_replay;
+  char* src=shader_to_glsl(code,0x10000,t->stage,&t->si);
+  g_shader_cb_read=sh_cb_read; g_in_cur=NULL; g_sh_bind=ob;
+  return sh_post(src,t->stage,(int)r->gs_bound);
+}
+
 /* translate saved inputs for up to budget_ns on the GPU thread (the translator uses its globals) */
 static void inputs_step(u64 budget_ns){
   u64 t0=plat_ns();
   while(g_in_i<g_in_n && wq_n-wq_i<64 && plat_ns()-t0<budget_ns){
-    InRec* r=&g_in[g_in_i++];
-    u8* code=calloc(1,0x10000); memcpy(code,r->code,r->len);
-    Sh t; memset(&t,0,sizeof t); t.stage=(int)r->stage;
-    if(t.stage==ST_FS){ t.si.tex_int_mask=r->ai; t.si.tex_sint_mask=r->as; t.si.rt_int_mask=r->rtm; t.si.rt_sint_mask=r->rts; }
-    else { t.si.attr_int_mask=r->ai; t.si.attr_sint_mask=r->as; }
-    if(t.stage==ST_GS) t.si.gs_input_vertices=r->gsv;
-    int ob=g_sh_bind; g_sh_bind= t.stage==ST_VS? 0 : t.stage==ST_GS? 3 : 4;
-    g_in_cur=r; g_shader_cb_read=sh_cb_replay;
-    char* src=shader_to_glsl(code,0x10000,t.stage,&t.si);
-    g_shader_cb_read=sh_cb_read; g_in_cur=NULL; g_sh_bind=ob; free(code);
-    src=sh_post(src,t.stage,(int)r->gs_bound);
+    u8* code=calloc(1,0x10000); if(!code) return;
+    InRec* r=&g_in[g_in_i++]; memcpy(code,r->code,r->len);
+    Sh t={0}; char* src=input_glsl(&t,r,code); free(code);
     free(r->code); free(r->reads); r->code=NULL; r->reads=NULL;
     if(!src) continue;
     t.src=src; u64 key=sh_key(&t);
@@ -4502,14 +4507,33 @@ static void gps_thread(void* arg){ (void)arg; u64 last=plat_ns();
     plat_sleep_ns(1000000);
     if(plat_ns()-last>=10000000000ull){ last=plat_ns(); gps_write(); } } }
 
+static void shader_caps_version(void){
+  GLint mj=4,mn=3; glGetIntegerv(GL_MAJOR_VERSION,&mj); glGetIntegerv(GL_MINOR_VERSION,&mn);
+  g_glsl_version=(mj>4 || (mj==4 && mn>=4))? 440 : 430;
+}
+static int shader_caps_layer(const char* e){
+  if(!strcmp(e,"GL_ARB_shader_viewport_layer_array")) return 1;
+  if(!strcmp(e,"GL_AMD_vertex_shader_layer")) return 2;
+  return !strcmp(e,"GL_NV_viewport_array2")? 4 : 0;
+}
+static void shader_caps_set_layer(int vl){ extern int g_vs_layer_ext; g_vs_layer_ext= (vl&1)? 1 : (vl&2)? 2 : (vl&4)? 3 : 0; if(getenv("SWR_NO_VS_LAYER")) g_vs_layer_ext=0; }
+static void shader_caps_warp(const char* rn){ extern int g_sh_warp_barrier; const char* e=getenv("SWR_WARP_BARRIER"); g_sh_warp_barrier= e? atoi(e)!=0 : (rn && strstr(rn,"llvmpipe")!=NULL); }
+static void shader_caps_ubo(int vs, int fs){
+    extern int g_gl_ubo_blocks[6];
+    g_gl_ubo_blocks[ST_VS]=vs; glGetIntegerv(0x8A2C,&g_gl_ubo_blocks[ST_GS]);
+    g_gl_ubo_blocks[ST_FS]=fs; glGetIntegerv(0x8E89,&g_gl_ubo_blocks[ST_TCS]);
+    glGetIntegerv(0x8E8A,&g_gl_ubo_blocks[ST_TES]); glGetIntegerv(0x91BB,&g_gl_ubo_blocks[ST_CS]);
+}
+
+#include "shader_precompile.inc"
+
 static void gpu_thread(void* arg){ t_gpu_thread=1;
   (void)arg;
   if(getenv("SWR_GPU_PROF")){ g_gps_self=plat_thread_self(); if(g_gps_self && !plat_thread(gps_thread,NULL,1u<<20)) LOG("gpu: profiling the GPU thread (gpu_profile.txt every 10 s)\n"); }
   { extern void plat_thread_high_priority(void); plat_thread_high_priority(); }
   { int qs=glq_start();   /* 1: GL lives on its own thread (context + fn pointers made there), 0: this thread */
     if(qs<0 || (qs==0 && (!backend_gl_create() || !swr_gl_load(backend_gl_proc)))){ WARN("No OpenGL 4.3: running without a graphics card\n"); g_gl=0; g_gl_ready=1; return; } }
-  { extern int g_glsl_version; GLint mj=4, mn=3; glGetIntegerv(GL_MAJOR_VERSION,&mj); glGetIntegerv(GL_MINOR_VERSION,&mn); g_glsl_version= (mj>4||(mj==4&&mn>=4))? 440 : 430;
-  }
+  shader_caps_version();
   LOG("OpenGL: %s / %s / %s\n",(const char*)glGetString(GL_VENDOR),(const char*)glGetString(GL_RENDERER),(const char*)glGetString(GL_VERSION));
   /* only NVIDIA has been tested: say so in the log every time, and to the player once per graphics card */
   { const char* v=(const char*)glGetString(GL_VENDOR); const char* r=(const char*)glGetString(GL_RENDERER);
@@ -4530,15 +4554,15 @@ static void gpu_thread(void* arg){ t_gpu_thread=1;
       if(!strcmp(e,"GL_KHR_parallel_shader_compile")||!strcmp(e,"GL_ARB_parallel_shader_compile")) g_par=1;
       if(!strcmp(e,"GL_KHR_texture_compression_astc_ldr")) g_has_astc=1;
       if(!strcmp(e,"GL_NVX_gpu_memory_info")) g_mem_ext=1; else if(!strcmp(e,"GL_ATI_meminfo") && !g_mem_ext) g_mem_ext=2;
-      if(!strcmp(e,"GL_ARB_shader_viewport_layer_array")) vl|=1; if(!strcmp(e,"GL_AMD_vertex_shader_layer")) vl|=2; if(!strcmp(e,"GL_NV_viewport_array2")) vl|=4; }
-    { extern int g_vs_layer_ext; g_vs_layer_ext= (vl&1)? 1 : (vl&2)? 2 : (vl&4)? 3 : 0; if(getenv("SWR_NO_VS_LAYER")) g_vs_layer_ext=0;
+      vl|=shader_caps_layer(e); }
+    { extern int g_vs_layer_ext; shader_caps_set_layer(vl);
       LOG("gpu: render target layer from the vertex shader: %s\n",g_vs_layer_ext==1? "ARB_shader_viewport_layer_array" : g_vs_layer_ext==2? "AMD_vertex_shader_layer" : g_vs_layer_ext==3? "NV_viewport_array2" : "not available (drawn to layer 0)"); }
     { const char* rn=(const char*)glGetString(GL_RENDERER); int s3tc=0;
       for(GLint k=0;k<n && gsi;k++){ const char* e=(const char*)gsi(GL_EXTENSIONS,(GLuint)k); if(e && (!strcmp(e,"GL_EXT_texture_compression_s3tc") || !strcmp(e,"GL_EXT_texture_compression_dxt1"))) s3tc=1; }
       int native= g_has_astc && rn && strstr(rn,"Intel") && !getenv("SWR_ASTC_BC");
       /* warp ops in compute shaders trade values through shared memory. GPUs run the 32 lanes of a warp together, llvmpipe
          doesn't: there they sync with barrier() (SWR_WARP_BARRIER=1 forces it, =0 turns it off) */
-      { extern int g_sh_warp_barrier; const char* e=getenv("SWR_WARP_BARRIER"); g_sh_warp_barrier= e? atoi(e)!=0 : (rn && strstr(rn,"llvmpipe")!=NULL); }
+      { shader_caps_warp(rn); }
       g_astc_bc= s3tc && !native && !getenv("SWR_ASTC_RGBA") && !getenv("SWR_ASTC_NATIVE");
       if(g_astc_bc) g_has_astc=0; }
     LOG("ASTC textures: %s\n",g_astc_bc? "decoded on the CPU and stored as BC3 (4x less memory than RGBA8, with the game's mipmaps)" : g_has_astc && !getenv("SWR_ASTC_CPU")? "native ASTC (the GPU reads them as they are)" : "decoded on the CPU to RGBA8");
@@ -4546,10 +4570,7 @@ static void gpu_thread(void* arg){ t_gpu_thread=1;
     if(g_par){ typedef void (APIENTRY*MSCT)(GLuint); MSCT f=(MSCT)backend_gl_proc("glMaxShaderCompilerThreadsKHR"); if(!f) f=(MSCT)backend_gl_proc("glMaxShaderCompilerThreadsARB"); if(f) f(0xFFFFFFFFu); }
     LOG("shaders: parallel compilation %s\n",g_par? "enabled (no stutter: anything still compiling is drawn as soon as it is ready)" : "not available in this driver"); }
   { GLint v[6]={0}; glGetIntegerv(0x8B4D,&v[0]); glGetIntegerv(0x8872,&v[1]); glGetIntegerv(0x8A2F,&v[2]); glGetIntegerv(0x8A2B,&v[3]); glGetIntegerv(0x8A2D,&v[4]); glGetIntegerv(0x826E,&v[5]);
-    extern int g_gl_ubo_blocks[6];
-    g_gl_ubo_blocks[ST_VS]=v[3]; glGetIntegerv(0x8A2C,&g_gl_ubo_blocks[ST_GS]);
-    g_gl_ubo_blocks[ST_FS]=v[4]; glGetIntegerv(0x8E89,&g_gl_ubo_blocks[ST_TCS]);
-    glGetIntegerv(0x8E8A,&g_gl_ubo_blocks[ST_TES]); glGetIntegerv(0x91BB,&g_gl_ubo_blocks[ST_CS]);
+    shader_caps_ubo(v[3],v[4]);
     LOG("OpenGL limits: textures %d (per stage %d), UBO %d (VS %d, FS %d), uniform locations %d\n",v[0],v[1],v[2],v[3],v[4],v[5]); }
   { const char* d=getenv("SWR_GL_DEBUG"); if(!d || strcmp(d,"0")){ extern int glq_active(void); extern void glq_sync(void (*)(void*),void*);
       if(glq_active()) glq_sync(gl_dbg_setup,NULL); else gl_dbg_setup(NULL); LOG("gpu: the video driver's error and warning messages are logged\n"); } }
