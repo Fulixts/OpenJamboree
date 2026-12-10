@@ -957,6 +957,21 @@ def fast_simd(g):
     w = g.w
     Q = (w >> 30) & 1; U = (w >> 29) & 1; size = (w >> 22) & 3
     rd, rn, rm = w & 31, (w >> 5) & 31, (w >> 16) & 31
+    # FADDP Vd.2S, Vn.2S, Vm.2S: retain generic ARM rules for NaN and invalid.
+    body = w & 0xffe0fc00  # discard only Rd, Rn and Rm
+    if body == 0x2e20d400:
+        return 'swr_vfaddp_2s_exact(c,%d,%d,%d);' % (rd, rn, rm)
+    # ZIP1/ZIP2 of 2S or 4S: constant, bit-preserving lane copies. Read both
+    # registers before writing Rd, which is allowed to alias either input.
+    if body in (0x0e803800, 0x0e807800, 0x4e803800, 0x4e807800):
+        first = ((w >> 14) & 1) * (2 if Q else 1)
+        r = '{ V128 a_=c->v[%d], b_=c->v[%d], r_; ' % (rn, rm)
+        r += 'r_.s[0]=a_.s[%d]; r_.s[1]=b_.s[%d]; ' % (first, first)
+        if Q:
+            r += 'r_.s[2]=a_.s[%d]; r_.s[3]=b_.s[%d]; ' % (first + 1, first + 1)
+        else:
+            r += 'r_.d[1]=0; '
+        return r + 'c->v[%d]=r_; }' % rd
     # three same, vector
     if (w & 0x9F200400) == 0x0E200400:
         op = (w >> 11) & 31

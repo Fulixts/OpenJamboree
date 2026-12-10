@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Rebuilding the game now emits direct code for a small group of ARM vector instructions. This
+  reduced CPU overhead on a tested board scene; it does not guarantee a 60 FPS floor.
 - On the tested desktop GeForce RTX 3060, native Windows OpenGL now avoids a driver readback stall
   on the board without lowering resolution or generating frames. Other NVIDIA models and Wine keep
   their previous default. SWR_CS_READBACK=call restores the old route (bug 42 follow-up).
@@ -32,7 +34,7 @@ docs/JAMBOREE_PORT.md under the bug number.
 - Freeze after alt-tabbing to another window: if the game produces no new image and no GPU work for 6 s, the
   runtime now breaks the stuck worker cycle itself instead of hanging until you close it. If it freezes again,
   leave it open a minute and send SuperMarioPartyJamboree.log. Bug 58.
-- Esc menu > Graphics > Smoothness > Frame generation: Off, up to 60, or 120 (double) — generated in-between images
+- Esc menu > Graphics > Smoothness > Frame generation: Off, up to 60, or 120 (double) â€” generated in-between images
   from your own Lossless.dll make the motion smoother; the game still runs at its normal 60 and generation pauses in
   online play, so nothing desyncs. Turning it off now works right away. Bug 57.
 - Laptops with an NVIDIA or AMD graphics card: the game asks for that card instead of running on the slow integrated
@@ -102,7 +104,7 @@ docs/JAMBOREE_PORT.md under the bug number.
   key or button. Also [Controller] pad_*= in the .ini (Windows and Linux; on Linux the default is now the button's
   name, like Windows). Bug 39.
 
-- Fork: online "Automático": turn online on and the games pick the host themselves (the first one on the network
+- Fork: online "AutomÃ¡tico": turn online on and the games pick the host themselves (the first one on the network
   hosts, the others join it). Esc menu > Rede and the Recomp Launcher's Online play. Bug 38.
 - Fork: the previous session's log is kept as <name>.prev.log, and a PC that is not on the host's network (Docker
   without host networking) is told so in the log and in the Rede tab. Bug 38.
@@ -137,7 +139,7 @@ docs/JAMBOREE_PORT.md under the bug number.
   the lobby). Esc menu > Rede: "Entro no host da rede"; Recomp Launcher: Online play > Join the host on my network.
   Works on Linux and macOS too, which have no Esc menu.
 - Fork: a joining player's game checks that the host's server answers and says so in the log and in the Rede tab
-  ("Testar conexão com o host"), so a blocked host shows up before the match instead of as a silent failure.
+  ("Testar conexÃ£o com o host"), so a blocked host shows up before the match instead of as a silent failure.
 - Fork: Windows firewall: the game checks whether it may receive TCP and UDP on public networks (ZeroTier, Radmin and
   Hamachi are public on Windows) and says so in the log and the Rede tab; "Liberar o jogo no firewall" fixes it after
   Windows asks for permission. Existing Recomp Launcher installs rebuild once to get this runtime. Bug 28.

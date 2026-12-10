@@ -10,6 +10,7 @@ Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.
 | Area | State |
 | --- | --- |
 | Boot, loading screen | works |
+| Recompiled CPU: pairwise float add and word interleaves | Direct static templates for FADDP .2S and ZIP1/2 .2S/.4S; the [regression procedure](../REGRESSION.md#static-faddpzip-vector-lanes) distinguishes a measured board-HUD gain from a sustained gameplay floor. |
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
@@ -17,7 +18,7 @@ Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
 | Freeze after alt-tabbing from fullscreen | **recovery added** (bug 58), owner check M19: after 6 s with no image and no GPU submits, the mutex heal also hands over mutexes whose owner is blocked in a wait, breaking the stuck nn::async worker cycle from the 2026-12-08 logs |
-| Intro movie (bq_op.mp4, H.264 via NVDEC → OpenH264) | 60 FPS source, ~3 min 16 s, unskippable on first boot (same as console). See bug 24 for measured playback. |
+| Intro movie (bq_op.mp4, H.264 via NVDEC â†’ OpenH264) | 60 FPS source, ~3 min 16 s, unskippable on first boot (same as console). See bug 24 for measured playback. |
 | Title screen ("Press L+R") | renders, music plays (SM_BGM_TITLE) |
 | Title screen load | **fixed** (bug 3): no stall, balloon characters no longer black |
 | Pressing L+R at the title | **fixed** (bug 4): save is created, player-count screen, Party Plaza hub |
@@ -52,7 +53,7 @@ Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | CI builds the SDL and headless runtimes. The arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. The launcher recognizes the optional shader CLI in the installed arm64 runtime (bug 52). **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
 | Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS, on a local build with bug 37's fix (the black-screen freeze and the lobby). Main only got that fix for Linux on 2026-12-06: v0.3.6 to v0.3.9 had it in the Windows code by mistake. the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
-| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). 2026-12-06: a whole party between the owner (Windows host) and a friend on Linux over ZeroTier; the friend dropped twice and rejoined, and the party went on (bug 44). Not tested with any VPN other than ZeroTier, nor on macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off. 2026-12-08: a friend's game left open idle in the plaza blocked the auto election (bug 56); an undecided peer idle over a minute no longer counts in the vote |
+| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). 2026-12-06: a whole party between the owner (Windows host) and a friend on Linux over ZeroTier; the friend dropped twice and rejoined, and the party went on (bug 44). Not tested with any VPN other than ZeroTier, nor on macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinÃ¢micos needs Joy-Con motion, so leave it off. 2026-12-08: a friend's game left open idle in the plaza blocked the auto election (bug 56); an undecided peer idle over a minute no longer counts in the vote |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
@@ -78,7 +79,7 @@ needs L+R = **Q+E together**. Test scripts assume these defaults.
   that loads it, but looked only 8 instructions back. Jamboree loads it ~30 instructions earlier, so the translator
   made every instruction a `case` of a `while(true){switch(pc)}` loop (1211 cases), which NVIDIA can't structure.
 - Fix (`runtime/shader.c`, `brx_targets2`): search up to 64 instructions back, stop at another write of the
-  register or at control flow. 1211 → 23 cases, compiles in ms, the intro plays.
+  register or at control flow. 1211 â†’ 23 cases, compiles in ms, the intro plays.
 
 ### Bug 2: dropped bindless texture fetch in the board vertex shader `e79ac5262cbfd67d` (fixed)
 - `TEX.B (untracked handle)`: the handle comes from `IADD r19 = RZ + c[11][0x140]`; the tracker only followed RZ.
@@ -112,7 +113,7 @@ needs L+R = **Q+E together**. Test scripts assume these defaults.
   brings the old answer back in case another game needs it.
 - Result: `EnsureSaveData` + `OpenSaveDataFileSystem` at boot, `bqSaveData`/`bqSaveData2` written to
   `<name>_data/save/user/`. L+R loads `menu00.nro`: "How many people will play on this system?", then the Party
-  Plaza hub with Mario walking. With a save, the intro shows "−/+ Skip" and + skips it.
+  Plaza hub with Mario walking. With a save, the intro shows "âˆ’/+ Skip" and + skips it.
 
 ### Bug 5: ~40 s freeze when boarding the Party Plaza balloon (fixed)
 - `menu01.nro` loads, then no new image for ~40 s; GL thread inside the driver, compile thread on one shader.
@@ -408,7 +409,7 @@ checks and normal shader rejection remain unchanged.
   dice. The balloon destination highlighted the right button even though Xbox A confirmed the selection.
 - The board turn menu registers an X shortcut for Dice Block in addition to the usual A selection.
   It registers B for Look Around and Y for Board. Dice Block and Look Around use localized text with inline
-  face-button glyphs. The balloon selector uses standalone 64×64 BC4 and BC5 masks for its normal and
+  face-button glyphs. The balloon selector uses standalone 64Ã—64 BC4 and BC5 masks for its normal and
   highlighted confirm icons.
 - The Windows runtime removes the extra dice shortcut and registers guest X for Look Around for either layout.
   It patches the leading glyph in a copy of each resolved label, preserving the localized text. The hooks
@@ -437,12 +438,12 @@ checks and normal shader rejection remain unchanged.
 
 ### Bug 24: uneven playback during Kamek's opening island flyover
 
-- The reported forest scene is in the opening 1920×1080, 60 FPS H.264 movie. The isolated background
+- The reported forest scene is in the opening 1920Ã—1080, 60 FPS H.264 movie. The isolated background
   replay reached the same scene. It presented below 60 FPS even with a warm shader cache.
 - The CPU emulates VIC by converting each decoded NV12 picture to RGBA before upload. On x86-64,
   the converter now handles eight pixels at a time with SSE2. A byte comparison against the scalar
   path passed for both channel orders and widths from 1 to 1920.
-- Across six five-second samples ending about 27–52 seconds after launch, background OpenGL playback
+- Across six five-second samples ending about 27â€“52 seconds after launch, background OpenGL playback
   averaged 53.9 FPS before the change and 58.5 FPS afterward on the same machine with a warm cache.
 
 ### Bug 25: intermittent freeze entering Look Around
@@ -622,7 +623,7 @@ programs from the runtime cache.
   (`SWR_CS_READBACK=persistent SWR_GL_READBACK=map SWR_VA_CHECK=1`). Not checked: a real AMD card (none here).
 
 **Native Windows desktop RTX 3060 follow-up.** The proprietary Windows GL driver previously performed
-about four synchronous compute buffer reads per frame during Mega Wiggler’s Tree Party. Reuse the
+about four synchronous compute buffer reads per frame during Mega Wigglerâ€™s Tree Party. Reuse the
 existing coherent persistent-map path on this desktop model with GL 4.4+ and the required storage,
 mapping and fence functions. GPU copies, barriers and fence waits are unchanged. If the actual map
 fails, the immutable buffer is discarded, a new mutable one is allocated, and further reads use the
@@ -650,7 +651,7 @@ bridge still appeared black briefly; warming those shaders is a separate issue.
 ### Bug 43: text drawn with letters missing (open)
 
 - **Evidence**: the owner's screenshot of 2026-12-06 (online party, Recomp Launcher build): "alface est    isuali  ando
-  o tabuleiro." for "alface está visualizando o tabuleiro." (`á`, ` v` and `z` missing, their space kept). The same was
+  o tabuleiro." for "alface estÃ¡ visualizando o tabuleiro." (`Ã¡`, ` v` and `z` missing, their space kept). The same was
   seen in the plaza PC group list on 2026-12-05 ("A  i riao", right on the next draw) and on the finale
   ("n rat ations!", check M6). Upstream lists the finale case too, open.
 - **Cause**: not found. The gaps keep their width, so the text layout is right and the glyphs themselves are not drawn;
@@ -798,7 +799,7 @@ first time they enter each scene, smooth the second time.
   list shows the host's group (name and character), "Sim" makes the host log `joins group ... -> joined`, both games
   see each other's station and the group shows 2/4.
 - **Still open.** About 0.5 s after `Join End` the guest's game leaves on its own (`LeaveSession Start`, host:
-  `StationLeft`), back to the list; the owner saw "não foi possível". Every RPC in between answered status 0. Found
+  `StationLeft`), back to the list; the owner saw "nÃ£o foi possÃ­vel". Every RPC in between answered status 0. Found
   (2026-12-05, guest stack with `SWR_BEX_BT=SetSessionEventListener` + `SWR_BEX_BT_SKIP=2`): the leave comes from
   `menu00.nro`, `menu00::JoinSessionFiber::Update`. Once the join result is 4 it sets the session listener and asks
    `bex::NetworkModule::IsHost()`, then checks whether the session admits entry. Ruled out before:
@@ -820,16 +821,16 @@ first time they enter each scene, smooth the second time.
   a local probe not committed): both games log `entry=1` and flags `00 00 00 01 01`, the guest passes `Join End`
   without `LeaveSession Start`, and both screens show "Preparando a festa... 2/4" with Anfitriao and Amigo 25 s later.
 - **Party start froze (2026-12-05).** With the guest in the group, the host chose Mario Party > Amigos, the rules and
-  the board, and pressed Começar: both games froze on the "Open End" step and never left the menu. The owner's game
+  the board, and pressed ComeÃ§ar: both games froze on the "Open End" step and never left the menu. The owner's game
   writes `docs/__gs/m` (`cp` false, `ip` false, `prp`) as the party starts, and the others read the room's state in
   `docs/__gs/s`; our server stored `m` but never changed `s`, so the guest kept waiting for the room to close. Ruled
   out on the way: an empty `appconfig.v1.Appconfig/FindApplicationConfig` answer and delayed UDP sends.
 - **Fix.** `npln.c`: a `WriteDocuments` to `docs/__gs/m` is also merged into `docs/__gs/s` (new `gd_merge`, the same
   field merge the handler already did), so the change reaches every watcher of the room state. Checked with the
-  two-copy loopback replay: both games went through Amigos, rules, board choice, Começar and the Floresta do Mega
+  two-copy loopback replay: both games went through Amigos, rules, board choice, ComeÃ§ar and the Floresta do Mega
   Wiggler intro, then played round 1 (CPU and human dice turns, both screens matching) up to the four-player
   minigame roulette. Not checked yet: a run between two PCs.
-- **Not a network fault:** with Minijogos dinâmicos = Sim the game refuses to start ("algum controle não foi
+- **Not a network fault:** with Minijogos dinÃ¢micos = Sim the game refuses to start ("algum controle nÃ£o foi
   sincronizado"): those minigames need Joy-Con motion, which the emulated controller does not report. With it off
   the party starts.
 - **Diagnostic exit:** the game was reported to close just after `SWR_BEX_BT` printed the stack. The diagnostic
@@ -884,7 +885,7 @@ first time they enter each scene, smooth the second time.
   hosts sets the lobby hello's host byte, an undecided `auto` game sets one extra byte after its nickname; an `auto` game joins the host with the lowest
   lobby id, and if nobody hosts, 3 s after its lobby started the undecided `auto` game with the lowest id hosts and
   starts the server. A game that hosts keeps hosting until it closes. The game's DNS lookup waits up to 6 s for the
-  vote. The Rede tab has "Automático" first ("Entro pelo IP" and "Eu hospedo" stay), and the Recomp Launcher's
+  vote. The Rede tab has "AutomÃ¡tico" first ("Entro pelo IP" and "Eu hospedo" stay), and the Recomp Launcher's
   Online play has "Automatic (join whoever hosts, or host)". Older builds read only the host byte, so they never take an
   undecided game for a host, never take part in a vote, and an old `auto` game still joins a new host.
   Fixed 2026-12-05 (review of PR #17): a vote winner switched to "Join by IP" kept announcing it hosts, so other
@@ -1307,7 +1308,7 @@ states. This verifies launcher decisions, not every asset, loading time, or game
   error?" and a failed setup prints the link; the report is prefilled from the log, scrubbed of the user name, home
   folder, nickname and key-like hex, and only the player's own Submit sends it.
 - Frame generation in the Esc menu, 2026-12-08 (bug 57): Graphics > Smoothness > Frame generation (`lsfg=`,
-  `lsfg_target=`, `lsfg_multiplier=`) — Off, Up to 60 (fills dips to 60 like the console's rate), or 120 (x2, smoother
+  `lsfg_target=`, `lsfg_multiplier=`) â€” Off, Up to 60 (fills dips to 60 like the console's rate), or 120 (x2, smoother
   motion) with the player's own Lossless.dll. The game itself still updates at 60 a second at any of these; generation
   pauses by itself while `online=1`.
 - Shader seed, 2026-12-08 (bug 52): the launcher's setup step lists the game's shader programs from the player's own
@@ -1347,7 +1348,7 @@ states. This verifies launcher decisions, not every asset, loading time, or game
   Join the host on my network), through `config`/`settings` in `recomplauncher.json`. Linux and macOS have no Esc menu,
   so this is their way in without editing the .ini. A joining game checks once, when online starts, that the host's
   server answers (a TCP connect to its port, 3 s) and logs `online: the host's server at <ip>:<port> answers` or `no
-  answer ...`; the Rede tab shows the result and "Testar conexão com o host" checks again. Checked 2026-12-03 with two
+  answer ...`; the Rede tab shows the result and "Testar conexÃ£o com o host" checks again. Checked 2026-12-03 with two
   copies on one PC: the joining copy found the host 2 s after it started and its check said the server answers; the
   host logged the check as `reached the server and closed (a connection test)`. Matchmaking through `auto` was not
   reached in that run (see bug 29).
@@ -1414,7 +1415,7 @@ states. This verifies launcher decisions, not every asset, loading time, or game
 | `SWR_MENU_PAD=<kind>` | with `SWR_MENU_TEST`: draws the menu as if a controller of that kind were in use (1 Xbox, 2 PlayStation 4, 3 PlayStation 5, 4 Switch), since background runs ignore real pads |
 | `SWR_BACKGROUND=1` on Linux | the X11 backend shows no window: the game draws into an offscreen GLX pbuffer and the real keyboard and pads are ignored (`SWR_X11_NO_PBUFFER=1` draws into the unmapped window instead) |
 | `SWR_GL_UPLOAD_MS=N` | logs queued `glCompressedTexSubImage2D` calls that take at least N ms (from upstream, bug 32). Use with `SWR_SLOW_FRAME_MS` for board-entry stalls |
-| `SWR_TRACE_DYN=lo-hi,clo-chi` (hex) | logs each function in `[lo,hi)` the first time it's called through the dispatch table from a return address in `[clo,chi)` (calls between modules, e.g. `boot.nro` → main, main → sdk) |
+| `SWR_TRACE_DYN=lo-hi,clo-chi` (hex) | logs each function in `[lo,hi)` the first time it's called through the dispatch table from a return address in `[clo,chi)` (calls between modules, e.g. `boot.nro` â†’ main, main â†’ sdk) |
 | `SWR_OPEN_CONTEXT_USER=1` | acc:u0 131 answers with the user again (pre-bug-4 behaviour) |
 | `SWR_BRX_DUMP=1` | with `no LDC found`, lists the 64 instructions before the BRX |
 | (always) `shader: BRX at ...` | why a jump table couldn't be resolved |
@@ -1478,7 +1479,7 @@ What the distributed package contains (no game data, no game code):
 | Ship | Why |
 | --- | --- |
 | `SwitchRecomp.exe` (tool), `switchrecomp.py`, `a64.py`, `codegen.py`, `nxloader.py`, `brt.py`, `tools_sym.py` | the recompiler that turns the user's own exefs into a DLL locally |
-| `bin/runtime_win64_win32.exe` | the runtime (OS services, GPU → OpenGL, audio, video) with the fixes above |
+| `bin/runtime_win64_win32.exe` | the runtime (OS services, GPU â†’ OpenGL, audio, video) with the fixes above |
 | `runtime/` source, `LICENSE.txt`, `NOTICE.txt`, `README*`, `CHANGELOG.txt` | AGPL v3 requires the source; NOTICE requires the MZ Labs credit and startup screen |
 | `Install.bat`, `tool/get_deps.py` | downloads Python and GCC (+ g++) on the user's PC, hash-checked |
 | `tcc/` | small compiler fallback (LGPL) |
@@ -1529,11 +1530,11 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 | 2026-12-07 | Recomp Launcher player reviews (6, 33% positive) | Unpack failure `exit 3762504530` (Ryzen 7 9800X3D, RTX 5080). Black screen for a few seconds on the first visit to each scene, fine on the next (i5-13420H, RTX 4060 Laptop); "low FPS and no shader preloading" (RTX 2060 SUPER); hitches while textures load (9800X3D). Low FPS, some textures wrong and slow loads, better in an emulator (Ryzen 5 4600G, RX 6600). A request for online play from inside the launcher | unpack: bug 48 fixed. First-visit stalls: known (load hitches, bugs 16, 26, 31), next step 27. AMD: no log yet, next step 24. Online from the launcher: next step 28 |
 | 2026-12-06 | Owner, online party with the friend on Linux, evening | The friend dropped twice in the middle of the party; both times he came back and the party continued where it stopped. "No fim foi bem legal." Host log: the friend's game stayed connected, the player-to-player link timed out. | open (bug 44) |
 | 2026-12-06 | Owner, online party with a friend (two PCs) | Online works through a whole party: "100% playable". Sometimes text shows with letters missing ("alface est    isuali  ando o tabuleiro."). | online confirmed; letters open (bug 43) |
-| 2026-12-05 | Two copies on one PC (visible, scripted), plaza PC groups | B's "Entrar em um grupo" now lists A's group with name and character (the first draw had letters missing from the name, "A  i riao"; the next one was right). "Sim" joins (host log `joins group ... -> joined`, 2/4 on both), then B leaves on its own 0.5 s later and shows the list again; the owner saw "não foi possível". Later runs: B's stack shows `menu00::JoinSessionFiber` leaving because `IsHost()` is true on B; three runs where A's "Partida online" did nothing were the TLS race (two handshakes at once broke the host's RSA key). | list fixed; TLS race fixed; join still drops (bug 40) |
+| 2026-12-05 | Two copies on one PC (visible, scripted), plaza PC groups | B's "Entrar em um grupo" now lists A's group with name and character (the first draw had letters missing from the name, "A  i riao"; the next one was right). "Sim" joins (host log `joins group ... -> joined`, 2/4 on both), then B leaves on its own 0.5 s later and shows the list again; the owner saw "nÃ£o foi possÃ­vel". Later runs: B's stack shows `menu00::JoinSessionFiber` leaving because `IsHost()` is true on B; three runs where A's "Partida online" did nothing were the TLS race (two handshakes at once broke the host's RSA key). | list fixed; TLS race fixed; join still drops (bug 40) |
 | 2026-12-05 | Two background copies on Windows, guest on `127.0.0.1`, plaza PC groups | The guest reached the server and the list showed the full host name. The server accepted the join; the guest logged `Join Fail` about nine seconds later without `Join End`. | loopback reaches the server; game session still fails (bug 40) |
 | 2026-12-05 | Same Windows pair, guest on the host adapter IP, plaza PC groups | The guest logged `Join End`, then `LeaveSession Start` 0.22 s later. `SWR_BEX_BT` printed on two listener calls; the game remained running until the replay stopped it. | reproduced the post-join exit; backtrace survived (bug 40) |
 | 2026-12-05 | Same Windows pair, separate loopback addresses, plaza PC groups | Host on `127.0.0.1`, guest on `127.0.0.2`. Both stations joined, then the guest went from `Join End` to `LeaveSession Start` in 0.50 s. | distinct station IPs do not prevent the exit (bug 40) |
-| 2026-12-05 | Same Windows pair, plaza PC group, party started from the group, focus allowed | Before the fix both games froze after "Open End" when the host pressed Começar. With `docs/__gs/m` merged into `docs/__gs/s` both went through Amigos, rules, Floresta do Mega Wiggler, the intro and round 1 (Espigão, Goomba, Anfitriao, Amigo dice turns) to the minigame roulette, screens matching. Minijogos dinâmicos = Sim stops at "algum controle não foi sincronizado" (Joy-Con motion). | fixed (bug 40); two-PC run still to check |
+| 2026-12-05 | Same Windows pair, plaza PC group, party started from the group, focus allowed | Before the fix both games froze after "Open End" when the host pressed ComeÃ§ar. With `docs/__gs/m` merged into `docs/__gs/s` both went through Amigos, rules, Floresta do Mega Wiggler, the intro and round 1 (EspigÃ£o, Goomba, Anfitriao, Amigo dice turns) to the minigame roulette, screens matching. Minijogos dinÃ¢micos = Sim stops at "algum controle nÃ£o foi sincronizado" (Joy-Con motion). | fixed (bug 40); two-PC run still to check |
 | 2026-12-05 | Same Windows pair, separate loopback addresses, plaza PC groups, `ip` published as 1 | The guest joined and stayed: no `LeaveSession Start`; both screens showed "Preparando a festa... 2/4" with Anfitriao and Amigo. Party start not tried yet. | fixed (bug 40); party start and two-PC run still to check |
 | 2026-12-05 | Owner, Recomp Launcher build, Esc menu | No mouse arrow and no button icons in Controles (the launcher's runtime predated #14), a poor look, a small window, Portuguese text, and a controller that walked a Tab-like focus box through the menu. Asked for English, a bigger window, console-style controller use (up/down rows, left/right values, LB/RB tabs) and a Controls table of Switch buttons with their keyboard key and controller button (Xbox, PS4, PS5) that a click rebinds. | redesigned (bug 39); background captures checked, real pad and arrow are owner checks M13, M14 |
 | 2026-12-04 | Owner (Windows) and a friend (Linux in Docker), ZeroTier | With the owner's IP typed in, the friend joined: both searched in Mario Party > Todo o mundo, were matched with two CPUs, the intro played, and the friend dropped at the turn-order dice roll (bug 38). A room the owner made at the plaza PC never showed for the friend: the host serves only the random search (no room list, join or friends yet). | drop not reproduced after bug 37's fix (bug 38); plaza PC rooms open (next steps) |
@@ -1628,7 +1629,7 @@ mutex repairs and whether play resumed (owner check M19).
 15. Identify the work limiting fast-forward in heavy scenes and measure same-landmark progression on a CPU board
     turn and in an active minigame. See `docs/handoff/fast-forward.md`.
 16. Plaza PC groups (bug 40): joining and starting the party work with two copies on one PC (round 1 played).
-     Next: the same between two PCs (owner and friend), with Minijogos dinâmicos off.
+     Next: the same between two PCs (owner and friend), with Minijogos dinÃ¢micos off.
      If a party between PCs drops again, read both `.prev.log` files (bug 38).
 17. Multiplayer on two real PCs (bugs 27-29): the owner (Windows, hosting) and a friend on Linux over ZeroTier, both on
     2.3.0 builds from this branch or later. Host log: `online: the Windows firewall lets this game receive ...`; friend
