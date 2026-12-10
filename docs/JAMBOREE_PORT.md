@@ -702,6 +702,12 @@ first time they enter each scene, smooth the second time.
   optional driver pass. A completed collection needs positive, structurally complete records; an interrupted retry
   does not duplicate intact records. An unrecognized nonempty file is left alone, not replaced. This was reproduced
   and tested on synthetic Windows and WSL installations, not attributed to a player's log or measured as an FPS gain.
+- **Extended effect controls.** The extractor used to ignore NVN control sections at least 4 KiB long, even
+  when the entire section was in the local archive. It now checks the declared ranges and bounds decompression.
+  In one Windows Lumber Tumble run, preparing a bounded subset of these effect shaders from the local dump
+  reduced the first 4.5 seconds from 36 source compiles with the previous archive preparation to one. The bridge
+  was textured at the first captured sample (+2.14 s). This is not a loading-time or frame-rate guarantee;
+  texture/asset hitches remained. Existing valid seeds are not rescanned automatically.
 - **Measured** (same route, same build, empty caches; "slow" = a frame over 50 ms):
 
   | Run | slow frames | over 250 ms | over 1 s | longest | time in slow frames | draws skipped while compiling |
