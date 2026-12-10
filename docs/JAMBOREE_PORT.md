@@ -1219,6 +1219,19 @@ The Linux hybrid log covers the working adapter, not the stalled one. Intermitte
 a scene and timestamp even if a session's median FPS is good. Online host/join already exists in the
 launcher (same LAN/VPN). Game update 2.4.0 remains a separate port request, not an installer fix.
 
+### Bug 65: full-extent depth copies overran the texture by one texel (fixed)
+
+In a visible Linux WSLg/Mesa D3D12 replay the island map issued depth copies through the 2D engine,
+followed by repeated GL_INVALID_VALUE messages about source X or width. The copy path used the texture
+*allocation* dimension helper for its origins as well as extents: a zero origin became one even at 1x.
+A full-width copy then exceeded the last column; smaller copies could be displaced without a driver error.
+
+Depth copies now clip to both guest surfaces before scaling, preserve texel zero and separately round
+the beginning and end on both sides. A collapsed subpixel region issues no GL copy. No other renderer
+path changes. Regression tests cover full extents, clipped edges, fractional scales, one-texel targets
+and empty intervals. A local replay reached the same island menu, exercised the actual depth copy
+and did not report the previous GL copy error. This is a correctness fix, not a frame-rate claim.
+
 ## 3. Features added
 
 - GitHub issue link on errors, 2026-12-08 (bug 62): a crash or fatal error asks "Open a GitHub issue with this

@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Fixed an off-by-one error copying a depth render target at the island map on OpenGL. A zero texel
+  origin now stays zero. Positive dimensions and unrelated texture copies are unchanged (bug 65).
 - Optional shader preparation after install: run python launcher/prepare.py --precompile-shaders to prepare
   your own shader inputs for the current OpenGL driver without starting the game. Skipped on drivers without
   reusable program binaries; an incomplete attempt does not prevent play (bug 52).
