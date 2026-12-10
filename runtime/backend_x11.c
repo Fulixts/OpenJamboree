@@ -235,6 +235,26 @@ int backend_gl_create(void){
   if(g_pb){} else if(sie) sie(dpy,win,g_opt_vsync? 1 : 0); else if(sim) sim(g_opt_vsync? 1 : 0);
   return 1; }
 
+/* Do not run video_init: it maps a game window and starts the guest renderer. */
+int backend_compile_context(void){
+  dpy=XOpenDisplay(NULL); if(!dpy) return 0;
+  int attr[]={GLX_DRAWABLE_TYPE,GLX_PBUFFER_BIT,GLX_RENDER_TYPE,GLX_RGBA_BIT,None}, n=0;
+  GLXFBConfig* fc=glXChooseFBConfig(dpy,DefaultScreen(dpy),attr,&n);
+  if(!fc || n<1) return 0;
+  typedef GLXContext (*CCA)(Display*,GLXFBConfig,GLXContext,Bool,const int*);
+  CCA cca=(CCA)glXGetProcAddressARB((const GLubyte*)"glXCreateContextAttribsARB");
+  if(!cca){ XFree(fc); return 0; }
+  int (*old)(Display*,XErrorEvent*)=XSetErrorHandler(xerr_note);
+  for(int v=6; v>=3 && !ctx; --v){
+    int ca[]={0x2091,4,0x2092,v,0x9126,1,None};
+    g_xerr=0; ctx=cca(dpy,fc[0],NULL,True,ca); XSync(dpy,False); if(g_xerr) ctx=NULL;
+  }
+  int pa[]={GLX_PBUFFER_WIDTH,1,GLX_PBUFFER_HEIGHT,1,None};
+  g_xerr=0; if(ctx) g_pb=glXCreatePbuffer(dpy,fc[0],pa);
+  int ok=g_pb && glXMakeContextCurrent(dpy,g_pb,g_pb,ctx);
+  XSync(dpy,False); XSetErrorHandler(old); XFree(fc); return ok && !g_xerr;
+}
+
 void* backend_gl_proc(const char* n){ return (void*)glXGetProcAddressARB((const GLubyte*)n); }
 
 void backend_gl_swap(void){ menu_draw_gl(); glXSwapBuffers(dpy,g_pb? g_pb : win); }

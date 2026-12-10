@@ -343,21 +343,37 @@ void video_init(const char* title){
 typedef HGLRC (WINAPI *CCA)(HDC,HGLRC,const int*);
 typedef BOOL (WINAPI *SWI)(int);
 
-int backend_gl_create(void){
+static int create_gl(int offline){
   HGLRC tmp=wglCreateContext(g_hdc); if(!tmp) return 0;
   wglMakeCurrent(g_hdc,tmp);
   CCA cca=(CCA)wglGetProcAddress("wglCreateContextAttribsARB");
   static const int vers[4][2]={{4,6},{4,5},{4,4},{4,3}};
   for(int i=0;i<4 && !g_ctx && cca;i++){ int ca[]={0x2091,vers[i][0],0x2092,vers[i][1],0x9126,0x00000001,0}; g_ctx=cca(g_hdc,NULL,ca);
-    if(g_ctx){ /* shared contexts for the shader compile threads: three, up to nine on NVIDIA, where extra threads feed helper processes */
+    if(g_ctx && !offline){ /* shared contexts for the shader compile threads: three, up to nine on NVIDIA, where extra threads feed helper processes */
       typedef const unsigned char* (WINAPI *GS)(unsigned); GS gs=(GS)GetProcAddress(GetModuleHandleA("opengl32.dll"),"glGetString");
       const char* vn= gs? (const char*)gs(0x1F00) : NULL; int nw= vn && strstr(vn,"NVIDIA")? 10 : 3;
       for(int k=0;k<nw;k++) g_wctx[k]=cca(g_hdc,g_ctx,ca); } }
   wglMakeCurrent(NULL,NULL); wglDeleteContext(tmp);
-  if(!g_ctx){ fatal("Your graphics card does not support OpenGL 4.3.\nPlease update your GPU driver."); return 0; }
-  wglMakeCurrent(g_hdc,g_ctx);
+  if(!g_ctx){ if(!offline) fatal("Your graphics card does not support OpenGL 4.3.\nPlease update your GPU driver."); return 0; }
+  if(!wglMakeCurrent(g_hdc,g_ctx)) return 0;
+  if(offline) return 1;
   SWI si=(SWI)wglGetProcAddress("wglSwapIntervalEXT"); extern int g_opt_vsync; if(si) si(g_opt_vsync?1:0);
   return 1; }
+
+int backend_gl_create(void){ return create_gl(0); }
+
+/* Private short-lived process: no game window, input, sound, hooks or worker threads. */
+int backend_compile_context(void){
+  WNDCLASSA wc={0}; wc.style=CS_OWNDC; wc.lpfnWndProc=DefWindowProcA;
+  wc.hInstance=GetModuleHandleA(NULL); wc.lpszClassName="SWRShaderPreparation";
+  if(!RegisterClassA(&wc)) return 0;
+  HWND window=CreateWindowA(wc.lpszClassName,"",WS_POPUP,0,0,1,1,NULL,NULL,wc.hInstance,NULL);
+  if(!window || !(g_hdc=GetDC(window))) return 0;
+  PIXELFORMATDESCRIPTOR pfd={sizeof pfd,1,PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL|PFD_DOUBLEBUFFER,PFD_TYPE_RGBA,32};
+  pfd.cDepthBits=24; pfd.cStencilBits=8; pfd.iLayerType=PFD_MAIN_PLANE;
+  int pf=ChoosePixelFormat(g_hdc,&pfd);
+  return pf && SetPixelFormat(g_hdc,pf,&pfd) && create_gl(1);
+}
 
 void* backend_gl_proc(const char* n){
   void* p=(void*)wglGetProcAddress(n);

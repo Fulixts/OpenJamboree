@@ -3,6 +3,9 @@
    Forks and derived works have to keep the credit to SwitchRecomp by MZ Labs and the startup screen. */
 /* no-GL build used by the headless tests */
 #include "gpu.h"
+int gpu_seed_prepare(const char** why, unsigned* compiled, unsigned* cached){
+  (void)compiled; (void)cached; *why="no_gl_backend"; return 2;
+}
 int g_gl=0; u64 g_draws;
 
 int gpu_async_submit(u64* e, u32 n, u32 syncpt, u32 incs, u32 wid, u32 wval){ (void)e;(void)n;(void)syncpt;(void)incs;(void)wid;(void)wval; return 0; }

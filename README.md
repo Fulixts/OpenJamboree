@@ -5,7 +5,9 @@
 >
 > - **Recomp Launcher support** ([`recomplauncher.json`](recomplauncher.json)): pick your base game `.nsp`, the 2.3.0
 >   update `.nsp` and your `prod.keys`, and the launcher's Easy Setup unpacks, checks and builds the game
->   ([`launcher/prepare.py`](launcher/prepare.py), [`tools/nsp_extract`](tools/nsp_extract)).
+>   ([`launcher/prepare.py`](launcher/prepare.py), [`tools/nsp_extract`](tools/nsp_extract)). At 45% it analyzes
+>   the game, then reports generated chunks, compiled files and linking. For Windows hybrid laptops, the game
+>   requests the high-performance GPU; the runtime log's OpenGL line identifies the GPU actually used.
 > - **In-game menu on Esc** (Share + Options / View + Menu on a pad): picture quality (TV 1080p / handheld 720p,
 >   internal resolution up to 400%), dynamic resolution, shadows, 60 FPS lock, V-Sync, language (Português do Brasil
 >   included), fullscreen, quit ([`runtime/menu.cpp`](runtime/menu.cpp), Dear ImGui).
@@ -13,9 +15,9 @@
 >   ([`launcher/trim_intro.py`](launcher/trim_intro.py), `runtime/svc_fs.c`).
 > - **PlayStation, Xbox and Switch Pro pads natively** through SDL3 (DualSense tested).
 > - **Texture cache on disk**: ASTC textures converted for the PC are kept, so loads are much shorter from the second time.
-> - **Shaders precompiled from your own dump**: setup lists the game's ~12,000 shaders ([`tools/shader_seed.py`](tools/shader_seed.py))
->   and the game compiles them in the background while you play (~25 min in all, kept between sessions), so scenes stop
->   showing black models and stalling on their first visit.
+> - **Optional shader preparation**: setup collects shader inputs from your own dump. To prepare them before playing,
+>   run `python launcher/prepare.py --precompile-shaders` from the installation folder. It tries for up to five minutes;
+>   unsupported drivers skip this step. You can play without it; the game still compiles missing shaders as needed.
 >
 > - **Online between PCs over ZeroTier, Hamachi, Radmin VPN, Tailscale or the home network**, no server: one player's game hosts (Mario Party > Todo o mundo). The Esc
 >   menu's Network tab turns it on, lists the players on the network and joins a host with "Join" or by itself

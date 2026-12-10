@@ -157,6 +157,24 @@ int backend_gl_create(void){
         ,g_provider);
   return 0; }
 
+int backend_compile_context(void){
+  const char* provider=getenv("SWR_GL_PROVIDER"); if(!provider || !*provider) provider=g_provider;
+  int auto_=!strcmp(provider,"auto");
+  int native=!strcmp(provider,"native");
+#ifndef __APPLE__
+  native|=auto_;
+#endif
+  if(native && SDL_Init(SDL_INIT_VIDEO)){
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,4); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,3);
+    win=SDL_CreateWindow("",1,1,SDL_WINDOW_OPENGL|SDL_WINDOW_HIDDEN);
+    if(win && (g_ctx=SDL_GL_CreateContext(win)) && SDL_GL_MakeCurrent(win,g_ctx)){ g_native=1; return 1; }
+  }
+  if(auto_ || !strcmp(provider,"mesa")) return swr_egl_create("zink",1,1,0) || swr_egl_create("llvmpipe",1,1,0);
+  if(!strcmp(provider,"zink") || !strcmp(provider,"llvmpipe")) return swr_egl_create(provider,1,1,0);
+  return 0;
+}
+
 void* backend_gl_proc(const char* n){ return g_native? (void*)SDL_GL_GetProcAddress(n) : swr_egl_proc(n); }
 
 void backend_window_size(int* w, int* h){
