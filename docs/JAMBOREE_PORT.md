@@ -605,6 +605,26 @@ programs from the runtime cache.
 - **Checked** (2026-12-06, NVIDIA RTX, this PC): the game runs at 60 FPS with the AMD paths forced
   (`SWR_CS_READBACK=persistent SWR_GL_READBACK=map SWR_VA_CHECK=1`). Not checked: a real AMD card (none here).
 
+**Native Windows desktop RTX 3060 follow-up.** The proprietary Windows GL driver previously performed
+about four synchronous compute buffer reads per frame during Mega Wiggler’s Tree Party. Reuse the
+existing coherent persistent-map path on this desktop model with GL 4.4+ and the required storage,
+mapping and fence functions. GPU copies, barriers and fence waits are unchanged. If the actual map
+fails, the immutable buffer is discarded, a new mutable one is allocated, and further reads use the
+old driver path. `SWR_CS_READBACK=call` overrides the default. Other NVIDIA devices (including Ti and
+laptop variants), Linux/Wine/proton and other vendors retain their previous policies.
+
+At full internal resolution with frame generation, frame skipping and vsync disabled, the same
+Windows/OpenGL turn-one Dice Block camera measured 51.62 native FPS (p95 20.49 ms; p99 21.46 ms)
+with ordinary readback and 57.69 (18.32; 19.44 ms) with the mapped route. A rebuilt Windows
+runtime with automatic selection and no override independently repeated 57.63 (18.63; 19.57 ms)
+on the same prompt. The GPU, characters and turn were checked visually; a different post-roll
+event on this replay is not an identical camera. Each completed guest
+present corresponded to one window swap; this is not compositor scanout. In a 16 s sample starting
+5 s after rolling, it measured 49.10 vs. 52.36 FPS (p95 25.71 vs. 22.68 ms). Dice/camera movement
+can vary; the held player's turn supplies the controlled comparison. Native 60 FPS on the board is
+not established. Lowering resolution alone from 100% to 75%/50% in six same-camera intervals
+yielded 51.62/52.04/51.80 FPS, so no resolution default was changed.
+
 ### Bug 43: text drawn with letters missing (open)
 
 - **Evidence**: the owner's screenshot of 2026-12-06 (online party, Recomp Launcher build): "alface est    isuali  ando
@@ -1338,7 +1358,7 @@ and did not report the previous GL copy error. This is a correctness fix, not a 
 | --- | --- |
 | `SWR_REPORT_ISSUE=print` | a fatal error skips its dialog and prints the GitHub issue link `launcher/report_issue.py` builds from the log (tests of bug 62) |
 | `SWR_PRECOMPILE_EXIT=1` | legacy gameplay diagnostic: tries the background queues and then exits. Not the dedicated setup command and not proof of a persisted cache (bug 52) |
-| `SWR_CS_READBACK=persistent` / `=call` | how compute results are read back: persistently mapped buffers (default outside NVIDIA, bug 42) or a driver call |
+| `SWR_CS_READBACK=persistent` / `=call` | how compute results are read back: persistently mapped buffers (default outside NVIDIA, and on native Windows desktop RTX 3060 with GL 4.4+; bug 42) or a driver call |
 | `SWR_GL_READBACK=map` / `=get` | other GPU buffer readbacks: `glMapBufferRange` (default outside NVIDIA) or `glGetBufferSubData` |
 | `SWR_VIRTUAL_PADS=N` | players 2..N+1 get a controller that presses nothing, also in background mode (tests of the player count screens) |
 | `SWR_NO_TUNE_SITES=1` | at recompile time, leave the widescreen sites (bug 47) as the game's constants |

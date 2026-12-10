@@ -277,3 +277,18 @@ formats use `--expect no_program_binaries`; with no display use
 `--expect no_gl_context`. The dedicated process must not touch the last gameplay
 log, consume the crash-recovery marker, rewrite the INI, or create saves. Success
 applies only to the local seed and current driver, not every possible live variant.
+
+
+### Native Windows compute readback (bug 42 follow-up)
+
+Build and run `tools/ci/test_compute_readback.c` with `-Iruntime`. It checks explicit opt-outs,
+the Windows-only desktop RTX 3060 match, missing entry points, Linux/Wine and other devices. Its
+mock GL driver exercises the actual staging allocator: a mapping failure must discard the
+immutable name before allocating mutable storage and must not retry mapping on the next buffer.
+
+On a native Windows RTX 3060, run a copied save/INI/cache at 100% resolution, 60 target/limit,
+no frame generation and no frame skipping. Verify the actual GL identification and compute
+readback selection. Compare the same turn-one player prompt with and without
+`SWR_CS_READBACK=call`, then roll and let the CPUs move. Check the rendered board and minigame
+as well as native present intervals, swaps, p95/p99, computed results, fallback and exit status.
+Hardware figures apply to that adapter, driver and scene; do not infer universal 60 FPS.
