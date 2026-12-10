@@ -265,6 +265,10 @@ Not checked: <anything skipped and why>
 
 ### Pre-game shader cache preparation (no guest or game assets)
 
+Run `python tools/ci/test_shader_seed_repair.py` to check fresh setup, the already-built path and
+standalone preparation. Synthetic archives cover an empty collection, missing inputs with an old marker,
+duplicate prevention, corrupt records and concurrent seed writers. A failed repair must leave Play available.
+
 Build the native runtime and run `python tools/ci/test_shader_precompile.py <runtime>`
 in a desktop session with a binary-capable OpenGL driver. It checks the actual
 `--precompile-shaders` command with one synthetic input, a second cache hit, a

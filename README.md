@@ -16,7 +16,8 @@
 > - **PlayStation, Xbox and Switch Pro pads natively** through SDL3 (DualSense tested).
 > - **Texture cache on disk**: ASTC textures converted for the PC are kept, so loads are much shorter from the second time.
 > - **Optional shader preparation**: setup collects shader inputs from your own dump. To prepare them before playing,
->   run `python launcher/prepare.py --precompile-shaders` from the installation folder. It tries for up to five minutes;
+>   run `python launcher/prepare.py --precompile-shaders` from the installation folder. It can restore missing inputs
+>   from your local dump without rebuilding the game. The driver step tries for up to five minutes;
 >   unsupported drivers skip this step. You can play without it; the game still compiles missing shaders as needed.
 >
 > - **Online between PCs over ZeroTier, Hamachi, Radmin VPN, Tailscale or the home network**, no server: one player's game hosts (Mario Party > Todo o mundo). The Esc

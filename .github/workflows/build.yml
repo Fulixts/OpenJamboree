@@ -43,6 +43,8 @@ jobs:
         run: gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o /tmp/test_render_budget && /tmp/test_render_budget
       - name: Shader seed parser on a made-up BNSH
         run: python tools/shader_seed.py --selftest
+      - name: Shader seed repair on synthetic installations
+        run: python tools/ci/test_shader_seed_repair.py
       - name: GitHub issue link (scrubbing, length cap)
         run: python launcher/report_issue.py --selftest
       - name: LAN adapter detection (ZeroTier, Hamachi, Radmin, Tailscale, WireGuard)
@@ -79,6 +81,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: '3.14' }
+      - name: Shader seed repair (Windows file and lock semantics)
+        run: python tools/ci/test_shader_seed_repair.py
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '10.0.x' }
       - uses: actions/cache@v4

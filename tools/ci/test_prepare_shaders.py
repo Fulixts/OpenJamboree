@@ -103,6 +103,7 @@ class ShaderSetupTest(unittest.TestCase):
         main_bin = self.root / 'data' / 'dump' / 'exefs' / 'main'
         main_bin.parent.mkdir(parents=True)
         main_bin.touch()
+        (main_bin.parents[1] / 'romfs' / 'Archive').mkdir(parents=True)
         self.enter.enter_context(patch.dict(prepare.KNOWN_MAIN, {prepare.sha256(main_bin): 'fixture'}))
         self.native_stub(sentinel=False)
         ext = '.dll' if os.name == 'nt' else '.dylib' if sys.platform == 'darwin' else '.so'
@@ -120,12 +121,12 @@ class ShaderSetupTest(unittest.TestCase):
         self.assertIn('Already built', self.out.getvalue())
         self.assertTrue(self.attempt.is_file())
         self.assertEqual(marker.read_bytes(), original)
-        seed.seed.assert_called_once()
+        self.assertEqual(seed.seed.call_count, 2)  # existing setups repair inputs without invoking the build
         self.attempt.unlink()
         marker.unlink()  # fresh setup via the manifest's normal args, not the CLI flag
         with patch.dict(os.environ, SWR_SETUP_PRECOMPILE_SHADERS='1'):
             self.setup_cli(*args)
-        self.assertEqual(seed.seed.call_count, 2)
+        self.assertEqual(seed.seed.call_count, 3)
         self.assertEqual(json.loads(self.attempt.read_text())['reason'], 'unsupported_runtime')
         self.assertTrue(marker.exists())
         self.assertTrue((self.games / 'release-test.txt').exists())
