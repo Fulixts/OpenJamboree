@@ -21,6 +21,11 @@ python3 launcher/prepare.py --keys prod.keys --base <base game>.nsp --update <up
 `<Game>_code.dylib`. The release package is `OpenJamboree-v<ver>-macOS-arm64.tar.xz`
 (`launcher/make_release_macos.sh`, built by the CI `macos` job).
 
+After installing, `python3 launcher/prepare.py --precompile-shaders` asks the installed arm64 SDL runtime
+to prepare your local shader inputs without launching the game. It reports `skipped` when the runtime or
+driver lacks support; an incomplete attempt does not block play. The package smoke test uses a dummy
+video driver, not a working shader cache or a gameplay frame-rate test.
+
 ## Why there is a provider
 
 The GL renderer (`runtime/gpu_gl.c`, `runtime/shader.c`) needs OpenGL 4.3 core: compute shaders and storage buffers.
