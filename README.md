@@ -15,9 +15,9 @@
 >   ([`launcher/trim_intro.py`](launcher/trim_intro.py), `runtime/svc_fs.c`).
 > - **PlayStation, Xbox and Switch Pro pads natively** through SDL3 (DualSense tested).
 > - **Texture cache on disk**: ASTC textures converted for the PC are kept, so loads are much shorter from the second time.
-> - **Shaders precompiled from your own dump**: setup lists the game's ~12,000 shaders ([`tools/shader_seed.py`](tools/shader_seed.py))
->   and the game compiles them in the background while you play (~25 min in all, kept between sessions), so scenes stop
->   showing black models and stalling on their first visit.
+> - **Optional shader preparation**: setup collects shader inputs from your own dump. To prepare them before playing,
+>   run `python launcher/prepare.py --precompile-shaders` from the installation folder. It tries for up to five minutes;
+>   unsupported drivers skip this step. You can play without it; the game still compiles missing shaders as needed.
 >
 > - **Online between PCs over ZeroTier, Hamachi, Radmin VPN, Tailscale or the home network**, no server: one player's game hosts (Mario Party > Todo o mundo). The Esc
 >   menu's Network tab turns it on, lists the players on the network and joins a host with "Join" or by itself

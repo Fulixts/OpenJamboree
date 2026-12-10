@@ -29,6 +29,7 @@ Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.
 | Motion minigames (25) | **fixed** (bug 19): play as one Joy-Con with F9; right stick tilts, O shakes. Feel still to be checked by the owner (M10) |
 | New party | works: party rules tutorial (scroll with the D-pad), board and settings, turn order, first turn, autosave |
 | Pause menu on the board | works (Resume, exit to the balloon or plaza with its confirmation) |
+| Pre-game shader cache | optional, local, for the current OpenGL driver. Windows and Linux/llvmpipe passed a synthetic cold/warm test; the tested WSLg D3D12 driver had no program binary formats and skipped it (bug 52) |
 | Load hitches | OpenGL texture preparation is faster (bug 26). On NVIDIA, cold shader compiles no longer hold up the GL thread (bug 32). A new install now gets the game's ~12,000 shader programs from the player's own dump at setup and precompiles them in the background while playing; with them compiled, a cold board route skips 98% fewer draws (the black assets) and has 3x fewer slow frames (bug 52). The full background precompile takes ~25 min of play on an RTX 3060. Multi-second gaps with no shader pending remain on first board entry (texture and asset loading, section 9) |
 | Party Plaza paving and fountain | **fixed** upstream and taken into the fork (bug 30): continuous paving, softer fountain highlights |
 | Save dates | **fixed** (bug 6): parties were dated 12/31/1969 |
@@ -635,6 +636,13 @@ first time they enter each scene, smooth the second time.
   The only non-default draw state seen in play is vertex attribute 1 as an unsigned integer (35 vertex shaders), so
   every vertex shader is also translated that way; where it doesn't read attribute 1 the GLSL is the same and is
   compiled once.
+- **Optional preparation before playing.** From the installation folder run
+  `python launcher/prepare.py --precompile-shaders`. It reads the local seed without booting the game.
+  Each previously cached binary must link on the current driver; each newly compiled one must survive a disk
+  write and driver reload before replacing the cache entry. The launcher stops waiting after 300 s. Missing
+  inputs, unsupported drivers or incomplete preparation never prevent play. Tested through the launcher with
+  a synthetic shader on Windows and Linux/llvmpipe; the tested WSLg D3D12 driver returned
+  `skipped/no_program_binaries`. These are cache-correctness checks, not gameplay FPS measurements.
 - **Fix.** `tools/shader_seed.py`, run by the launcher's setup step on the player's own dump, appends those programs
   to `games/shader_cache/shader_inputs_v1.bin` once (13,068 records, ~1 min; `seeded_v1` marks it). The runtime
   already translates that file at start and compiles what isn't cached in the background, in file order, so the
@@ -1305,7 +1313,7 @@ launcher (same LAN/VPN). Game update 2.4.0 remains a separate port request, not 
 | Env var | Effect |
 | --- | --- |
 | `SWR_REPORT_ISSUE=print` | a fatal error skips its dialog and prints the GitHub issue link `launcher/report_issue.py` builds from the log (tests of bug 62) |
-| `SWR_PRECOMPILE_EXIT=1` | quits once every saved shader input and pack program is compiled, logging how long it took (fills the shader cache ahead of play; bug 52) |
+| `SWR_PRECOMPILE_EXIT=1` | legacy gameplay diagnostic: tries the background queues and then exits. Not the dedicated setup command and not proof of a persisted cache (bug 52) |
 | `SWR_CS_READBACK=persistent` / `=call` | how compute results are read back: persistently mapped buffers (default outside NVIDIA, bug 42) or a driver call |
 | `SWR_GL_READBACK=map` / `=get` | other GPU buffer readbacks: `glMapBufferRange` (default outside NVIDIA) or `glGetBufferSubData` |
 | `SWR_VIRTUAL_PADS=N` | players 2..N+1 get a controller that presses nothing, also in background mode (tests of the player count screens) |
@@ -1571,11 +1579,9 @@ mutex repairs and whether play resumed (owner check M19).
 25. Bug 44: the friend's log (and `SWR_ONLINE_UDP=1` on both) from the next party with a drop.
 26. Bug 45: update v0.3.11 to v0.4.0 in the Recomp Launcher and see the setup step run (and whether it asks for the
     files again).
-27. Bug 52: the shader seed covers the shaders, but a first launch only gains part of it while ~25 min of
-    background compiling runs. Options: precompile at the end of the setup step (`SWR_PRECOMPILE_EXIT=1`, time-boxed,
-    the earliest archives first), more helpers while nothing is being drawn, or a finer order. Find the 12% of played
-    shaders not in the archives (not in exefs/NROs uncompressed either). Then the 2-3 s gaps with no shader pending on
-    board entry (texture and asset loading). Check the seed on AMD/Intel and Linux, and in a launcher install.
+27. Bug 52: the dedicated pre-game pass can now warm the local seed on supported drivers.
+    Measure first visits on AMD/Intel and representative game scenes; a synthetic cache hit does not prove smoother
+    gameplay. Investigate variants not in the archives and board-entry gaps with no shader pending (asset loading).
 28. Online play from the Recomp Launcher (player request): today it needs ZeroTier installed and set up by hand.
 29. Bug 48: if a player reports unpack exit 3, 5, 6 or 7, check the advice fits; exit 1 needs their log.
 30. Issue #23 (bug 53): decide whether Windows players get a double-click setup without the Recomp Launcher
