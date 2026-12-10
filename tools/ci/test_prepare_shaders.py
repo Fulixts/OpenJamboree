@@ -102,8 +102,10 @@ class ShaderSetupTest(unittest.TestCase):
         args.extend(['--release', 'test'])
         main_bin = self.root / 'data' / 'dump' / 'exefs' / 'main'
         main_bin.parent.mkdir(parents=True)
-        main_bin.touch()
-        (main_bin.parents[1] / 'romfs' / 'Archive').mkdir(parents=True)
+        main_bin.write_bytes(b'synthetic')
+        tree = main_bin.parents[1] / 'romfs'
+        for name in ('Archive', 'movie', 'nro', 'stream'): (tree / name).mkdir(parents=True)
+        for name in ('boot.nbinit', 'ac.nx.archiveconfig'): (tree / name).write_bytes(b'fixture')
         self.enter.enter_context(patch.dict(prepare.KNOWN_MAIN, {prepare.sha256(main_bin): 'fixture'}))
         self.native_stub(sentinel=False)
         ext = '.dll' if os.name == 'nt' else '.dylib' if sys.platform == 'darwin' else '.so'

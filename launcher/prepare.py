@@ -193,6 +193,48 @@ def check_inputs(tool, keys, base, update):
     print('copy checked: base %s v%d, update %s v%d (%s)' % (b[0], b[1], u[0], u[1], UPDATE_NAME), flush=True)
 
 
+def verify_extraction(root, expected=None):
+    import dump_state
+    why = dump_state.problem(root, TITLE, for_build=True)
+    if why: fail('The extracted game data is incomplete: %s. Setup is not ready.' % why)
+    h = sha256(os.path.join(root, 'exefs', 'main'))
+    if h not in KNOWN_MAIN or (expected and h != expected):
+        fail('The unpacked game code does not match the supported %s build (exefs/main %s).' % (UPDATE_NAME, h[:16]))
+    return h
+
+
+def reuse_installed_dump(games, managed, expected, extract):
+    """Existing binaries are current. Restore only data from the verified inputs; don't invoke the compiler."""
+    from pathlib import Path
+    import dump_state
+    games, managed = Path(games), Path(managed).absolute()
+    ini = games / (GAME + '.ini')
+    before = dump_state.read_ini(ini)
+    linked = dump_state.configured(before)
+    default = games / (GAME + '_data')
+    def matches(root):
+        return not dump_state.problem(root, TITLE) and sha256(root / 'exefs' / 'main') == expected
+    if linked and matches(games / linked): return str(games / linked)
+    if matches(default):
+        if not linked: return str(default)
+        root, value = default, ''  # clear an unusable link to select the valid runtime fallback
+    else:
+        root, value = managed, str(managed)
+        if not matches(root):
+            # Keep the build identity so another repair can reuse it after an interrupted extraction.
+            # The release done file, not the user's saves or binaries, is invalidated.
+            mark_release(games, '')
+            progress(0.08, 'Restoring missing game data (no code rebuild)')
+            backup = dump_state.repair(root, extract, lambda p: verify_extraction(p, expected), matches)
+            if backup: print('Previous extracted data preserved in %s' % backup, flush=True)
+        if linked and os.path.normcase(os.path.abspath(games / linked)) == os.path.normcase(str(managed)):
+            return str(root)
+    mark_release(games, '')
+    dump_state.relink(ini, before, value)
+    print('Updated the game data link; other settings and saves were not changed.', flush=True)
+    return str(root)
+
+
 def mark_release(games, release):
     """leave only this package's release-<v>.txt (the launcher's done file for this version)"""
     for f in os.listdir(games):
@@ -201,10 +243,12 @@ def mark_release(games, release):
         with open(os.path.join(games, 'release-%s.txt' % release), 'w') as f: f.write(release)
 
 
-def seed_inputs(games, data=None, *, install_deps=False):
+def seed_inputs(games, data=None, *, install_deps=False, active_dump=None):
     """Retry from exactly the supplied setup data root, or the dump linked/stored by this installation."""
     try:
-        if data is not None:
+        if active_dump is not None:
+            roots = [active_dump]
+        elif data is not None:
             roots = [os.path.join(data, 'dump')]
         else:
             linked = ''
@@ -361,6 +405,8 @@ def main():
         if os.path.isfile(exe): seed_inputs(games, a.data)
         raise SystemExit(precompile_shaders(exe, games))
     if not all((a.keys, a.base, a.update)): ap.error('setup requires --keys, --base and --update')
+    launcher = os.path.dirname(os.path.abspath(__file__))
+    if launcher not in sys.path: sys.path.insert(0, launcher)  # isolated/embedded Python
     if a.data is None: a.data = os.path.join(HERE, 'data')
     warm = a.precompile_shaders or os.environ.get('SWR_SETUP_PRECOMPILE_SHADERS') == '1'
     start_log()
@@ -374,12 +420,16 @@ def main():
     runtime = runtime_stamp()
     lib_ext = '.dll' if os.name == 'nt' else '.dylib' if sys.platform == 'darwin' else '.so'
     built = [exe, os.path.join(games, GAME + '_code' + lib_ext)]
-    main_bin = os.path.join(dump, 'exefs', 'main')
 
     # 0) the right files, before anything slow
     progress(0.01, 'Checking your copy of the game')
     tool = nsp_extract()
     check_inputs(tool, a.keys, a.base, a.update)
+
+    def extract(out):
+        r = run_logged([tool, a.keys, a.base, a.update, out])
+        if r: fail(UNPACK_ERRORS.get(r, 'Unpacking the game failed (exit %d). The lines above say why.' % r)
+                   + ' Report it with games/setup.log.')
 
     old = {}
     if os.path.isfile(marker):
@@ -387,13 +437,17 @@ def main():
             with open(marker) as f: old = json.load(f)
         except ValueError: old = {}
     if (old.get('inputs') == inputs and old.get('build') == BUILD_VERSION and old.get('runtime') == runtime
-            and os.path.isfile(main_bin)
+            and old.get('main_sha256') in KNOWN_MAIN
             and all(os.path.isfile(f) for f in built)):
+        try: active_dump = reuse_installed_dump(games, dump, old['main_sha256'], extract)
+        except (OSError, UnicodeError) as e:
+            mark_release(games, '')
+            fail('Could not restore the installed game data or its link. Close the game and retry: %s' % e)
         if old.get('release') != a.release:
             old['release'] = a.release
             with open(marker + '.tmp', 'w') as f: json.dump(old, f, indent=1)
             os.replace(marker + '.tmp', marker)
-        seed_inputs(games, a.data)
+        seed_inputs(games, active_dump=active_dump)
         if warm: precompile_shaders(exe, games)
         mark_release(games, a.release)
         progress(1.0, 'Already built'); return
@@ -404,16 +458,17 @@ def main():
     run([PY, '-u', os.path.join(HERE, 'setup.py'), '--deps-only'], 'Getting the compiler')
 
     # 2) unpack the user's dump (skipped when the same files were already unpacked)
-    if old.get('inputs') != inputs or not os.path.isfile(main_bin):
+    import dump_state
+    if old.get('inputs') != inputs or dump_state.problem(dump, TITLE, for_build=True):
         progress(0.08, 'Unpacking your game (about 5 GB, a few minutes)')
-        r = run_logged([tool, a.keys, a.base, a.update, dump])
-        if r: fail(UNPACK_ERRORS.get(r, 'Unpacking the game failed (exit %d). The lines above say why.' % r)
-                   + ' Report it with games/setup.log.')
+        if old.get('inputs') == inputs and os.path.lexists(dump):
+            backup = dump_state.repair(dump, extract, verify_extraction)
+            if backup: print('Previous extracted data preserved in %s' % backup, flush=True)
+        else: extract(dump)
 
     # 3) backstop: the unpacked code is the one this port knows
-    h = sha256(main_bin)
-    ver = KNOWN_MAIN.get(h)
-    if not ver: fail('The unpacked game code is not the %s one this port supports (exefs/main %s).' % (UPDATE_NAME, h[:16]))
+    h = verify_extraction(dump)
+    ver = KNOWN_MAIN[h]
 
     # 4) runtime + game code (GCC, several minutes the first time; reused when nothing changed)
     progress(0.35, 'Building the runtime')

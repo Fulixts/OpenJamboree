@@ -13,6 +13,11 @@ OPENJAMBOREE: HOW TO START (read this first)
   first time) and starts it. After 45%, the launcher counts generated chunks and compiled files;
   linking starts at 92%. For a real error, keep games\setup.log.
 
+  If you moved the library or lost extracted data, rerun setup with your
+  original packages. It can repair the data link or recover data without rebuilding
+  current code. Old extracted files, if replaced, stay in a dump-before-repair
+  backup under the setup data folder. Saves stay in the game folder.
+
   Optional after setup: prepare shaders from your own dump before playing.
   In this folder, run python launcher/prepare.py --precompile-shaders (on Windows
   with the bundled Python: python\python.exe launcher\prepare.py --precompile-shaders).

@@ -7,6 +7,10 @@ For the December player-report fixes, run `python tools/ci/test_prepare_progress
 `gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o test_render_budget`. The former exercises
 real subprocess output and errors; the latter checks frame-rate admission and shader-queue pacing without game assets.
 
+Run `python tools/ci/test_prepare_dump.py` for install recovery (bug 66). A still-matching executable/code
+library must not be rebuilt just to recover data. Extraction, validation and relinking failures must not
+mark the release ready. The tests use invented local files and stub the extractor/build tools.
+
 | Level | What | Who runs it | Time |
 | --- | --- | --- | --- |
 | 0 | The four runtimes and the tool build, packages are complete | developer | 5 min |
