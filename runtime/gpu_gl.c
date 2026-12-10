@@ -1319,6 +1319,7 @@ static int sh_ensure(Sh* s){
   return 1; }
 
 static int g_pcache=-1; static char g_pc_tag[64];
+static int g_record_warm_sources=1;
 
 /* the binary cache key is the GLSL text, so a new exe that writes the same source reuses the old binaries */
 static u64 src_key(Sh* s){ if(!s->skey){ u64 h= s->src? fast_hash((const u8*)s->src,strlen(s->src),0) : s->hash; s->skey=(h^((u64)(s->stage+1)<<58))|1; } return s->skey; }
@@ -1330,7 +1331,10 @@ static u64 sh_key(Sh* s){ return src_key(s)*0x9E3779B97F4A7C15ull ^ 0x5E9A0000ul
 static int g_par=-1;
 
 static void pcache_init(void){
-  if(g_pcache<0){ g_pcache= p_glProgramBinary && p_glGetProgramBinary && p_glProgramParameteri; if(g_pcache){ plat_mkdir("shader_cache");
+  if(g_pcache<0){ GLint formats=0;
+    if(p_glProgramBinary && p_glGetProgramBinary && p_glProgramParameteri) glGetIntegerv(0x87FE /* GL_NUM_PROGRAM_BINARY_FORMATS */,&formats);
+    g_pcache=formats>0; plat_mkdir("shader_cache");
+    if(g_pcache){
       const char* rn=(const char*)glGetString(GL_RENDERER); const char* vv=(const char*)glGetString(GL_VERSION); u64 h=1469598103934665603ull;
       for(const char* q=rn;q&&*q;q++){ h^=(u8)*q; h*=1099511628211ull; } for(const char* q=vv;q&&*q;q++){ h^=(u8)*q; h*=1099511628211ull; }
       snprintf(g_pc_tag,sizeof g_pc_tag,"%08x",(u32)(h^(h>>32))); } } }
@@ -4148,13 +4152,13 @@ static void aw_write(const char* path, const void* d, size_t n, int append){
   pm_lock(&g_aw_m); if(g_aw_tail) g_aw_tail->next=j; else g_aw_head=j; g_aw_tail=j; pm_unlock(&g_aw_m); }
 
 static void pack_add(u64 key, Sh* vs, Sh* fs){
-  if(!vs->src || !fs->src || pk_has(key)) return; pk_put(key);
+  if(!g_record_warm_sources || !vs->src || !fs->src || pk_has(key)) return; pk_put(key);
   u32 a=(u32)strlen(vs->src), b=(u32)strlen(fs->src), mg=0x4B435053; size_t n=4+8+4+a+4+b; u8* d=malloc(n), *q=d;
   memcpy(q,&mg,4); q+=4; memcpy(q,&key,8); q+=8; memcpy(q,&a,4); q+=4; memcpy(q,vs->src,a); q+=a; memcpy(q,&b,4); q+=4; memcpy(q,fs->src,b);
   aw_write(PACK_PATH,d,n,1); free(d); }
 
 static void pack_add_sh(u64 key, Sh* s){
-  if(!s->src || pk_has(key)) return; pk_put(key);
+  if(!g_record_warm_sources || !s->src || pk_has(key)) return; pk_put(key);
   u32 a=(u32)strlen(s->src), mg=0x33504853, st=(u32)s->stage; u8* d=malloc(20+a); { u8* q=d; memcpy(q,&mg,4); q+=4; memcpy(q,&key,8); q+=8; memcpy(q,&st,4); q+=4; memcpy(q,&a,4); q+=4; memcpy(q,s->src,a); }
   aw_write(PACK_PATH,d,20+a,1); free(d); }
 
@@ -4179,6 +4183,7 @@ static void ik_put(u64 k){ if(!k) k=1; if(ik_n*2>=ik_cap){ u32 oc=ik_cap; u64* o
   u32 i=(u32)(k^(k>>29))&(ik_cap-1); while(ik_keys[i]){ if(ik_keys[i]==k) return; i=(i+1)&(ik_cap-1); } ik_keys[i]=k; ik_n++; }
 
 static void inputs_add(u64 id, int stage, int gs_bound, u32 ai, u32 as, u32 rtm, u32 rts, u32 gsv, const u8* code, u32 len){
+  if(!g_record_warm_sources) return;
   if(!id) id=1; if(ik_has(id) || !len || len>0x10000) return; ik_put(id);
   u32 hd[12]={INPUTS_MAGIC,(u32)stage,(u32)gs_bound,ai,as,rtm,rts,gsv,g_cbrec_n,len,(u32)id,(u32)(id>>32)};
   size_t n=sizeof hd+(size_t)g_cbrec_n*sizeof(CbRead)+len; u8* d=malloc(n); u8* q=d;
@@ -4233,7 +4238,16 @@ typedef struct { GLuint p, a, b; u64 key; } WarmJob;
 static WarmJob wj[6]; static int wj_n;
 
 static void warm_load(void){
-  pcache_init(); inputs_load(); FILE* f=fopen(PACK_PATH,"rb"); if(!f) return;
+  pcache_init();
+  if(!g_pcache && !getenv("SWR_PRECOMPILE_EXIT")){
+    /* Warm jobs discard their GL programs: without an exportable binary only the driver's own
+       cache might benefit. Don't compete with real draws to replay the seed on every launch,
+       or append duplicate sources without loading their indices. Leave portable files intact. */
+    g_record_warm_sources=0;
+    LOG("shaders: no OpenGL program binary formats; skipping automatic shader pack warm-up (compiling on demand)\n");
+    return;
+  }
+  inputs_load(); FILE* f=fopen(PACK_PATH,"rb"); if(!f) return;
   for(;;){ u32 mg,a,b; u64 key; if(fread(&mg,4,1,f)!=1 || (mg!=0x4B435053 && mg!=0x33504853) || fread(&key,8,1,f)!=1) break;
     if(mg==0x33504853){ u32 st=0; if(fread(&st,4,1,f)!=1 || fread(&a,4,1,f)!=1 || a>(8u<<20)) break;
       char* src=malloc(a+1); if(fread(src,1,a,f)!=a){ free(src); break; } src[a]=0;

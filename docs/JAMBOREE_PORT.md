@@ -1184,6 +1184,16 @@ backlog cap is checked inside the slice too. Offline precompilation is not paced
 reset the dynamic-resolution upshift streak, so precompile-era samples cannot immediately trigger a reallocation.
 A single translation/driver compile can take longer than its budget. No claim that all hitches or black textures are fixed.
 
+**Drivers without program binaries (WSLg test).** A valid program-binary function pointer does not mean the
+driver exposes any formats. Mesa D3D12 26.0.3 on an RTX 3060 reported zero; llvmpipe on the same system reported
+one. The warm-up workers discard their live GL program after the job. With zero formats, the app cannot save or
+later reuse its own linked binary. Normal play now skips this speculative seed/pack replay and leaves both files
+untouched. Actual draws still compile their shaders. A driver's own cache is separate, and explicit offline runs
+are not reclassified as portable binaries. In two 75 s title-flow runs with native scale, no frame generation
+and no frame skipping, the sampled compiler count fell from 1,738 to 125. The median sampled swap rate was
+11.9 vs. 12.1/s; this is not a 60 FPS result or proof of less visual stutter. Title animation timing differed.
+A 30 s positive-control run of the same patched runtime on llvmpipe kept the seed replay and wrote 387 driver binaries.
+
 ### Bug 64: installation can look stuck at 45% during recompilation
 
 The 45% installation report attached a changelog, not the installer's output (see bug 55). At 45% the launcher analyzes
