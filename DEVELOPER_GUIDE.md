@@ -110,6 +110,20 @@ During a data-only repair, setup stages a fresh extraction on the same volume be
 data. Allow room for the new copy (about 5 GB). If older extracted files were displaced, their backup is
 named in `games/setup.log`; keep it until the recovered installation has been checked (bug 66).
 
+### Generated object reuse
+
+The recompiler keeps the generated C in `<Game>_build`. Ordinary generated chunks share the `cpu.h` preamble;
+only `module.c` includes `cpu_helpers.c`. The compiler supplies the effective header dependencies (including
+system headers). The cache keys hash the C, those files, the toolchain, compile options, target and ABI. An
+edit to a helper body can now reuse the chunks; an edit to a shared declaration, layout or inline still
+invalidates the affected objects. Restoring a file timestamp does not hide a content change.
+
+The first build with the new keys recompiles once; legacy objects have no content receipts and are left in
+place, not trusted. If dependency discovery or the toolchain cannot be verified, or custom compiler flags
+may introduce hidden inputs (including `--native` and `SWR_CFLAGS`), compilation still works without
+reusing objects. Concurrent builds should use different output directories. `--jobs` still controls how
+many chunks compile in parallel inside one build. This is build time only, not an in-game FPS improvement.
+
 Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESSION.md.
 
 ---

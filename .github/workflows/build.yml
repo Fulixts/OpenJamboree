@@ -37,6 +37,8 @@ jobs:
         run: python tools/ci/test_trim_intro.py
       - name: Launcher compilation progress
         run: python tools/ci/test_prepare_progress.py
+      - name: Generated C object-cache keys and locks
+        run: python tools/ci/test_object_cache.py
       - name: Launcher dump validation and data-only repair
         run: python tools/ci/test_prepare_dump.py
       - name: Optional launcher shader preparation protocol
@@ -97,6 +99,8 @@ jobs:
           key: win-toolchain-${{ hashFiles('tool/get_deps.py', 'setup.py') }}
       - name: Toolchain and runtime (setup.py)
         run: python setup.py --python
+      - name: Generated C object-cache keys and locks
+        run: python tools/ci/test_object_cache.py
       - name: Installed dump repair (Windows CLI and file operations)
         shell: pwsh
         run: |
@@ -171,6 +175,7 @@ jobs:
       - name: arm64 host checks (recompiled C bit-exact, 16 KB pages)
         run: |
           python3 tools/ci/test_prepare_dump.py
+          python3 tools/ci/test_object_cache.py
           python3 tools/ci/test_arm64_helpers.py
           clang -std=gnu17 -w -fno-strict-aliasing -Iruntime tools/ci/test_mac_pages.c runtime/plat.c -o /tmp/test_mac_pages
           /tmp/test_mac_pages
