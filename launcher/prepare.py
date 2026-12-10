@@ -4,13 +4,15 @@
 # Nothing from Nintendo is in this release or downloaded by it. The keys and the game never leave the PC.
 #
 #   python launcher/prepare.py --keys prod.keys --base base.nsp --update update.nsp [--data <folder for the unpacked dump>]
+# Add --precompile-shaders (or set SWR_SETUP_PRECOMPILE_SHADERS=1) to warm the local driver during setup.
+# After installation, "python launcher/prepare.py --precompile-shaders" retries just this optional step.
 #
 # Windows and Linux. The Recomp Launcher runs it with --data={data}; by hand, --data defaults to ./data.
 # Prints "progress <0..1> <text>" lines for the launcher. Exit 0 = the game is ready. On a failure the reason comes
 # just before the issue link below (the launcher shows the last 10 lines). Everything printed, its tools' output included, also goes
 # to games/setup.log, the launcher's logs folder, so a player's report of a failed setup carries it (bug 55).
 # A failure ends with a prefilled GitHub issue link built from that log, scrubbed (report_issue.py, bug 62).
-import argparse, datetime, hashlib, json, os, platform, re, shutil, subprocess, sys
+import argparse, datetime, hashlib, json, mmap, os, platform, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the release folder ({install})
 GAME = 'SuperMarioPartyJamboree'
@@ -23,6 +25,9 @@ KNOWN_MAIN = {
 # bump when a release changes what the build makes (runtime, recompiler, extras): the next run rebuilds
 BUILD_VERSION = 5
 PY = sys.executable
+PRECOMPILE_PROTOCOL = b'SWR_PRECOMPILE_PROTOCOL_1'
+PRECOMPILE_TIMEOUT = 300  # seconds; normal setup must not depend on a working graphics driver
+PRECOMPILE_CODES = {'ready': 0, 'skipped': 2, 'partial': 3}
 
 
 def progress(f, text):
@@ -196,27 +201,91 @@ def mark_release(games, release):
         with open(os.path.join(games, 'release-%s.txt' % release), 'w') as f: f.write(release)
 
 
+def supports_precompile(exe):
+    """Old runtimes ignore unknown flags and start playing. Never execute one to probe it."""
+    with open(exe, 'rb') as f:
+        if os.fstat(f.fileno()).st_size < 64: return False
+        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            if os.name == 'nt':
+                pe = int.from_bytes(image[60:64], 'little')
+                if image[:2] != b'MZ' or image[pe:pe+4] != b'PE\0\0': return False
+            elif not sys.platform.startswith('linux') or image[:4] != b'\x7fELF': return False
+            return image.find(PRECOMPILE_PROTOCOL) >= 0
+
+
+def precompile_result(exe, games):
+    if not os.path.isfile(exe): return 'skipped', 'not_installed'
+    if not supports_precompile(exe): return 'skipped', 'unsupported_runtime'
+    # Keep verbose driver output off the pipe and out of RAM. Only the terminal record and the
+    # matching exit code can attest to success, not an earlier progress message or exit 0 alone.
+    with tempfile.TemporaryFile() as log:
+        p = subprocess.run([exe, '--precompile-shaders'], cwd=games, stdin=subprocess.DEVNULL,
+                           stdout=log, stderr=subprocess.STDOUT, timeout=PRECOMPILE_TIMEOUT)
+        log.seek(max(0, log.tell() - 4096))
+        lines = log.read().rstrip().splitlines()
+    m = re.fullmatch(rb'SWR_PRECOMPILE status=(ready|skipped|partial) reason=([A-Za-z0-9_.-]+)(?: [^\r\n]*)?',
+                     lines[-1] if lines else b'')
+    if m and PRECOMPILE_CODES[m[1].decode()] == p.returncode:
+        return m[1].decode(), m[2].decode()
+    return 'partial', 'unexpected_result_exit_%d' % p.returncode
+
+
+def precompile_shaders(exe, games):
+    progress(0.99, 'Preparing shaders locally (optional, up to %d seconds)' % PRECOMPILE_TIMEOUT)
+    try: status, reason = precompile_result(exe, games)
+    except subprocess.TimeoutExpired: status, reason = 'partial', 'timeout'
+    except OSError as e:
+        print('Shader preparation: %s' % e, flush=True)
+        status, reason = 'skipped', 'io_error'
+    print('Shader preparation: %s (%s).' % (status, reason), flush=True)
+    # History only, never a cache-validity or launcher done flag. A new request always rechecks
+    # the installed runtime and current driver. Never remove any player inputs, cache or saves.
+    if os.path.isdir(games):
+        tmp = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w', dir=games, delete=False) as f:
+                tmp = f.name
+                json.dump({'status': status, 'reason': reason, 'finished_utc': datetime.datetime.now(
+                    datetime.timezone.utc).isoformat()}, f)
+            os.replace(tmp, os.path.join(games, 'openjamboree_shader_attempt.json'))
+            tmp = None
+        except OSError as e: print('Could not save shader preparation status: %s' % e, flush=True)
+        finally:
+            if tmp:
+                try: os.remove(tmp)
+                except OSError: pass
+    return PRECOMPILE_CODES[status]
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--keys', required=True)
-    ap.add_argument('--base', required=True)
-    ap.add_argument('--update', required=True)
+    ap.add_argument('--keys')
+    ap.add_argument('--base')
+    ap.add_argument('--update')
+    ap.add_argument('--precompile-shaders', action='store_true',
+                    help='prepare driver shaders locally; omit all three input files to retry on an installed game')
     ap.add_argument('--data', default=os.path.join(HERE, 'data'))
     # the package's version (make_release stamps it into recomplauncher.json): its release-<v>.txt is a 'done' file,
     # so after an update the launcher runs this step again instead of playing the old build (bug 45)
     ap.add_argument('--release', default='')
     a = ap.parse_args()
+    games = os.path.join(HERE, 'games')
+    exe = os.path.join(games, GAME + ('.exe' if os.name == 'nt' else ''))
+    if a.precompile_shaders and not any((a.keys, a.base, a.update)):
+        raise SystemExit(precompile_shaders(exe, games))
+    if not all((a.keys, a.base, a.update)): ap.error('setup requires --keys, --base and --update')
+    warm = a.precompile_shaders or os.environ.get('SWR_SETUP_PRECOMPILE_SHADERS') == '1'
     start_log()
     print('args: release=%s data=%s base=%s update=%s' % (a.release, a.data, a.base, a.update), flush=True)
     for what, p in (('prod.keys', a.keys), ('base game', a.base), ('update', a.update)):
         if not os.path.isfile(p): fail('The %s file is missing: %s' % (what, p))
 
     dump = os.path.join(a.data, 'dump')
-    games = os.path.join(HERE, 'games')
     marker = os.path.join(games, 'openjamboree_build.json')
     inputs = stamp(a.base, a.update)
     runtime = runtime_stamp()
-    built = [os.path.join(games, f) for f in ((GAME + '.exe', GAME + '_code.dll') if os.name == 'nt' else (GAME, GAME + ('_code.dylib' if sys.platform == 'darwin' else '_code.so')))]
+    lib_ext = '.dll' if os.name == 'nt' else '.dylib' if sys.platform == 'darwin' else '.so'
+    built = [exe, os.path.join(games, GAME + '_code' + lib_ext)]
     main_bin = os.path.join(dump, 'exefs', 'main')
 
     # 0) the right files, before anything slow
@@ -226,7 +295,8 @@ def main():
 
     old = {}
     if os.path.isfile(marker):
-        try: old = json.load(open(marker))
+        try:
+            with open(marker) as f: old = json.load(f)
         except ValueError: old = {}
     if (old.get('inputs') == inputs and old.get('build') == BUILD_VERSION and old.get('runtime') == runtime
             and os.path.isfile(main_bin)
@@ -235,6 +305,7 @@ def main():
             old['release'] = a.release
             with open(marker + '.tmp', 'w') as f: json.dump(old, f, indent=1)
             os.replace(marker + '.tmp', marker)
+        if warm: precompile_shaders(exe, games)
         mark_release(games, a.release)
         progress(1.0, 'Already built'); return
     if os.path.isfile(marker): os.remove(marker)
@@ -288,6 +359,7 @@ def main():
     except Exception as e:   # only a head start: without it the game compiles each shader when first needed
         print('shader seed skipped: %s' % e, flush=True)
 
+    if warm: precompile_shaders(exe, games)
     tmp = marker + '.tmp'
     with open(tmp, 'w') as f: json.dump({'inputs': inputs, 'main_sha256': h, 'version': ver, 'build': BUILD_VERSION, 'runtime': runtime, 'release': a.release}, f, indent=1)
     os.replace(tmp, marker)
