@@ -276,6 +276,21 @@ needs L+R = **Q+E together**. Test scripts assume these defaults.
 - A clean build with an empty runtime shader cache rendered the initial Waluigi preview and resumed a
   Roll 'em Raceway save through active turn 1 play.
 
+**Windows helper outcome follow-up.** A first-visit session logged the same shader as a driver crash
+three times about 20.3 s apart. The old helper used one error code for its 20 s reply deadline,
+a broken pipe, invalid response and an actual child exception. The original log alone cannot tell
+which happened; it cannot establish that these events caused the temporary black bridge in a
+minigame. No previously marked program was retried to test this change.
+
+When an in-flight request fails, the parent now inspects the worker *before* ending it. Only the
+child's reserved unhandled-exception status qualifies for the existing simpler-shader retries,
+the crash circuit breaker and a permanent marker after three confirmed faults. A timeout, bad
+response, unexpected process exit or local allocation failure skips the job without blaming the
+driver, disabling all helpers or writing a crash marker. Separate warm-up/live jobs for the same
+key are deferred for the current process using a bounded in-memory set. Existing markers stay in
+place. The real 20 s compile and 10 s response-body deadlines, process isolation, initial adapter
+checks and normal shader rejection remain unchanged.
+
 ### Esc quit the game on a stray press
 - Esc now has to be held 1.5 s (the window title shows "Hold Esc to quit" while it is down). Closing the window and
   Alt+F4 work as before.

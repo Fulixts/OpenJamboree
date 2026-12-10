@@ -8,6 +8,8 @@ docs/JAMBOREE_PORT.md under the bug number.
   their previous default. SWR_CS_READBACK=call restores the old route (bug 42 follow-up).
 - Setup and the optional shader-preparation command can restore missing shader inputs from your local
   dump without rebuilding the game. An empty collection no longer prevents retrying (bug 52).
+- Timeouts or broken responses from the Windows shader helper no longer permanently label a shader
+  as crashing the driver. Actual helper exceptions retain the existing retries and protections (bug 32).
 - Fixed an off-by-one error copying a depth render target at the island map on OpenGL. A zero texel
   origin now stays zero. Positive dimensions and unrelated texture copies are unchanged (bug 65).
 - Rerunning setup can restore missing game data or repair a moved dump link while reusing a current

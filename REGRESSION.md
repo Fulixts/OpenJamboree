@@ -296,3 +296,14 @@ readback selection. Compare the same turn-one player prompt with and without
 `SWR_CS_READBACK=call`, then roll and let the CPUs move. Check the rendered board and minigame
 as well as native present intervals, swaps, p95/p99, computed results, fallback and exit status.
 Hardware figures apply to that adapter, driver and scene; do not infer universal 60 FPS.
+
+### Windows shader helper outcomes (bug 32 follow-up)
+
+Run `python tools/ci/test_shader_helper_ipc.py` after setup on Windows. It exercises real child
+processes and pipes using a synthetic worker with a test-only short timeout: a valid binary,
+ordinary shader rejection, a live delayed worker, a prematurely closed pipe, a clean or
+unexpected exit, a malformed response, and a simulated exception **exit code**. It does not crash
+a driver or feed it game shaders. Check that a fresh helper still succeeds and that only three
+confirmed faults qualify for a persistent block; temporary per-session deferrals do not survive
+a new session. Optionally supply `--real-gl-id 'vendor|renderer|version'` to compile one benign
+fragment shader through the real WGL helper with the normal production deadline.

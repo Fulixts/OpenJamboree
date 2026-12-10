@@ -102,6 +102,8 @@ jobs:
         run: |
           $env:PATH = "$PWD/gcc/Library/bin;$env:PATH"
           python tools/ci/test_prepare_dump.py
+      - name: Distinguish shader helper timeouts and actual exits
+        run: python tools/ci/test_shader_helper_ipc.py
       - name: Package (Recomp Launcher zip)
         shell: pwsh
         run: |
