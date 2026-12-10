@@ -201,6 +201,39 @@ def mark_release(games, release):
         with open(os.path.join(games, 'release-%s.txt' % release), 'w') as f: f.write(release)
 
 
+def seed_inputs(games, data=None, *, install_deps=False):
+    """Retry from exactly the supplied setup data root, or the dump linked/stored by this installation."""
+    try:
+        if data is not None:
+            roots = [os.path.join(data, 'dump')]
+        else:
+            linked = ''
+            try:
+                with open(os.path.join(games, GAME + '.ini'), encoding='utf-8-sig', errors='replace') as f:
+                    for line in f:
+                        key, sep, value = line.partition('=')
+                        if sep and key.strip() == 'game_dump': linked = value.strip()
+            except FileNotFoundError: pass
+            roots = ([os.path.join(games, linked)] if linked else []) + [os.path.join(games, GAME + '_data'),
+                        os.path.join(HERE, 'data', 'dump')]
+        for root in roots:
+            # No searching user directories, remote shares or shader downloads.
+            if root.replace('\\', '/').startswith('//') or '://' in root: continue
+            romfs = os.path.join(root, 'romfs')
+            if os.path.isdir(os.path.join(romfs, 'Archive')): break
+        else:
+            print('shader seed: no local romfs/Archive at the configured location; using any saved inputs', flush=True)
+            if not os.path.isdir(os.path.join(games, 'shader_cache')): return
+            romfs = None  # still invalidate an orphan marker in an older installation
+        if romfs: progress(0.97, "Listing the game's shaders for precompiling")
+        tools = os.path.join(HERE, 'tools')
+        if tools not in sys.path: sys.path.insert(0, tools)
+        import shader_seed
+        shader_seed.seed(romfs, games, install_deps=install_deps)
+    except Exception as e:  # a missing decoder, unreadable archive or busy cache must never prevent Play
+        print('shader seed skipped: %s' % e, flush=True)
+
+
 def supports_precompile(exe):
     """Old runtimes ignore unknown flags and start playing. Never execute one to probe it."""
     with open(exe, 'rb') as f:
@@ -264,7 +297,7 @@ def main():
     ap.add_argument('--update')
     ap.add_argument('--precompile-shaders', action='store_true',
                     help='prepare driver shaders locally; omit all three input files to retry on an installed game')
-    ap.add_argument('--data', default=os.path.join(HERE, 'data'))
+    ap.add_argument('--data', help='setup data folder containing dump/ (default: the installation data folder)')
     # the package's version (make_release stamps it into recomplauncher.json): its release-<v>.txt is a 'done' file,
     # so after an update the launcher runs this step again instead of playing the old build (bug 45)
     ap.add_argument('--release', default='')
@@ -272,8 +305,10 @@ def main():
     games = os.path.join(HERE, 'games')
     exe = os.path.join(games, GAME + ('.exe' if os.name == 'nt' else ''))
     if a.precompile_shaders and not any((a.keys, a.base, a.update)):
+        if os.path.isfile(exe): seed_inputs(games, a.data)
         raise SystemExit(precompile_shaders(exe, games))
     if not all((a.keys, a.base, a.update)): ap.error('setup requires --keys, --base and --update')
+    if a.data is None: a.data = os.path.join(HERE, 'data')
     warm = a.precompile_shaders or os.environ.get('SWR_SETUP_PRECOMPILE_SHADERS') == '1'
     start_log()
     print('args: release=%s data=%s base=%s update=%s' % (a.release, a.data, a.base, a.update), flush=True)
@@ -305,6 +340,7 @@ def main():
             old['release'] = a.release
             with open(marker + '.tmp', 'w') as f: json.dump(old, f, indent=1)
             os.replace(marker + '.tmp', marker)
+        seed_inputs(games, a.data)
         if warm: precompile_shaders(exe, games)
         mark_release(games, a.release)
         progress(1.0, 'Already built'); return
@@ -351,14 +387,7 @@ def main():
         trim_intro.trim(movie, short, 60)
 
     # 6) the game's shader programs, read from the player's dump, for the runtime to precompile (bug 52)
-    progress(0.97, "Listing the game's shaders for precompiling")
-    sys.path.insert(0, os.path.join(HERE, 'tools'))
-    try:
-        import shader_seed
-        shader_seed.seed(os.path.join(dump, 'romfs'), games)
-    except Exception as e:   # only a head start: without it the game compiles each shader when first needed
-        print('shader seed skipped: %s' % e, flush=True)
-
+    seed_inputs(games, a.data, install_deps=True)
     if warm: precompile_shaders(exe, games)
     tmp = marker + '.tmp'
     with open(tmp, 'w') as f: json.dump({'inputs': inputs, 'main_sha256': h, 'version': ver, 'build': BUILD_VERSION, 'runtime': runtime, 'release': a.release}, f, indent=1)

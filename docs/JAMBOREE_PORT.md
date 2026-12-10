@@ -29,7 +29,7 @@ Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.
 | Motion minigames (25) | **fixed** (bug 19): play as one Joy-Con with F9; right stick tilts, O shakes. Feel still to be checked by the owner (M10) |
 | New party | works: party rules tutorial (scroll with the D-pad), board and settings, turn order, first turn, autosave |
 | Pause menu on the board | works (Resume, exit to the balloon or plaza with its confirmation) |
-| Pre-game shader cache | optional, local, for the current OpenGL driver. Windows and Linux/llvmpipe passed a synthetic cold/warm test; the tested WSLg D3D12 driver had no program binary formats and skipped it (bug 52) |
+| Pre-game shader cache | optional, local, for the current OpenGL driver. Setup can repair missing seed inputs without rebuilding. Windows and Linux/llvmpipe passed a synthetic driver cold/warm test; the tested WSLg D3D12 driver had no program binary formats and skipped it (bug 52) |
 | Load hitches | OpenGL texture preparation is faster (bug 26). On NVIDIA, cold shader compiles no longer hold up the GL thread (bug 32). A new install now gets the game's ~12,000 shader programs from the player's own dump at setup and precompiles them in the background while playing; with them compiled, a cold board route skips 98% fewer draws (the black assets) and has 3x fewer slow frames (bug 52). The full background precompile takes ~25 min of play on an RTX 3060. Multi-second gaps with no shader pending remain on first board entry (texture and asset loading, section 9) |
 | Party Plaza paving and fountain | **fixed** upstream and taken into the fork (bug 30): continuous paving, softer fountain highlights |
 | Save dates | **fixed** (bug 6): parties were dated 12/31/1969 |
@@ -649,6 +649,12 @@ first time they enter each scene, smooth the second time.
   archives a player meets first go first (opening and title, menus, plaza, effects, characters, boards; minigames
   later; `_SystemBuiltin*`'s ~2,000 variants, of which play used one, last). The runtime now translates at most 64
   ahead of the compilers, so the queued GLSL stays small. Nothing from the game is in the repo or the release.
+- **Missing seed on existing installations.** An empty synthetic archive used to leave a zero count; a lone
+  `seeded_v1` also suppressed collection after the inputs file was removed. Neither the already-built setup nor
+  standalone preparation retried. Both now reconstruct missing inputs from the configured local dump before the
+  optional driver pass. A completed collection needs positive, structurally complete records; an interrupted retry
+  does not duplicate intact records. An unrecognized nonempty file is left alone, not replaced. This was reproduced
+  and tested on synthetic Windows and WSL installations, not attributed to a player's log or measured as an FPS gain.
 - **Measured** (same route, same build, empty caches; "slow" = a frame over 50 ms):
 
   | Run | slow frames | over 250 ms | over 1 s | longest | time in slow frames | draws skipped while compiling |

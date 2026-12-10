@@ -204,8 +204,10 @@ Keep a separate working save for every replay because the game autosaves. Logs, 
 empty shader cache. Restore the original start point by preparing a fresh replay from its named checkpoint.
 On NVIDIA also point the driver's own GLSL cache at an empty folder (`__GL_SHADER_DISK_CACHE_PATH=<folder>`),
 or programs compiled in earlier play load warm. `tools/shader_seed.py <romfs> <game folder>` writes the dump's
-local input seed. On an installed copy, `python launcher/prepare.py --precompile-shaders` invokes the dedicated
-runtime command without booting the guest and times out after 300 s. Do not substitute `SWR_PRECOMPILE_EXIT=1`:
+local input seed. On an installed copy, `python launcher/prepare.py --precompile-shaders` first checks for
+missing local inputs, using the linked `game_dump` or the installation's data directories. Use `--data DIR`
+to select the setup folder containing `dump/`. No inputs are downloaded. The dedicated driver pass then runs
+without booting the guest and times out after 300 s. Do not substitute `SWR_PRECOMPILE_EXIT=1`:
 it uses the gameplay path. `tools/shader_seed.py <romfs> --check <shader_inputs_v1.bin>` says how much
 of a played inputs file the seed covers (bug 52).
 

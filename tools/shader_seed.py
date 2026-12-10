@@ -16,7 +16,7 @@
 # from the BNSH start. The code area is a 0x30-byte header, then the SPH and the instructions; the NVN control
 # section's +0x700/+0x704 give the shader's embedded constants (bank c1) inside the code area. The translator reads
 # c1 for indirect branch tables, so those words go in the record as its constant reads.
-import os, re, struct, sys
+import errno, io, os, re, struct, sys, tempfile
 
 INPUTS_MAGIC = 0x31495753
 CTL = bytes.fromhex('3412769801000000')   # NVN control section, version 1 (Switch 1)
@@ -30,16 +30,28 @@ ORDER = ('flow', 'menu', 'bq', 'font', 'message', 'libbex', 'libca', 'chara', 'b
          '_SystemModel', '_SystemPostFx', '_Resident', 'ca', 'kb', 'mgm', 'mg', 'rc', 'extra', '_SystemBuiltin')
 
 
-def unzstd():
-    """the repo's zstd (tool/get_deps.py: built into Python 3.14, else the zstandard wheel)"""
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tool'))
-    import get_deps
-    return get_deps.unzstd
+def unzstd(install_deps=False):
+    """Fresh setup may install its usual wheel; retries only use an already available decoder."""
+    if install_deps:
+        tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tool')
+        if tool not in sys.path: sys.path.insert(0, tool)
+        import get_deps
+        return get_deps.unzstd
+    try:
+        from compression import zstd
+        return zstd.decompress
+    except ImportError:
+        pylib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tool', 'pylib')
+        if pylib not in sys.path: sys.path.insert(0, pylib)
+        def decompress(data):
+            import zstandard
+            with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data)) as r: return r.read()
+        return decompress
 
 
 def assets(path, unz):
     """the shader archive entries of one .bea"""
-    d = open(path, 'rb').read()
+    with open(path, 'rb') as f: d = f.read()
     for m in re.finditer(b'ASST', d):
         p = m.start()
         if p + 0x40 > len(d): continue
@@ -48,6 +60,7 @@ def assets(path, unz):
         off, = struct.unpack_from('<Q', d, p + 0x38)
         if off + csz > len(d): continue
         try: yield d[off:off + usz] if csz == usz else unz(d[off:off + csz])
+        except ImportError: raise  # unavailable local decoder: retry later, don't mark a partial collection done
         except Exception: continue
 
 
@@ -61,7 +74,8 @@ def programs(b):
             r = bn + ref.start()
             if r + 24 > len(b): continue
             code_off, code_size, ctl_size = struct.unpack_from('<QII', b, r + 8)
-            if not (0x880 <= ctl_size < 0x1000 and 0x80 < code_size and bn + code_off + code_size <= len(b)): continue
+            if not (0x880 <= ctl_size < 0x1000 and c + ctl_size <= len(b)
+                    and code_size >= 0x30 + 96 and bn + code_off + code_size <= len(b)): continue
             area = b[bn + code_off:bn + code_off + code_size]
             code = area[0x30:0x30 + MAX_CODE]
             st = SPH_STAGE.get((struct.unpack_from('<I', code)[0] >> 10) & 15)
@@ -76,11 +90,11 @@ def fnv(b):
     return h
 
 
-def collect(romfs, say=print):
+def collect(romfs, say=print, *, install_deps=False):
     arc = os.path.join(romfs, 'Archive')
     names = [f for f in os.listdir(arc) if f.endswith('.bea') and not f.startswith('sound')]
     rank = lambda f: (next((i for i, p in enumerate(ORDER) if f.startswith(p)), len(ORDER)), f)
-    unz, seen, out = unzstd(), set(), []
+    unz, seen, out = unzstd(install_deps), set(), []
     for f in sorted(names, key=rank):
         for b in assets(os.path.join(arc, f), unz):
             for st, code, c1 in programs(b):
@@ -105,18 +119,102 @@ def record(st, code, c1, ai=0):
     return hd + b''.join(struct.pack('<4I', *r) for r in reads) + code
 
 
-def seed(romfs, game, say=print):
+def _records(f, *, payload=False):
+    """Walk complete SWI1 records using the offline runtime's bounds; never seek past a truncated tail."""
+    end = os.fstat(f.fileno()).st_size
+    while f.tell() < end:
+        header = f.read(48)
+        if len(header) != 48: raise ValueError('truncated shader input header')
+        h = struct.unpack('<12I', header)
+        if h[0] != INPUTS_MAGIC or h[1] > 4 or h[2] > 1 or h[8] > MAX_READS or not 96 <= h[9] <= MAX_CODE:
+            raise ValueError('invalid shader input header')
+        size = h[8] * 16 + h[9]
+        if size > end - f.tell(): raise ValueError('truncated shader input body')
+        if payload:
+            body = f.read(size)
+            if len(body) != size: raise ValueError('truncated shader input body')
+        else: f.seek(size, os.SEEK_CUR)
+        yield (h[10], h[11]), header + body if payload else None
+
+
+def _lock(f):
+    """Serialize launcher seed writers; the OS drops the lock even on a crash. Never delay Play for a lock."""
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        if e.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK): return False
+        raise
+    return True
+
+
+def _discard_marker(mark):
+    try: os.unlink(mark)
+    except FileNotFoundError: pass
+
+
+def seed(romfs, game, say=print, *, install_deps=False):
     cache = os.path.join(game, 'shader_cache')
-    mark = os.path.join(cache, 'seeded_v1')
-    if os.path.isfile(mark): return
-    progs = collect(romfs, say)
     os.makedirs(cache, exist_ok=True)
-    with open(os.path.join(cache, 'shader_inputs_v1.bin'), 'ab') as f:
-        n = 0
-        for st, code, c1 in progs:
-            for ai in variants(st, code): f.write(record(st, code, c1, ai)); n += 1
-    open(mark, 'w').write('%d\n' % n)
-    say('shader seed: %d records for the runtime to precompile' % n)
+    mark = os.path.join(cache, 'seeded_v1')
+    inputs = os.path.join(cache, 'shader_inputs_v1.bin')
+    with open(os.path.join(cache, '.seeded_v1.lock'), 'a+b') as lock:
+        if not _lock(lock):
+            say('shader seed: another preparation is in progress'); return
+        try:
+            with open(inputs, 'rb') as f: ids = {rid for rid, _ in _records(f)}
+        except FileNotFoundError: ids = set()
+        except ValueError as e:
+            _discard_marker(mark)
+            say('shader seed skipped: %s; existing inputs left untouched' % e); return
+        try:
+            with open(mark, 'rb') as f: n = int(f.read(32))
+        except (FileNotFoundError, ValueError): n = 0
+        if 0 < n <= len(ids): return
+        _discard_marker(mark)  # legacy zero, orphan or incomplete installation: no successful seed yet
+        if romfs is None: return
+        progs = collect(romfs, say, install_deps=install_deps)
+        if not progs:
+            say('shader seed: no programs found; will retry'); return
+
+        # Finish generating first. Never replace player recordings, even if the runtime created
+        # them while collect() was reading the archives. A lost marker must not duplicate inputs.
+        staged = tempfile.NamedTemporaryFile(dir=cache, prefix='.seed-', delete=False)
+        tmp = staged.name
+        try:
+            with staged:
+                for st, code, c1 in progs:
+                    for ai in variants(st, code): staged.write(record(st, code, c1, ai))
+                staged.flush(); os.fsync(staged.fileno()); staged.seek(0)
+                wanted = {rid for rid, _ in _records(staged)}
+            if not wanted: return
+            try:
+                if os.name == 'nt': os.rename(tmp, inputs)  # unlike POSIX rename, fails if destination exists
+                else: os.link(tmp, inputs)
+            except OSError as e:
+                # FAT/exFAT on POSIX may have no hard links; append still never replaces a player's file.
+                if e.errno not in (errno.EEXIST, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS): raise
+                try:
+                    with open(inputs, 'rb') as f: ids = {rid for rid, _ in _records(f)}
+                except FileNotFoundError: ids = set()
+                if not wanted <= ids:
+                    with open(tmp, 'rb') as staged, open(inputs, 'ab', buffering=0) as dest:
+                        for rid, data in _records(staged, payload=True):
+                            if rid not in ids:
+                                if dest.write(data) != len(data): raise OSError('short shader input write')
+                                ids.add(rid)
+                        os.fsync(dest.fileno())
+            with open(inputs, 'rb') as f:
+                if not wanted <= {rid for rid, _ in _records(f)}: raise ValueError('shader inputs changed; retry')
+            with open(mark, 'w') as f: f.write('%d\n' % len(wanted))
+            say('shader seed: %d records for the runtime to precompile' % len(wanted))
+        finally:
+            try: os.unlink(tmp)
+            except FileNotFoundError: pass
 
 
 def check(romfs, inputs):

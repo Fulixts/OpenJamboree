@@ -16,7 +16,8 @@ OPENJAMBOREE: HOW TO START (read this first)
   Optional after setup: prepare shaders from your own dump before playing.
   In this folder, run python launcher/prepare.py --precompile-shaders (on Windows
   with the bundled Python: python\python.exe launcher\prepare.py --precompile-shaders).
-  The attempt lasts up to five minutes. A partial or skipped result does not stop
+  Missing shader inputs can be recovered from your local dump without rebuilding
+  the game. The driver step lasts up to five minutes. A partial or skipped result does not stop
   you playing; shaders still compile in-game when needed.
 
   On Windows laptops, the game requests the high-performance GPU. If it is still
