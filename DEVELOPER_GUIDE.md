@@ -106,6 +106,10 @@ The Windows zip has no exe of its own (the Recomp Launcher runs `launcher/prepar
 `launcher/make_release.ps1` fails when the package lacks `recomplauncher.json`, `python/python.exe`,
 `launcher/prepare.py`, `tools/nsp_extract.exe` or the HOW TO START section at the top of `README.txt` (bug 53).
 
+During a data-only repair, setup stages a fresh extraction on the same volume before replacing the managed
+data. Allow room for the new copy (about 5 GB). If older extracted files were displaced, their backup is
+named in `games/setup.log`; keep it until the recovered installation has been checked (bug 66).
+
 Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESSION.md.
 
 ---

@@ -35,6 +35,7 @@ Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.
 | Save dates | **fixed** (bug 6): parties were dated 12/31/1969 |
 | Mode list backdrop | not reproduced: the gray panel seen there is the game's own Offline Data dialog |
 | Reading the user's dump in place | works (`game_dump=`), nothing copied |
+| Setup after moving or losing game data | on a setup retry, a current build can recover its data or relink a verified local dump without recompiling; not a scan on every Play (bug 66) |
 | Dialog boxes, text bubbles, dice counters | **fixed** (bug 7): they were clipped away. Coin change popups ("-5" when buying at the shop) show too |
 | Characters missing (Mario in character select and on the board) | **fixed** with bug 7: all previews render |
 | Title movie / attract cutscene choppy | **fixed** (bug 8): the video texture now updates every decoded picture |
@@ -1242,6 +1243,22 @@ the beginning and end on both sides. A collapsed subpixel region issues no GL co
 path changes. Regression tests cover full extents, clipped edges, fractional scales, one-texel targets
 and empty intervals. A local replay reached the same island menu, exercised the actual depth copy
 and did not report the previous GL copy error. This is a correctness fix, not a frame-rate claim.
+
+### Bug 66: setup returned Already built without the game data (fixed in the setup retry path)
+
+A synthetic installation with matching build metadata, program, code library and `exefs/main` but no RomFS
+was reported ready. The fast path and the decision to reuse an extraction tested only for `main`. A moved
+library could also leave the old `game_dump` active. This is an independent setup reproduction, not evidence
+that a particular player report or a long loading screen had this cause.
+
+When setup runs, it checks the supported main hash and the runtime's Jamboree data landmarks. An already-
+built game can use its nonempty raw image; a build needs the unpacked tree to discover NRO modules. An empty
+raw image shadows the directory and is not usable. A complete, matching custom dump is kept. If the link is
+stale, only its effective INI value is changed. If data is missing, current binaries can be reused after a
+validated extraction from the supplied local packages. Displaced managed files are backed up under the setup
+data directory; saves, unrelated files and other settings are not moved. A failed repair is not ready.
+Windows and WSL: synthetic setup runs with valid, moved, absent, partial and wrong-version data
+states. This verifies launcher decisions, not every asset, loading time, or gameplay FPS.
 
 ## 3. Features added
 

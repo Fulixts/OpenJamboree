@@ -88,6 +88,9 @@ python launcher/prepare.py --keys prod.keys --base <base game>.nsp --update <upd
    (10 to 30 minutes the first time) and makes the 1 second opening for "skip intro".
 3. Start `games/SuperMarioPartyJamboree.exe` (Linux: `games/SuperMarioPartyJamboree`).
 
+After moving the library or losing extracted data, rerun `prepare.py` with the original inputs.
+If the binaries are current it can repair the path or restore the data without recompiling.
+
 Already have `exefs/` and `romfs/` extracted? `python switchrecomp.py <that folder> --link` recompiles it directly.
 macOS (Apple Silicon): `brew install sdl3 cmake pkg-config mesa python3`, then the same two commands; the game is
 `games/SuperMarioPartyJamboree`. It builds but has not been played yet, and it has no Esc menu or F6 recording yet:

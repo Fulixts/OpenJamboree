@@ -7,6 +7,8 @@ docs/JAMBOREE_PORT.md under the bug number.
   dump without rebuilding the game. An empty collection no longer prevents retrying (bug 52).
 - Fixed an off-by-one error copying a depth render target at the island map on OpenGL. A zero texel
   origin now stays zero. Positive dimensions and unrelated texture copies are unchanged (bug 65).
+- Rerunning setup can restore missing game data or repair a moved dump link while reusing a current
+  build. Superseded extracted files are backed up; saves and other settings stay in place (bug 66).
 - Optional shader preparation after install: run python launcher/prepare.py --precompile-shaders to prepare
   your own shader inputs for the current OpenGL driver without starting the game. Skipped on drivers without
   reusable program binaries; an incomplete attempt does not prevent play (bug 52).

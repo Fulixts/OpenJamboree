@@ -187,6 +187,8 @@ class RepairTest(unittest.TestCase):
         exefs.mkdir()
         main = exefs / 'main'
         main.write_bytes(b'synthetic')
+        for name in ('movie', 'nro', 'stream'): (self.romfs / name).mkdir()
+        for name in ('boot.nbinit', 'ac.nx.archiveconfig'): (self.romfs / name).write_bytes(b'fixture')
         ext = '.dll' if os.name == 'nt' else '.dylib' if sys.platform == 'darwin' else '.so'
         (self.games / (prepare.GAME + '_code' + ext)).touch()
         marker = self.games / 'openjamboree_build.json'
