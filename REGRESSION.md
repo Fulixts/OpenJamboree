@@ -11,6 +11,13 @@ Run `python tools/ci/test_prepare_dump.py` for install recovery (bug 66). A stil
 library must not be rebuilt just to recover data. Extraction, validation and relinking failures must not
 mark the release ready. The tests use invented local files and stub the extractor/build tools.
 
+For changes to generated-object reuse, run `python tools/ci/test_object_cache.py` from the source checkout
+with native GCC (the bundled MinGW GCC on Windows) or Clang on macOS. It uses small invented C inputs and
+no game data or GPU. A helper body or helper-only header edit should compile only the module; a shared
+header or ABI change should rebuild dependent objects. The suite also checks edits with unchanged timestamps,
+compiler options/specs, legacy and damaged cache entries, failed compiles, and concurrent publication.
+Run the Windows, Linux and macOS CI builds before merging cache changes.
+
 | Level | What | Who runs it | Time |
 | --- | --- | --- | --- |
 | 0 | The four runtimes and the tool build, packages are complete | developer | 5 min |

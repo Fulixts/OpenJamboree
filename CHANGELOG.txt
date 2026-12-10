@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Rebuilds reuse generated code chunks when only the helper implementation changes. The first build
+  with the new, content-checked object cache recompiles once. This does not change Play or saves.
 - On the tested desktop GeForce RTX 3060, native Windows OpenGL now avoids a driver readback stall
   on the board without lowering resolution or generating frames. Other NVIDIA models and Wine keep
   their previous default. SWR_CS_READBACK=call restores the old route (bug 42 follow-up).
