@@ -12,17 +12,21 @@
 # Where the programs are: romfs/Archive/*.bea are SCNE archives of ASST entries (+0x14 compressed size, +0x18 size,
 # +0x1c type, +0x38 data offset; zstd when the sizes differ). _SHARC (BFSHA), _SHARCPK, _VFX2SH (effects),
 # _LYTSH (layouts, a SARC) and untyped entries hold BNSH files.
-# A BNSH ShaderCode entry is {u64 control offset, u64 code offset, u32 code size, u32 control size (0x880 or a bit more)}, offsets
-# from the BNSH start. The code area is a 0x30-byte header, then the SPH and the instructions; the NVN control
+# BNSH ShaderCode entries hold two u64 offsets from the BNSH start, then u32 code and control sizes. The control
+# is at least 0x880 bytes and may include trailing data. The code area is a 0x30-byte header, then SPH/instructions. The NVN
 # section's +0x700/+0x704 give the shader's embedded constants (bank c1) inside the code area. The translator reads
 # c1 for indirect branch tables, so those words go in the record as its constant reads.
-import errno, io, os, re, struct, sys, tempfile
+import errno, os, re, struct, sys, tempfile
 
 INPUTS_MAGIC = 0x31495753
 CTL = bytes.fromhex('3412769801000000')   # NVN control section, version 1 (Switch 1)
 SPH_STAGE = {1: 0, 2: 1, 3: 2, 4: 3, 5: 4}  # SPH shader type -> runtime ST_VS, ST_TCS, ST_TES, ST_GS, ST_FS
 SHADER_ASSETS = (b'_SHARC', b'_SHARCPK', b'_VFX2SH', b'_LYTSH', b'')   # model, effect, layout shaders; untyped BNSH
 MAX_CODE, MAX_READS = 0x10000, 256         # runtime limits (inputs_load)
+MIN_CONTROL = 0x880                        # fixed fields, not the full variable-sized control allocation
+MAX_ARCHIVE = 256 << 20                    # cap the enclosing local .bea before reading it
+ASSET_WINDOW_LOG = 27
+MAX_ASSET = 1 << ASSET_WINDOW_LOG           # cap both ASST sizes and the zstd window
 # Archives in roughly the order a player meets them, their shaders queued first (measured on a resumed party: the
 # opening/title flow, menus, plaza, effects and characters, then the board). _SystemBuiltin* hold ~2,000 variants of
 # which play used one, so they go last.
@@ -31,57 +35,94 @@ ORDER = ('flow', 'menu', 'bq', 'font', 'message', 'libbex', 'libca', 'chara', 'b
 
 
 def unzstd(install_deps=False):
-    """Fresh setup may install its usual wheel; retries only use an already available decoder."""
-    if install_deps:
-        tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tool')
-        if tool not in sys.path: sys.path.insert(0, tool)
-        import get_deps
-        return get_deps.unzstd
+    """Decode one ASST frame, with explicit output and window bounds in either Python implementation."""
     try:
         from compression import zstd
-        return zstd.decompress
     except ImportError:
-        pylib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tool', 'pylib')
-        if pylib not in sys.path: sys.path.insert(0, pylib)
-        def decompress(data):
-            import zstandard
-            with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data)) as r: return r.read()
+        zstd = None
+    if zstd is not None:
+        def decompress(data, expected):
+            if not 0 < expected <= MAX_ASSET: raise ValueError('invalid ASST output limit')
+            if zstd.get_frame_info(data).decompressed_size not in (None, expected):
+                raise ValueError('incorrect ASST decompressed size')
+            d = zstd.ZstdDecompressor(options={zstd.DecompressionParameter.window_log_max: ASSET_WINDOW_LOG})
+            out = d.decompress(data, expected + 1)
+            if len(out) != expected or not d.eof or d.unused_data:
+                raise ValueError('invalid ASST compressed frame')
+            return out
         return decompress
+
+    tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tool')
+    pylib = os.path.join(tool, 'pylib')
+    if pylib not in sys.path: sys.path.insert(0, pylib)
+    zstandard = None
+    def decompress(data, expected):
+        nonlocal zstandard
+        if not 0 < expected <= MAX_ASSET: raise ValueError('invalid ASST output limit')
+        if zstandard is None:
+            try:
+                import zstandard
+            except ImportError:
+                if not install_deps: raise  # setup retry may only use an already available decoder
+                if tool not in sys.path: sys.path.insert(0, tool)
+                import get_deps
+                get_deps.zstd_module()     # fresh setup may install its usual wheel; don't use its unbounded reader
+                import zstandard
+        frame = zstandard.get_frame_parameters(data)
+        if frame.content_size not in (expected, zstandard.CONTENTSIZE_UNKNOWN) or frame.window_size > MAX_ASSET:
+            raise ValueError('incorrect ASST decompressed size or window')
+        out = zstandard.ZstdDecompressor().decompress(data, max_output_size=expected, allow_extra_data=False)
+        if len(out) != expected: raise ValueError('incorrect ASST decompressed size')
+        return out
+    return decompress
 
 
 def assets(path, unz):
-    """the shader archive entries of one .bea"""
-    with open(path, 'rb') as f: d = f.read()
+    """The bounded, complete shader asset entries of one local .bea."""
+    with open(path, 'rb') as f:
+        size = os.fstat(f.fileno()).st_size
+        if not 0 < size <= MAX_ARCHIVE: return
+        d = f.read(size + 1)
+        if len(d) != size: return
     for m in re.finditer(b'ASST', d):
         p = m.start()
         if p + 0x40 > len(d): continue
         csz, usz = struct.unpack_from('<II', d, p + 0x14)
         if d[p + 0x1c:p + 0x28].rstrip(b'\0') not in SHADER_ASSETS: continue
         off, = struct.unpack_from('<Q', d, p + 0x38)
-        if off + csz > len(d): continue
-        try: yield d[off:off + usz] if csz == usz else unz(d[off:off + csz])
+        if not (0 < csz <= MAX_ASSET and 0 < usz <= MAX_ASSET and off <= len(d) - csz): continue
+        if off < p + 0x40 and p < off + csz: continue   # the payload cannot overlap its own entry
+        try:
+            blob = d[off:off + csz] if csz == usz else unz(d[off:off + csz], usz)
         except ImportError: raise  # unavailable local decoder: retry later, don't mark a partial collection done
         except Exception: continue
+        if len(blob) == usz: yield blob
 
 
 def programs(b):
-    """(stage, code, c1) of every shader stage in a decompressed shader archive"""
+    """(stage, code, c1) of every shader stage in a decompressed shader archive."""
     for m in re.finditer(re.escape(CTL), b):
         c = m.start()
         bn = b.rfind(b'BNSH', 0, c)
-        if bn < 0: continue
-        for ref in re.finditer(re.escape(struct.pack('<Q', c - bn)), b[bn:]):
-            r = bn + ref.start()
+        if bn < 0 or len(b) - c < MIN_CONTROL: continue
+        for ref in re.compile(re.escape(struct.pack('<Q', c - bn))).finditer(b, bn):
+            r = ref.start()
             if r + 24 > len(b): continue
             code_off, code_size, ctl_size = struct.unpack_from('<QII', b, r + 8)
-            if not (0x880 <= ctl_size < 0x1000 and c + ctl_size <= len(b)
-                    and code_size >= 0x30 + 96 and bn + code_off + code_size <= len(b)): continue
-            area = b[bn + code_off:bn + code_off + code_size]
-            code = area[0x30:0x30 + MAX_CODE]
+            code_start = bn + code_off
+            # Effects can store a larger NVN control section. Check its declared range against this
+            # decompressed asset, not a 4 KiB guess. Code and control must be separate complete ranges.
+            if not (MIN_CONTROL <= ctl_size <= len(b) - c and code_off >= 4
+                    and 0x30 + 96 <= code_size <= len(b) - code_start): continue
+            if code_start < c + ctl_size and c < code_start + code_size: continue
+            a, e = struct.unpack_from('<II', b, c + 0x700)
+            if a > e or e > code_size: continue
+            start = code_start + 0x30
+            code = b[start:code_start + min(code_size, 0x30 + MAX_CODE)]
             st = SPH_STAGE.get((struct.unpack_from('<I', code)[0] >> 10) & 15)
             if st is None: continue   # compute (no SPH) is not saved by the runtime either
-            a, e = struct.unpack_from('<II', b, c + 0x700)
-            yield st, code, area[a:e] if a <= e <= len(area) else b''
+            # Retain only the constant words SWI1 can store. The full declared range was checked above.
+            yield st, code, b[code_start + a:code_start + min(e, a + MAX_READS * 4)]
 
 
 def fnv(b):
@@ -231,7 +272,8 @@ def check(romfs, inputs):
     hit = same_state = 0
     for hd, reads, code in recs:
         for sc, c1 in by.get((hd[1], code[:64]), []):
-            if sc[:len(code)] == code and all(r[0] == 1 and r[3] == struct.unpack_from('<I', c1, r[1])[0] for r in reads if r[2]):
+            if sc[:len(code)] == code and all(r[0] == 1 and r[1] + 4 <= len(c1) and r[3] == struct.unpack_from('<I', c1, r[1])[0]
+                                             for r in reads if r[2]):
                 hit += 1; same_state += not hd[2] and not any(hd[4:8]) and hd[3] in variants(hd[1], sc); break
     print('played records: %d, in the seed: %d (%d of them with a draw state the seed translates)' % (len(recs), hit, same_state))
 

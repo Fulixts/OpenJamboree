@@ -5,11 +5,11 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
-| Boot, loading screen | works |
+| Boot, loading screen | Windows gets to the opening artwork sooner with a populated shader cache (bug 67); brief white transitions are still visible |
 | Recompiled CPU: pairwise float add and word interleaves | Direct static templates for FADDP .2S and ZIP1/2 .2S/.4S; the [regression procedure](../REGRESSION.md#static-faddpzip-vector-lanes) distinguishes a measured board-HUD gain from a sustained gameplay floor. |
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
@@ -25,6 +25,7 @@ Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.
 | Saves | `bqSaveData`, `bqSaveData2` written to `<name>_data/save/user/`; intro skippable (+) once a save exists |
 | Menus | player count, character select (3D preview), Party Plaza hub (walk, talk, Toad's tutorial), balloon tour and mode list (`menu01.nro`), party rules, opponent/board setup |
 | Boards | all seven load and play their first turn (section 9). Mega Wiggler's Tree Party (`bd01.nro`) plays further: intro, dice/items/board menu, HUD, CPU turns, minigame and back, autosave, 55-60 FPS. Full 10-turn parties not played through yet |
+| CPU estimate in rebuilt game code | The 384-entry reciprocal-square-root table gave a small gain at a fixed Windows board camera. Moving turns still dipped below 60 FPS; see the December 10 playtest below. |
 | Minigames | **107 of 112** played from practice to the results in Minigame Bay (section 10); the other 5 are locked on the test save. Sandwiched also played inside a party, back to the board |
 | Fast-forward | The owner confirmed fast-forward works on the updated OpenGL runtime. Heavy scenes in the opening fell short of the targets |
 | Motion minigames (25) | **fixed** (bug 19): play as one Joy-Con with F9; right stick tilts, O shakes. Feel still to be checked by the owner (M10) |
@@ -468,6 +469,14 @@ checks and normal shader rejection remain unchanged.
   opened fell from 668 ms to 622 ms. Both runs had six gaps over 50 ms. Texture work in the slowest
   frame was 297 ms before and 316 ms after, so the pair does not isolate a board-wide speedup.
 
+### Online room follow-up: a member retry was rejected as "full"
+
+The direct private-PC online server counted the already-joined caller as an extra seat on a retried
+`JoinGameSession`. The same user now gets their existing seat; this does not reset the room's Gamesync data.
+New entrants, multi-user requests and password checks keep the normal rules. Verified with the same locally
+issued identity on the real service over TLS/HTTP2: host and peer discovered each other, joined, disconnected
+their RPC transport and retried using auto or explicit host. A third player could not join the full room.
+This was a controlled two-address loopback test, not a new two-PC ZeroTier, VPN or full gameplay test.
 ### Bug 27: multiplayer only found the friends over ZeroTier
 
 Found by reading the code (five parallel audits of `runtime/lan.c`, `online.c`, `npln.c`, `svc_core.c`), not in play:
@@ -719,6 +728,9 @@ first time they enter each scene, smooth the second time.
   long gaps left (3.2 s at 103 s, 2.3 s at board entry) had no shader queued: asset and texture loading (section 9).
   In the first 60 s of the first launch the background compiles cost a little: 93 slow frames instead of 72, the
   longest 0.8 s instead of 1.3 s.
+
+- **Extended effect controls (PR #45).** Some first-visit effects were missing from local shader seeds because the extractor rejected valid NVN control sections at or above 4 KiB.
+  It now checks the declared ranges against the full local asset instead. Existing valid seeds are not automatically rescanned; see [evidence and limits](EXTENDED_SHADER_CONTROLS.md).
 
 ### Bug 45: a Recomp Launcher update kept playing the old build (fixed)
 
@@ -1302,6 +1314,16 @@ data directory; saves, unrelated files and other settings are not moved. A faile
 Windows and WSL: synthetic setup runs with valid, moved, absent, partial and wrong-version data
 states. This verifies launcher decisions, not every asset, loading time, or gameplay FPS.
 
+### Bug 67: an optional Windows shader pack scan postponed the opening image
+
+Before starting the guest, Play walked the recorded shader pack and opened every matching binary
+for reading just to close it without reading. On Windows, hundreds of first data opens on an
+already-populated cache could take seconds. The scan now uses file metadata as an optional scheduling
+hint for ordinary, plausibly sized files. Missing paths still queue the shader; unusual paths and
+other platforms keep the previous probe. A hint is not a validated hit: the actual demand loader
+reopens the file, reads its contents, and checks the driver's link result. Shader formats, cache
+writes, preparation and timeout/recovery policies are unchanged. No cache or settings reset is needed.
+
 ## 3. Features added
 
 - GitHub issue link on errors, 2026-12-08 (bug 62): a crash or fatal error asks "Open a GitHub issue with this
@@ -1516,10 +1538,21 @@ Note: the minigames and boards are NROs in `romfs/nro/NX_Release/`. The recompil
 
 ## 7. Playtest log (found, not all fixed yet)
 
+2026-12-11, bug 67: four isolated, visible and muted Windows OpenGL launches on an RTX 3060.
+With the same populated application cache copied to two new paths, the window appeared at +0.51 s in
+both; the interval from the saved-input summary to the first guest service call fell from 2.46 to
+0.07 s. The opening artwork was first captured by +6.68 s (control) and +4.58 s (candidate);
+on the same paths in reversed order it was captured by +5.28 s and +3.89 s. These are sampled
+upper bounds, not the exact first present. White transitions followed the artwork on both binaries.
+All four runs closed normally. This does not establish a fix for a later hang or a gameplay FPS gain.
+
 Everything seen in manual and scripted play goes here first, fixed or not, so nothing gets lost.
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-11 | Windows, Lumber Tumble first visit | In the first 4.5 s, the corrected local archive preparation reduced source compiles from 36 to 1; the bridge was textured at the first sampled frame (+2.14 s). | Bounded playtest; entry hitches remained. Not a 60 FPS or loading-time guarantee. [Details](EXTENDED_SHADER_CONTROLS.md). |
+| 2026-12-10 | Mega Wiggler, fixed board camera; native Windows, Ryzen 9 5900XT, RTX 3060, 100% scale, no generated frames | The same process switched between the original reciprocal-square-root helper and the table. Mean native FPS rose 1.7% in A/B/B/A order and 2.5% in B/A/A/B order. | Fixed camera only. A separate table run averaged 59.045 FPS at the HUD. Rolls and movement still fell below 60. |
+| 2026-12-10 | Lumber Tumble with moving bots, same PC and visited cache | Original: 59.999 native FPS; table: 59.995. The bridge and match rendered normally. | No measured minigame FPS or tail-latency improvement. No macOS gameplay test. |
 | 2026-12-08 | GitHub issue link, scratch `games/` of this branch (runtime and game code built from it), background | Failed setup (`prepare.py` with a missing `prod.keys` under the home folder): the last lines are the reason and a 1,224-character link titled `Setup failed: The prod.keys file is missing: C:\Users\<user>/...`. Forced crash (`SWR_CRASH_TEST=driver`, `SWR_REPORT_ISSUE=print`): crash handler, `FATAL: The game crashed inside the graphics driver (nvoglv64.dll)`, then a 5,191-character link with the runtime, system, OpenGL lines and the last 48 log lines; neither link holds the Windows user name or the test nickname. An older code DLL's `fatal()` gave a correct link too | works (bug 62); the Yes/No box and the browser opening not clicked here, Linux dialogs not run |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, fullscreen | Twice in one evening: another window put in front of the game for a while; on returning, the image was frozen and the music stuttered, and only closing the window got out. The session log shows FPS decaying 70 -> 30 over ~2.5 min, then frame 211248 stuck at 0.0 FPS (GPU idle) for over 10 min; its thread dump has the nn::async workers in the cycle of bug 58 | recovery added (bug 58); owner check M19 |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, online alone over ZeroTier (the friend's game left open from the previous session) | Entering Online never connected: `no host found on the network (online_host=auto)`, the npln DNS answer `-` on every retry. Adapter, firewall and id token all fine. A UDP 47450 sniff showed the friend's idle game helloing undecided every 2 s | bug 56 (the election is blocked by the idle game); fix built, owner check M17 |
@@ -1600,6 +1633,8 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 ## 8. Next steps
 Retest cold-scene pacing on the reporting GPUs, the 45% installation with a fresh authorized dump, and the
 AMD title-screen hang with the bug 61 build. A failed character-selection session needs its own log (bugs 63-64).
+Do not attribute a later white transition or a recorded no-frame menu stall to bug 67. Correlate
+window responsiveness, presents, and the game image on any subsequent run that shows the stall.
 Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session produces a matching stall log.
 Bug 58's alt-tab freeze has a recovery but no confirmed cure yet: if it recurs, read the log for `frozen owner`
 mutex repairs and whether play resumed (owner check M19).
