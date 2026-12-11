@@ -5,12 +5,30 @@
 #define SWR_TEXTURE_CACHE_WRITER_H
 /* Opt-in write-behind for optional BC3 files only. Include after runtime/rt.h.
    It never owns GL objects, guest memory or the caller's upload buffer. */
+#include <errno.h>
+#include <fcntl.h>
 #if defined(_WIN32)
+#include <io.h>
 #include <process.h>
+#include <sys/stat.h>
 #define TCQ_GETPID _getpid
+#define TCQ_OPEN_TEMP(p) _open((p),_O_WRONLY|_O_CREAT|_O_EXCL|_O_BINARY|_O_NOINHERIT,_S_IREAD|_S_IWRITE)
+#ifndef TCQ_WRITE_FD
+#define TCQ_WRITE_FD _write
+#endif
+#ifndef TCQ_CLOSE_FD
+#define TCQ_CLOSE_FD _close
+#endif
 #else
 #include <unistd.h>
 #define TCQ_GETPID getpid
+#define TCQ_OPEN_TEMP(p) open((p),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0666)
+#ifndef TCQ_WRITE_FD
+#define TCQ_WRITE_FD write
+#endif
+#ifndef TCQ_CLOSE_FD
+#define TCQ_CLOSE_FD close
+#endif
 #endif
 /* A process/sequence-specific temporary prevents independent writers from
    sharing the pending name. Readers only ever open the final .bc3 file. */
@@ -21,13 +39,24 @@ static int tcq_publish(const char* final,const u8* data,size_t bytes){
  int len=snprintf(tmp,sizeof tmp,"%s.%lu.%llu.%u.tmp",final,(unsigned long)TCQ_GETPID(),
                   (unsigned long long)plat_ns(),serial);
  if(len<0||(size_t)len>=sizeof tmp)return 0;
- FILE* f=fopen(tmp,"wb");
- if(!f)return 0;
- size_t wrote=fwrite(data,1,bytes,f);int closed=fclose(f);
+ /* A stalled optional write must not hold a FILE lock: shutdown still uses the
+    normal process-wide stdio flush for logs, saves and other ordinary streams. */
+ int fd=TCQ_OPEN_TEMP(tmp);if(fd<0)return 0;
+ size_t wrote=0;
+ while(wrote<bytes){
+  size_t left=bytes-wrote;unsigned chunk=left>(1u<<30)?(1u<<30):(unsigned)left;
+  i64 n;do{n=TCQ_WRITE_FD(fd,data+wrote,chunk);}while(n<0&&errno==EINTR);
+  if(n!=(i64)chunk)break; /* optional cache: never publish a short or failed write */
+  wrote+=chunk;
+ }
+ int closed=TCQ_CLOSE_FD(fd);
  if(wrote==bytes&&!closed&&!rename(tmp,final))return 1;
  remove(tmp);return 0;
 }
 #undef TCQ_GETPID
+#undef TCQ_OPEN_TEMP
+#undef TCQ_WRITE_FD
+#undef TCQ_CLOSE_FD
 /* Single FIFO, includes the entry being written in both caps; copies callers' bytes.
    PMutex/PCond and plat_* come from this runtime; queued data belongs to the queue. */
 #ifndef TCQ_SLOTS

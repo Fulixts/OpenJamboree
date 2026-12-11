@@ -51,8 +51,41 @@ static void* fake_alloc(size_t n){return fail_alloc?NULL:malloc(n);}
 #define TCQ_BUDGET 16u
 #define TCQ_ALLOC fake_alloc
 static void texcache_path(u64 k,char* p,size_t n,int ignored){(void)ignored;snprintf(p,n,"%s/t%llu.bc3",root,(unsigned long long)k);}
-static size_t op_write(const void*b,size_t z,size_t n,FILE*f){if(fail_mode==1)n/=2;return fwrite(b,z,n,f);}
+/* Deterministic slow disk for this subprocess only; release even on failure. */
+static void test_slow_disk(void){
+ u64 start=plat_ns();__atomic_store_n(&entered,1,__ATOMIC_RELEASE);
+ while(plat_ns()-start<5000000000ull)pause_ms();
+}
+static size_t op_write(const void*b,size_t z,size_t n,FILE*f){
+ if(fail_mode==5){
+#ifdef _WIN32
+  _lock_file(f);test_slow_disk();_unlock_file(f);
+#else
+  flockfile(f);test_slow_disk();funlockfile(f);
+#endif
+ }
+ if(fail_mode==1)n/=2;return fwrite(b,z,n,f);
+}
 static int op_close(FILE*f){int r=fclose(f);return fail_mode==2?EOF:r;}
+#ifdef _WIN32
+#include <io.h>
+#define native_write _write
+#define native_close _close
+#else
+#define native_write write
+#define native_close close
+#endif
+static i64 op_fd_write(int fd,const void*p,unsigned n){
+ static int did_interrupt;
+ if(fail_mode==6&&!did_interrupt++){errno=EINTR;return -1;}
+ if(fail_mode==7){errno=ENOSPC;return -1;}
+ if(fail_mode==5)test_slow_disk();
+ if(fail_mode==1)n/=2;
+ return native_write(fd,p,n);
+}
+static int op_fd_close(int fd){int r=native_close(fd);return fail_mode==2?-1:r;}
+#define TCQ_WRITE_FD op_fd_write
+#define TCQ_CLOSE_FD op_fd_close
 static int op_rename(const char*a,const char*b){if(fail_mode==3){errno=EACCES;return-1;}if(fail_mode==4)_Exit(88);return rename(a,b);}
 #define fwrite op_write
 #define fclose op_close
@@ -66,7 +99,19 @@ static int texcache_write_sync(u64 k,const u8* b,size_t n){char path[1400];texca
 static int order[32],oc;static u8 payload[32];
 static int slow_write(u64 k,const u8*b,size_t n){(void)n;__atomic_store_n(&entered,1,__ATOMIC_RELEASE);while(__atomic_load_n(&gate,__ATOMIC_ACQUIRE))pause_ms();order[oc++]=(int)k;payload[k]=b[0];return k!=3;}
 int main(int argc,char**argv){assert(argc>=3);root=argv[1];if(!strcmp(argv[2],"file")){assert(argc==5||argc==6);fail_mode=atoi(argv[3]);u8 buf[19];memset(buf,(u8)atoi(argv[4]),sizeof buf);return texcache_write_sync(argc==6?(u64)atoi(argv[5]):99u,buf,sizeof buf)?0:9;}
-if(!strcmp(argv[2],"diskqueue")){
+if(!strcmp(argv[2],"deadline")){
+  char path[1500];snprintf(path,sizeof path,"%s/normal.log",root);FILE* log=fopen(path,"wb");assert(log);
+  snprintf(path,sizeof path,"%s/normal.save",root);FILE* save=fopen(path,"wb");assert(save);
+  assert(fputs("exit log",log)>=0&&fputs("save data",save)>=0);
+  TcQ disk={0};u8 bytes[8]={0};fail_mode=5;tcq_init(&disk,texcache_write_sync);tcq_store(&disk,141,bytes,sizeof bytes);
+  u64 entered_at=plat_ns();while(!__atomic_load_n(&entered,__ATOMIC_ACQUIRE)){if(plat_ns()-entered_at>4000000000ull)_Exit(23);pause_ms();}
+  u64 start=plat_ns();if(tcq_close(&disk,1500000000ull))_Exit(24);
+  /* Leave the ordinary process flush intact: log/save must arrive without joining the optional write. */
+  if(fflush(NULL))_Exit(25);
+  u64 elapsed=plat_ns()-start;fprintf(stderr,"cache-deadline exit: %.0f ms\n",elapsed/1000000.0);
+  _Exit(elapsed>=1200000000ull&&elapsed<3900000000ull?0:26);
+ }
+ if(!strcmp(argv[2],"diskqueue")){
   assert(argc==4);TcQ disk={0};tcq_init(&disk,texcache_write_sync);u8 bytes[8];memset(bytes,0x37,sizeof bytes);
   if(!strcmp(argv[3],"fallback-fail")){no_thread=1;fail_mode=1;tcq_store(&disk,99,bytes,sizeof bytes);}
   else if(!strcmp(argv[3],"fail")){fail_mode=1;tcq_store(&disk,99,bytes,sizeof bytes);}

@@ -38,7 +38,9 @@ Run the Windows, Linux and macOS CI builds before merging cache changes.
 
 Run `python tools/ci/test_texture_cache_writer.py --cc <native-compiler>` for the optional BC3 writer.
 Synthetic payloads exercise ownership, FIFO order, both capacity limits, synchronous fallback, bounded
-shutdown, partial file writes and interrupted atomic publication. No game data or GPU is needed.
+shutdown, partial file writes and interrupted atomic publication. A timed subprocess holds the optional
+write past the 1.5-second drain budget; ordinary log/save streams must still flush and the last complete
+cache must survive. No game data or GPU is needed.
 
 For a real first-visit check, keep the executable, shader inputs and save fixture constant; start each arm
 with a separate empty texture cache and toggle only `SWR_ASYNC_TEXTURE_CACHE` (unset versus `1`).
