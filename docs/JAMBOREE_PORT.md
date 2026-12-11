@@ -467,15 +467,14 @@ checks and normal shader rejection remain unchanged.
   opened fell from 668 ms to 622 ms. Both runs had six gaps over 50 ms. Texture work in the slowest
   frame was 297 ms before and 316 ms after, so the pair does not isolate a board-wide speedup.
 
-### Private VPN route selection (bug 27 follow-up)
+### Online room follow-up: a member retry was rejected as "full"
 
-The synthetic Linux adapter fixture reproduced wrong choices for a routed /32 peer (by host or peer-list IP)
-and overlapping wired/VPN subnets. Automatic now asks the kernel for the local source of the configured IPv4
-destination before consulting subnet guesses. No datagram is sent by the lookup. A manually selected adapter
-still wins; if there is no usable route answer, the subnet and original adapter preferences remain in place.
-An off-subnet peer on a point-to-point link is not itself an error. This fixture does not test a live VPN or
-promise that the peer accepts inbound traffic. For real play, verify the same game build on two authorized
-endpoints and check room discovery, start, a turn, and reconnection.
+The direct private-PC online server counted the already-joined caller as an extra seat on a retried
+`JoinGameSession`. The same user now gets their existing seat; this does not reset the room's Gamesync data.
+New entrants, multi-user requests and password checks keep the normal rules. Verified with the same locally
+issued identity on the real service over TLS/HTTP2: host and peer discovered each other, joined, disconnected
+their RPC transport and retried using auto or explicit host. A third player could not join the full room.
+This was a controlled two-address loopback test, not a new two-PC ZeroTier, VPN or full gameplay test.
 ### Bug 27: multiplayer only found the friends over ZeroTier
 
 Found by reading the code (five parallel audits of `runtime/lan.c`, `online.c`, `npln.c`, `svc_core.c`), not in play:
