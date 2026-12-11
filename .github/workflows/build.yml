@@ -41,6 +41,8 @@ jobs:
         run: python tools/ci/test_prepare_dump.py
       - name: Optional launcher shader preparation protocol
         run: python tools/ci/test_prepare_shaders.py
+      - name: Optional shader pack presence hints (native POSIX)
+        run: python tools/ci/test_warm_cache_probe.py
       - name: Dynamic resolution and shader warm-up budgets
         run: gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o /tmp/test_render_budget && /tmp/test_render_budget
       - name: Check compute readback selection and fallbacks
@@ -104,6 +106,8 @@ jobs:
         run: |
           $env:PATH = "$PWD/gcc/Library/bin;$env:PATH"
           python tools/ci/test_prepare_dump.py
+      - name: Optional shader pack presence hints (native Windows)
+        run: python tools/ci/test_warm_cache_probe.py --cc gcc/Library/bin/x86_64-w64-mingw32-gcc.exe
       - name: Distinguish shader helper timeouts and actual exits
         run: python tools/ci/test_shader_helper_ipc.py
       - name: Package (Recomp Launcher zip)

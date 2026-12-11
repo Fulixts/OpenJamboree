@@ -68,6 +68,9 @@ def check(runtime, expect):
         assert hit.stat().st_mtime_ns == timestamp
         hit.write_bytes(b'bad')
         run('ready', 'seed_verified', compiled=1)
+        # Big enough to pass an optional warm-up presence hint, but truncated: never a verified hit.
+        hit.write_bytes(struct.pack('<II', 0, 32) + b'x')
+        run('ready', 'seed_verified', compiled=1)
         seed.write_bytes(record() + b'x')
         run('partial', 'invalid_seed', cached=1)
         assert set(cache.iterdir()) == {seed, hit}
