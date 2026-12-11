@@ -7,6 +7,11 @@ For the December player-report fixes, run `python tools/ci/test_prepare_progress
 `gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o test_render_budget`. The former exercises
 real subprocess output and errors; the latter checks frame-rate admission and shader-queue pacing without game assets.
 
+Run `python tools/ci/test_prepare_dump.py` for the Windows compiler-selection regression (issues #32/#37):
+a synthetic Easy Setup build must select the installed GCC for both build steps despite a conflicting PATH.
+On native Windows after `setup.py --deps-only`, the same suite links the real LSFG wrapper and bundled
+SPIRV-Cross archive with the selected compiler and launches the tiny smoke executable; no game data needed.
+
 Run `python tools/ci/test_prepare_dump.py` for install recovery (bug 66). A still-matching executable/code
 library must not be rebuilt just to recover data. Extraction, validation and relinking failures must not
 mark the release ready. The tests use invented local files and stub the extractor/build tools.
