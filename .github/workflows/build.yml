@@ -101,6 +101,13 @@ jobs:
           key: win-toolchain-${{ hashFiles('tool/get_deps.py', 'setup.py') }}
       - name: Toolchain and runtime (setup.py)
         run: python setup.py --python
+      - name: Exact ARM reciprocal square-root estimates
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD/gcc/Library/bin;$env:PATH"
+          x86_64-w64-mingw32-gcc -std=gnu17 -O2 -fno-strict-aliasing -fwrapv -Iruntime tools/ci/test_rsqrt_est.c -lm -o "$env:RUNNER_TEMP/test_rsqrt_est.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/test_rsqrt_est.exe"
       - name: Installed dump repair (Windows CLI and file operations)
         shell: pwsh
         run: |
@@ -138,6 +145,8 @@ jobs:
           key: linux-libs-${{ hashFiles('tools/build_linux_libs.sh') }}
       - name: Libraries and runtime (setup.py)
         run: python3 setup.py
+      - name: Exact ARM reciprocal square-root estimates
+        run: cc -std=gnu17 -O2 -fno-strict-aliasing -fwrapv -Iruntime tools/ci/test_rsqrt_est.c -lm -o /tmp/test_rsqrt_est && /tmp/test_rsqrt_est
       - name: Shader preparation CLI (no display, then one synthetic shader on Mesa)
         run: |
           DISPLAY= python3 tools/ci/test_shader_precompile.py bin/runtime_linux_x11 --expect no_gl_context
@@ -174,6 +183,8 @@ jobs:
           key: macos-libs-${{ hashFiles('tools/build_*.sh', 'setup.py') }}
       - name: Libraries and runtime (setup.py)
         run: python3 setup.py
+      - name: Exact ARM reciprocal square-root estimates
+        run: cc -std=gnu17 -O2 -fno-strict-aliasing -fwrapv -Iruntime tools/ci/test_rsqrt_est.c -lm -o /tmp/test_rsqrt_est && /tmp/test_rsqrt_est
       - name: arm64 host checks (recompiled C bit-exact, 16 KB pages)
         run: |
           python3 tools/ci/test_prepare_dump.py
