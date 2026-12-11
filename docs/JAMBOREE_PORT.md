@@ -5,15 +5,15 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
 | Boot, loading screen | works |
-| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
+| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a mitigation is present; the crash signature still occurs on v0.4.15 and needs AMD validation). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
-| Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link; posting needs the player's own Submit (bug 62). Checked on Windows in background runs; not yet clicked through or run on Linux |
+| Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link. Graphics-driver crashes preserve a bounded diagnostic summary, not raw queue data. Posting needs the player's own Submit (bug 62). Checked on Windows in background runs and via the print-only CLI on Linux; browser Submit not tested |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
 | Freeze after alt-tabbing from fullscreen | **recovery added** (bug 58), owner check M19: after 6 s with no image and no GPU submits, the mutex heal also hands over mutexes whose owner is blocked in a wait, breaking the stuck nn::async worker cycle from the 2026-12-08 logs |
@@ -1234,7 +1234,14 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
     Yes/No question (Windows `MessageBox`; Linux `zenity --question` or `kdialog --yesno`, nothing without them or
     without a display). Yes runs the helper with `--open` (found from `games/`, a source checkout or `games/branches/<branch>/`; the release's `python/python.exe` on Windows, `python3`
     elsewhere) and waits up to 30 s before exiting. Background test runs (`SWR_BACKGROUND=1`) keep the plain box.
-- **Checked**: see the playtest log (section 7), and `report_issue.py --selftest` in CI (scrubbing, length cap).
+- **Driver-crash reporting follow-up (2026-12-11):** A long queue dump displaced the exception and the
+  current wrapper from the 60-line tail. For a recognized graphics-driver fatal, the form now uses only
+  the last crash's numeric signal, recognized driver basename and relative offset, queue state, optional
+  runtime-relative wrapper, and whether per-call checking was active at that instant. It does not copy
+  the raw diagnostic block, absolute addresses or payloads. Other failure types keep their usual
+  scrubbed tail. This changes reporting, not AMD rendering or the driver.
+- **Checked:** see the playtest log (section 7) and `python launcher/report_issue.py --selftest` in CI:
+  synthetic logs exercise the actual `--log ... --print` path, privacy, repeated sessions and the link cap.
 
 ### Bug 63: repeated shader warm-up slices on the render submission thread (bounded)
 
@@ -1654,9 +1661,10 @@ mutex repairs and whether play resumed (owner check M19).
     filtering and 90/120 FPS in the Esc menu (they are `.ini` options now), remappable hotkeys, `.xci` input, a
     smaller release zip.
 23. Bug 43: letters missing from text (see the bug for the next trace).
-24. Bugs 42 and 54: a check on a real AMD card. The first log from a release with bug 54 tells whether the
-    deferred delete fixed the crash; if it still crashes, the second start's log names the call (decode it with
-    `tools/glq_call_name.py` and that release's runtime exe). Also wanted: the RX 6600 player's log (low FPS, wrong
+24. Bugs 42 and 54: the early driver crash signature has recurred on v0.4.15; this is distinct from the
+    RX 6800 XT title hang. A relative wrapper offset needs the **same locally built runtime** to name it;
+    the CI build of the same release is not a reliable symbol match. The cause and a fix still need
+    verification on the affected AMD hardware. Also wanted: the RX 6600 player's log (low FPS, wrong
     textures, 2026-12-07) and the Linux hybrid laptop's log with the NVIDIA card (stuck on the first loading screen).
 25. Bug 44: the friend's log (and `SWR_ONLINE_UDP=1` on both) from the next party with a drop.
 26. Bug 45: update v0.3.11 to v0.4.0 in the Recomp Launcher and see the setup step run (and whether it asks for the

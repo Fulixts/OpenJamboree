@@ -59,6 +59,11 @@ and runs them with SDL's dummy audio device. Pass when every line says `PASS` an
 `tests/VALIDATION.txt` has the expected output. Run it after any change to `runtime/audio.c`, `audio_*.h`,
 `rec_*.c/h` or `rec_audio_time.h`. Otherwise it's optional.
 
+For launcher problem reports, run `python launcher/report_issue.py --selftest`. A long synthetic graphics
+crash must preserve this run's driver and queue diagnostics in the printed issue link, omit raw register,
+command and private-name data, and fit the 7,000-character URL limit. An ordinary setup failure keeps its
+scrubbed tail. The test does not open a browser or submit a report.
+
 ### Level 1m: macOS arm64 (no game data)
 
 ```sh

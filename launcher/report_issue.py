@@ -41,23 +41,85 @@ def scrub(text, user=None, nick=''):
     return re.sub(r'\b[0-9a-fA-F]{32,}\b', '<hex>', text)   # prod.keys values (32/64 hex digits); 16-digit hashes stay
 
 
+DRIVER_ERROR = 'The game crashed inside the graphics driver'
+# Recognized graphics modules only. Other DLL or executable names can be personal file names.
+DRIVER_DLL = (r'(?:atio6axx|atioglxx|amdvlk(?:32|64)|nvoglv(?:32|64)|nvoglnt|'
+              r'ig(?:9|11|12)icd(?:32|64)|ig(?:xelp|lhx)icd(?:32|64)|opengl32)\.dll')
+STAMP = re.compile(r'^\[[ \d.]+\]\s*')
+
+
+def graphics_crash(lines):
+    """Latest session and fatal only. Rebuild a bounded summary from typed fields, never raw dump rows."""
+    boot, header_end, active, result = 0, None, None, None
+    for n, line in enumerate(lines):
+        msg = STAMP.sub('', line).strip()
+        if msg.startswith('SwitchRecomp - '):
+            boot, header_end, active, result = n, None, None, None
+        elif msg.startswith('*** Crash (signal '):
+            if header_end is None: header_end = n
+            active, result = {}, None
+            m = re.match(r'^\*\*\* Crash \(signal (-?[0-9]{1,10})\)(?: |$)', msg)
+            if m: active['signal'] = m[1]
+        elif msg.startswith('FATAL: '):
+            result = None
+            if msg.startswith('FATAL: ' + DRIVER_ERROR + ' ('):
+                m = re.fullmatch(r'FATAL: ' + DRIVER_ERROR + r' \((' + DRIVER_DLL + r')\)\.', msg, re.I | re.ASCII)
+                dll = m[1].lower() if m else None
+                fields = active or {}
+                rows = []
+                if 'signal' in fields: rows.append('Signal: ' + fields['signal'])
+                if dll:
+                    where = dll
+                    if fields.get('module') == dll: where += ' +' + fields['offset']
+                    rows.append('Driver: ' + where)
+                if 'queue' in fields: rows.append('OpenGL queue: ' + fields['queue'])
+                if 'checked' in fields: rows.append('Per-call check: active at crash')
+                result = slice(boot, n if header_end is None else header_end), dll, rows or ['No recognized crash details.']
+            active = None
+        elif active is not None:
+            m = re.fullmatch(r'in (' + DRIVER_DLL + r') \+([0-9a-f]{1,8}), on a (?:game thread|runtime thread \(GPU, audio or window\))', msg, re.I | re.ASCII)
+            if m: active['module'], active['offset'] = m[1].lower(), m[2].lower()
+            m = re.match(r'OpenGL thread: (?:[0-9.]+ KB queued, )?(off|idle|waiting for the driver lock|in a batch)\b', msg)
+            if m:
+                state = m[1]
+                call = re.search(r'\(call at runtime\+([0-9a-f]{1,8})\)', msg, re.ASCII)
+                if state == 'in a batch' and call: state += ' (runtime+' + call[1] + ')'
+                active['queue'] = state
+            if msg.startswith('each OpenGL call was being checked:'):
+                active['checked'] = True
+    return result
+
+
 def build_url(log_text, title, log_name, user=None, nick=''):
     """the new-issue link, at most MAX_URL characters: the oldest tail lines go first when it is too long"""
     # scrubbed whole before the 300-character cut, so a cut can't leave half a nickname or key the scrub misses
     lines = [scrub(l.rstrip(), user, nick)[:300] for l in log_text.splitlines() if l.strip()]
+    crash = graphics_crash(lines)
+    details = None
+    if crash:
+        header_slice, dll, details = crash
+        lines = lines[header_slice]  # never take headers out of a free-form crash dump
+        # The production name is known. A renamed diagnostic file can contain a person's name.
+        if log_name not in ('SuperMarioPartyJamboree.log', 'setup.log'): log_name = 'game log'
+        # Do not reintroduce paths, registers, thread names or command buffers via the tail or fatal message.
+        if title.startswith(('Error: ' + DRIVER_ERROR, DRIVER_ERROR)):
+            title = 'Error: ' + DRIVER_ERROR + ((' (' + dll + ').') if dll else '.')
     header = [l for l in lines[:400] if HEADER.match(l)][:8]
-    tail = [l for l in lines if not HEADER.match(l) and not NOISE.match(l)][-TAIL:]
+    tail = [] if crash else [l for l in lines if not HEADER.match(l) and not NOISE.match(l)][-TAIL:]
     title = scrub(title, user, nick).strip()[:120] or 'Problem report'
     while True:
         body = ('**What were you doing when it happened?**\n\n\n'
-                '**Error**\n```\n%s\n```\n**System**\n```\n%s\n```\n**Last log lines**\n```\n%s\n```\n'
+                '**Error**\n```\n%s\n```\n**System**\n```\n%s\n```\n**%s**\n```\n%s\n```\n'
                 'Please also drag the full `%s` into this box (its folder opened next to this page). '
                 'Your user name and nickname were removed from the lines above.\n'
-                % (title, '\n'.join(header), '\n'.join(tail), log_name))
+                % (title, '\n'.join(header), 'Graphics crash details' if crash else 'Last log lines',
+                   '\n'.join(details if crash else tail), log_name))
         url = NEW_ISSUE + '?' + urllib.parse.urlencode({'labels': 'bug', 'title': title, 'body': scrub(body, user, nick)},
                                                        quote_via=urllib.parse.quote)
-        if len(url) <= MAX_URL or not tail: return re.sub(r'%.?$', '', url[:MAX_URL])
-        tail = tail[max(1, len(tail) // 8):]
+        if len(url) <= MAX_URL: return url
+        if tail: tail = tail[max(1, len(tail) // 8):]
+        elif header: header.pop()   # large encoded headers must not truncate the crash details or the URL
+        else: return re.sub(r'%.?$', '', url[:MAX_URL])
 
 
 def last_error(log_text):
@@ -82,6 +144,62 @@ def report(log, title=None):
     return build_url(text, title or last_error(text), os.path.basename(log), nick=nickname(os.path.dirname(os.path.abspath(log))))
 
 
+def graphics_selftest():
+    import pathlib, tempfile
+
+    def sample(card, offset, signal, state):
+        return [
+            '[   0.00] SwitchRecomp - Test',
+            '[   0.01] OpenGL: ' + card,
+            '*** Crash (signal %s) at host pc=private-pc, access to private-address ***' % signal,
+            '[   1.01]   in nvoglv64.dll +%s, on a runtime thread (GPU, audio or window)' % offset,
+            '[   1.01]   OpenGL thread: 0.3 KB queued, ' + state,
+            '[   1.01]   each OpenGL call was being checked: private diagnostic text',
+            '[   1.01]   thread 42 (private-thread-name)',
+            '[   1.01] system: private-forged-header',
+        ] + ['[   1.01]     #%d runtime+aaa 16 bytes private-payload' % n for n in range(100)] + [
+            r'[   1.02]   crash dump written: C:\Users\Private Person\private-trace.dmp',
+            '[   1.02] FATAL: ' + DRIVER_ERROR + ' (nvoglv64.dll).']
+
+    old = sample('old card', 'bb', 1, 'idle')
+    new = sample('test card', 'cc', -2, 'in a batch for 3 ms (call at runtime+aa), private-suffix')
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td) / 'private-player-name.log'
+        p.write_text('\n'.join(old + new), encoding='utf-8')
+        printed = subprocess.check_output([sys.executable, __file__, '--log', str(p), '--print'], text=True)
+    url = printed.splitlines()[-1]
+    body = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)['body'][0]
+    assert len(url) <= MAX_URL and '**Graphics crash details**' in body
+    for need in ('Signal: -2', 'Driver: nvoglv64.dll +cc', 'OpenGL queue: in a batch (runtime+aa)',
+                 'Per-call check: active at crash', 'test card'):
+        assert need in body, need
+    for unwanted in ('+bb', 'old card', 'private-', 'Private Person', '#99', '16 bytes', 'at host pc='):
+        assert unwanted not in body, unwanted
+
+    def details(lines):
+        log = '\n'.join(lines)
+        url = build_url(log, last_error(log), 'game.log')
+        assert len(url) <= MAX_URL
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)['body'][0]
+
+    # Trimming headers must not remove the diagnosis or split a percent-encoded character.
+    crowded = new[:2] + ['[   0.01] system: ' + '\u2605' * 280] * 8 + new[2:]
+    crowded_body = details(crowded)
+    assert 'Driver: nvoglv64.dll +cc' in crowded_body and '\ufffd' not in crowded_body
+    assert 'Your user name and nickname were removed' in crowded_body
+    # A second fatal without details, an unknown/path-like driver, and a new non-driver failure must not
+    # borrow previous structured details or echo unrecognized names.
+    private = old + ['[   2.00] FATAL: ' + DRIVER_ERROR + r' (D:\private-driver\custom.dll).']
+    assert 'No recognized crash details.' in details(private) and 'private-' not in details(private)
+    assert '**Graphics crash details**' not in details(new + ['[   2.00] FATAL: unrelated error'])
+    assert '**Graphics crash details**' not in details(['[   0.00] OpenJamboree setup test', 'failed to prepare'])
+    idle = [x for x in new if 'call was being checked' not in x]
+    idle = [x.replace('in a batch for 3 ms (call at runtime+aa), private-suffix', 'waiting for the driver lock') for x in idle]
+    idle_body = details(idle)
+    assert 'OpenGL queue: waiting for the driver lock' in idle_body
+    assert 'runtime+aa' not in idle_body and 'Per-call check' not in idle_body
+
+
 def selftest():
     log = '\n'.join(['[   0.00] SwitchRecomp - SuperMarioPartyJamboree (runtime 0.4.1)',
                      '[   0.01] system: Windows 10.0 build 26100, AMD Ryzen 5, 12 threads, 16.0 GB RAM',
@@ -102,6 +220,7 @@ def selftest():
     assert 'MarioF' not in cut and 'cdcdcdcd' not in cut, 'a line cut mid-value leaked it'
     assert scrub('/root/x and /rootfs', user='') == '/<user>/x and /rootfs'
     assert build_url('', '', 'setup.log').startswith(NEW_ISSUE)
+    graphics_selftest()
     print('report_issue selftest ok (%d characters)' % len(url))
 
 
