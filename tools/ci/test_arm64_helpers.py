@@ -55,6 +55,11 @@ for a, t in (('4s', 's'), ('2d', 'd'), ('2s', 's')):
 TESTS += [('fmaxv s3, v0.4s', 's'), ('fminnmv s3, v0.4s', 's'), ('faddp s3, v0.2s', 's'), ('faddp d3, v0.2d', 'D'),
           ('fmla s3, s0, v1.s[2]', 's'), ('fcvtn v3.4h, v0.4s', 's'), ('fcvtn2 v3.8h, v0.4s', 's'), ('fcvtn v3.2s, v0.2d', 'd'),
           ('fcvtl v3.4s, v0.4h', 'h'), ('fcvtl2 v3.2d, v0.4s', 's'), ('fcvtxn v3.2s, v0.2d', 'd'), ('frecpe s3, s0', 's')]
+# The static low-lane pairwise add and word interleaves must also match actual ARM;
+# use input/output register aliases and verify upper lanes on the 64-bit forms.
+TESTS += [('faddp v3.2s, v0.2s, v1.2s', 's'), ('faddp v0.2s, v0.2s, v1.2s', 's'),
+          ('zip1 v0.2s, v0.2s, v1.2s', 'i'), ('zip2 v1.2s, v0.2s, v1.2s', 'i'),
+          ('zip1 v3.4s, v0.4s, v1.4s', 'i'), ('zip2 v3.4s, v0.4s, v1.4s', 'i')]
 # half precision arithmetic (FEAT_FP16, swr_simd)
 for op in ('fadd', 'fmul', 'fmla', 'fmaxnm', 'fdiv', 'fcmge'):
     TESTS.append(('%s v3.8h, v0.8h, v1.8h' % op, 'h'))
