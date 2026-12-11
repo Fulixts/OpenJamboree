@@ -20,6 +20,11 @@ a synthetic Easy Setup build must select the installed GCC for both build steps 
 On native Windows after `setup.py --deps-only`, the same suite links the real LSFG wrapper and bundled
 SPIRV-Cross archive with the selected compiler and launches the tiny smoke executable; no game data needed.
 
+For bug 54, on Linux run
+`gcc -O2 -ffunction-sections -fdata-sections -Iruntime -Iruntime/khronos tools/ci/test_glq_diagnostics.c runtime/glq_gen.c -Wl,--gc-sections -o /tmp/test_glq_diagnostics && /tmp/test_glq_diagnostics`.
+Real queue producers and benign fake GL callbacks check that the snapshot names the queued draw/bind rather than
+a different GPU wait; unknown/idle operations are not attributed. This is not an AMD driver or gameplay test.
+
 Run `python tools/ci/test_prepare_dump.py` for install recovery (bug 66). A still-matching executable/code
 library must not be rebuilt just to recover data. Extraction, validation and relinking failures must not
 mark the release ready. The tests use invented local files and stub the extractor/build tools.

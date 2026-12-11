@@ -13,6 +13,7 @@ extern __thread int t_glq_direct;          /* set on threads that talk to GL dir
 extern u64 g_glq_upload_warn_ns;
 typedef struct { const char* name; void** real; void* q; void** pvar; } GlqEnt;
 extern const GlqEnt g_glq_tab[];
+const char* glq_generated_replay_name(void (*ex)(void*));
 void* glq_alloc(size_t sz, size_t extra, void (*ex)(void*));
 void glq_commit(void);
 void glq_sync(void (*ex)(void*), void* arg);
