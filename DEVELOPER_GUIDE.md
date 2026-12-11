@@ -137,6 +137,7 @@ before comparing game performance. It checks bit patterns, not FPS.
 | `runtime/backend_win32.c`, `backend_x11.c`, `backend_headless.c` | Window, input, F-key menus |
 | `runtime/lsfg.c` | Lossless Scaling frame generation integration |
 | `runtime/lan.c`, `lan_kind.h` | Multiplayer networking: adapter pick (`lan_kind.h` names ZeroTier/Radmin/Hamachi/Tailscale/WireGuard, tested by `tools/ci/test_lan_kind.c`), ldn:u rooms (ldn_mitm protocol, `docs/LAN_SPEC.md`), the game's sockets (bsd:u), DNS, the lobby, the connection test a joining game runs and the Windows firewall check and fix (bug 28). Two copies on one Mac need `sudo ifconfig lo0 alias 127.0.0.2 up` for a 127.0.0.2 test address; online tests need the real VPN IP instead (`.agents/docs/online-network.md`) |
+| `tools/ci/test_room_rejoin.c` | Regression for private-room reconnects using the real NPLN service dispatcher: an existing single caller retries without reseeding Gamesync; other users, passwords and capacity follow the normal rules. |
 | `runtime/online.c`, `npln.c` | The host's built-in server for online play (TLS + HTTP/2 gRPC, NPLN services, STUN) |
 | `tool/` | The GUI tool, `Install` scripts, `get_deps.py` |
 | `tool/dev/replay.c` | Offline replay of one captured draw (section 5.4) |
@@ -218,6 +219,12 @@ to select the setup folder containing `dump/`. No inputs are downloaded. The ded
 without booting the guest and times out after 300 s. Do not substitute `SWR_PRECOMPILE_EXIT=1`:
 it uses the gameplay path. `tools/shader_seed.py <romfs> --check <shader_inputs_v1.bin>` says how much
 of a played inputs file the seed covers (bug 52).
+
+On Windows Play, existing ordinary local shader binaries are checked by metadata during the optional
+startup pack walk, not opened for data. This hint does not verify a binary: the real loader still
+reads and validates it on use. When timing launch, report whether the application cache is populated
+and whether the paths have been opened before; time the first recognizable picture separately from
+later white transitions and frame pacing (bug 67).
 
 The save-library helper can stage hard links from a prepared build snapshot. Supply the snapshot
 directory, which must contain both binaries and its replay configuration (`Recomp.ini`).
