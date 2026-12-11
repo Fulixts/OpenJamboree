@@ -418,24 +418,41 @@ static void gl_thread(void* arg){ (void)arg;
       pm_lock(&g_qm); __atomic_store_n(&g_sleeping,1,__ATOMIC_RELEASE);
       if(__atomic_load_n(&g_qh,__ATOMIC_ACQUIRE)==t) pc_wait(&g_qc,&g_qm, g_vf_list? 500000 : 2000000);
       __atomic_store_n(&g_sleeping,0,__ATOMIC_RELEASE); pm_unlock(&g_qm); continue; }
-    int lk=glq_drv_lock(); g_drv_who=1; g_batch_t0=plat_ns();
+    int lk=glq_drv_lock(); g_drv_who=1; g_cur_ex=NULL; g_batch_t0=plat_ns();
     while(t!=h){
       QHdr* hd=(QHdr*)(g_q+t%Q_CAP); u32 sz=hd->size;
       g_cur_ex=hd->ex; hd->ex(hd->data); if(g_gl_check_until && plat_ns()<g_gl_check_until) r_glFinish();
       if(hd->big) free(hd->data);
       t+=sz; __atomic_store_n(&g_qt,t,__ATOMIC_RELEASE);
-      if(((++n)&255)==0){ if(g_vf_list) q_poll_fences(); if(g_wd_probe) q_wd_poll(); } }
+      if(((++n)&255)==0){ /* a fence poll is not the preceding queued operation */
+        if(g_vf_list){ g_cur_ex=NULL; q_poll_fences(); }
+        if(g_wd_probe){ g_cur_ex=NULL; q_wd_poll(); } } }
     g_batch_t0=0; g_drv_who=0; if(lk) glq_drv_unlock();
   } }
 
+/* Keep multi-operation records (pool refill, sync trampoline, watchdog fences, etc.) unnamed:
+   the GPU thread may be waiting for a different command behind the one executing. */
+static const char* glq_replay_name(void (*ex)(void*)){
+  if(!ex) return NULL;
+  static const struct { void (*fn)(void*); const char* name; } manual[]={
+    {e_bb,"glBindBuffer"},{e_ps,"glPixelStorei"},{e_en,"glEnable"},{e_dis,"glDisable"},
+    {e_eni,"glEnablei"},{e_disi,"glDisablei"},{e_cm,"glColorMask"},{e_cmi,"glColorMaski"},
+    {e_rp,"glReadPixels"},{e_gti,"glGetTexImage"}};
+  for(size_t i=0;i<sizeof manual/sizeof manual[0];i++) if(manual[i].fn==ex) return manual[i].name;
+  return glq_generated_replay_name(ex);
+}
+
 /* one line for the stall dump: is the GL thread stuck inside the driver, idle, or waiting for the driver lock */
 void glq_stall_report(char* out, size_t cap){
+  if(!cap) return;
   out[0]=0; if(!g_active){ snprintf(out,cap,"off"); return; }
   u64 h=__atomic_load_n(&g_qh,__ATOMIC_ACQUIRE), t=__atomic_load_n(&g_qt,__ATOMIC_ACQUIRE), b0=g_batch_t0;
-  int o=snprintf(out,cap,"%.1f KB queued, ",(h-t)/1024.0);
-  if(b0){ char m[64]; u64 off=0; void* ex=(void*)g_cur_ex;
-    if(!plat_addr_module((u64)(uintptr_t)ex,m,sizeof m,&off)) snprintf(m,sizeof m,"?");
-    snprintf(out+o,cap-o,"in a batch for %.0f ms (call at %s+%llx)",(plat_ns()-b0)/1e6,m,(unsigned long long)off); }
+  snprintf(out,cap,"%.1f KB queued, ",(h-t)/1024.0); size_t o=strlen(out);
+  if(b0){ char m[64]; u64 off=0; void (*ex)(void*)=g_cur_ex;
+    snprintf(out+o,cap-o,"in a batch for %.0f ms",(plat_ns()-b0)/1e6);
+    if(ex){ const char* name=glq_replay_name(ex); o=strlen(out);
+      if(!plat_addr_module((u64)(uintptr_t)ex,m,sizeof m,&off)) snprintf(m,sizeof m,"?");
+      snprintf(out+o,cap-o," (call at %s+%llx)%s%s",m,(unsigned long long)off,name? ", queued operation: " : "",name? name : ""); } }
   else if(h!=t) snprintf(out+o,cap-o,"waiting for the driver lock");
   else snprintf(out+o,cap-o,"idle%s",g_vf_list? ", polling fences" : "");
   u64 w0=g_wait_t0; const char* wn=g_wait_name; size_t l=strlen(out);

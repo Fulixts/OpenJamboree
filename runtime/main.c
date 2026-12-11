@@ -275,7 +275,7 @@ void crash_report(void* host_pc, void* fault, int sig){
     logf_(0,"  in %s +%llx, %s\n",mod,(unsigned long long)moff,t? "on a game thread" : "on a runtime thread (GPU, audio or window)");
   { extern void glq_stall_report(char*,size_t); char g[256]; glq_stall_report(g,sizeof g); logf_(0,"  OpenGL thread: %s\n",g); }
   { extern u64 g_gl_check_until; if(g_gl_check_until && plat_ns()<g_gl_check_until)
-      logf_(0,"  each OpenGL call was being checked: the \"call at\" above is the one the driver failed on (tools/glq_call_name.py names it)\n"); }
+      logf_(0,"  each OpenGL call was being checked: the queued operation is context, not proof of a driver fault in that call (offsets require this exact executable)\n"); }
   { extern void gl_driver_messages(char*,size_t); char g[400]; gl_driver_messages(g,sizeof g); logf_(0,"  video driver messages: %s\n",g); }
   /* the fallback when the log can't explain a crash: a small crash dump, only when the player turned it on */
   if(g_opt_crash_dump){ char dp[1300]; time_t now=time(NULL); struct tm* lt=localtime(&now); char ts[32]="";

@@ -5,12 +5,12 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
 | Boot, loading screen | works |
-| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
+| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash checks GL calls and the log names known queued operations, not necessarily the cause). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
 | Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link; posting needs the player's own Submit (bug 62). Checked on Windows in background runs; not yet clicked through or run on Linux |
@@ -1103,6 +1103,15 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   names `glBindBuffer`, `glCopyBufferSubData` and `glDrawElementsInstancedBaseVertexBaseInstance` from their
   wrappers' offsets in that build's exe (checked against its symbol table). Not checked on AMD.
 
+- **2026-12-11 follow-up (fork issues #49, #50, #52)**: the crash signature recurs on AMD. A runtime
+  compiled on another PC can have different wrapper offsets even when the release version matches.
+  The stall/crash report now looks up the *recorded replay function* in this process's fixed name table.
+  A known operation is named alongside its existing relative offset; an unrecognized record or generic
+  synchronous trampoline is not guessed from the thread waiting behind it. No lookup is performed in
+  the draw/dispatch path and no packet arguments are added to the log. The GPU may execute work later:
+  this snapshot, even with per-call checking active, does not identify the driver fault by itself.
+  Real queued draw and bind records with fake driver callbacks passed without hardware. No AMD retest.
+
 ### Bug 55: a failed setup's Recomp Launcher report carried `CHANGELOG.txt` instead of a log (fixed)
 
 - **Evidence** (developer hub, 2026-12-08): two "Won't run" reports from a failed setup had a log attached, and both
@@ -1519,6 +1528,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-11 | Offline graphics diagnostic (no game or GPU) | Queued indexed draw and buffer bind correctly distinguished from a separate producer wait; unknown records stay unnamed | evidence for future reports, not a fix or retest of the AMD crash (bug 54) |
 | 2026-12-08 | GitHub issue link, scratch `games/` of this branch (runtime and game code built from it), background | Failed setup (`prepare.py` with a missing `prod.keys` under the home folder): the last lines are the reason and a 1,224-character link titled `Setup failed: The prod.keys file is missing: C:\Users\<user>/...`. Forced crash (`SWR_CRASH_TEST=driver`, `SWR_REPORT_ISSUE=print`): crash handler, `FATAL: The game crashed inside the graphics driver (nvoglv64.dll)`, then a 5,191-character link with the runtime, system, OpenGL lines and the last 48 log lines; neither link holds the Windows user name or the test nickname. An older code DLL's `fatal()` gave a correct link too | works (bug 62); the Yes/No box and the browser opening not clicked here, Linux dialogs not run |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, fullscreen | Twice in one evening: another window put in front of the game for a while; on returning, the image was frozen and the music stuttered, and only closing the window got out. The session log shows FPS decaying 70 -> 30 over ~2.5 min, then frame 211248 stuck at 0.0 FPS (GPU idle) for over 10 min; its thread dump has the nn::async workers in the cycle of bug 58 | recovery added (bug 58); owner check M19 |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, online alone over ZeroTier (the friend's game left open from the previous session) | Entering Online never connected: `no host found on the network (online_host=auto)`, the npln DNS answer `-` on every retry. Adapter, firewall and id token all fine. A UDP 47450 sniff showed the friend's idle game helloing undecided every 2 s | bug 56 (the election is blocked by the idle game); fix built, owner check M17 |

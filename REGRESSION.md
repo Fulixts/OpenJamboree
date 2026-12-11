@@ -7,6 +7,11 @@ For the December player-report fixes, run `python tools/ci/test_prepare_progress
 `gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o test_render_budget`. The former exercises
 real subprocess output and errors; the latter checks frame-rate admission and shader-queue pacing without game assets.
 
+For bug 54, on Linux run
+`gcc -O2 -ffunction-sections -fdata-sections -Iruntime -Iruntime/khronos tools/ci/test_glq_diagnostics.c runtime/glq_gen.c -Wl,--gc-sections -o /tmp/test_glq_diagnostics && /tmp/test_glq_diagnostics`.
+Real queue producers and benign fake GL callbacks check that the snapshot names the queued draw/bind rather than
+a different GPU wait; unknown/idle operations are not attributed. This is not an AMD driver or gameplay test.
+
 Run `python tools/ci/test_prepare_dump.py` for install recovery (bug 66). A still-matching executable/code
 library must not be rebuilt just to recover data. Extraction, validation and relinking failures must not
 mark the release ready. The tests use invented local files and stub the extractor/build tools.

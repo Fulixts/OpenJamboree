@@ -58,6 +58,11 @@ each download against its SHA-256. `tool/get_deps.py` holds the pinned URLs and 
 
 ---
 
+When reading a stall/crash log, `queued operation: gl...` is an optional static label matched by the running
+executable to its own queue replay function. A GPU-thread wait on the same line is a different observation.
+Do not map another executable's offsets or infer which call caused an asynchronous driver failure. If the
+snapshot has no known label, leave it unknown and retain the existing offset (bug 54).
+
 ## 2. Building
 
 All commands run from the `SwitchRecomp` folder.
