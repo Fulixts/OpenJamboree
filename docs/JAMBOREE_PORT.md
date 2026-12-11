@@ -727,6 +727,9 @@ first time they enter each scene, smooth the second time.
   In the first 60 s of the first launch the background compiles cost a little: 93 slow frames instead of 72, the
   longest 0.8 s instead of 1.3 s.
 
+- **Extended effect controls (PR #45).** Some first-visit effects were missing from local shader seeds because the extractor rejected valid NVN control sections at or above 4 KiB.
+  It now checks the declared ranges against the full local asset instead. Existing valid seeds are not automatically rescanned; see [evidence and limits](EXTENDED_SHADER_CONTROLS.md).
+
 ### Bug 45: a Recomp Launcher update kept playing the old build (fixed)
 
 - **Evidence** (owner, 2026-12-07): after updating in the Recomp Launcher, the game still showed the old Esc menu; only
@@ -1545,6 +1548,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-11 | Windows, Lumber Tumble first visit | In the first 4.5 s, the corrected local archive preparation reduced source compiles from 36 to 1; the bridge was textured at the first sampled frame (+2.14 s). | Bounded playtest; entry hitches remained. Not a 60 FPS or loading-time guarantee. [Details](EXTENDED_SHADER_CONTROLS.md). |
 | 2026-12-08 | GitHub issue link, scratch `games/` of this branch (runtime and game code built from it), background | Failed setup (`prepare.py` with a missing `prod.keys` under the home folder): the last lines are the reason and a 1,224-character link titled `Setup failed: The prod.keys file is missing: C:\Users\<user>/...`. Forced crash (`SWR_CRASH_TEST=driver`, `SWR_REPORT_ISSUE=print`): crash handler, `FATAL: The game crashed inside the graphics driver (nvoglv64.dll)`, then a 5,191-character link with the runtime, system, OpenGL lines and the last 48 log lines; neither link holds the Windows user name or the test nickname. An older code DLL's `fatal()` gave a correct link too | works (bug 62); the Yes/No box and the browser opening not clicked here, Linux dialogs not run |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, fullscreen | Twice in one evening: another window put in front of the game for a while; on returning, the image was frozen and the music stuttered, and only closing the window got out. The session log shows FPS decaying 70 -> 30 over ~2.5 min, then frame 211248 stuck at 0.0 FPS (GPU idle) for over 10 min; its thread dump has the nn::async workers in the cycle of bug 58 | recovery added (bug 58); owner check M19 |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, online alone over ZeroTier (the friend's game left open from the previous session) | Entering Online never connected: `no host found on the network (online_host=auto)`, the npln DNS answer `-` on every retry. Adapter, firewall and id token all fine. A UDP 47450 sniff showed the friend's idle game helloing undecided every 2 s | bug 56 (the election is blocked by the idle game); fix built, owner check M17 |
