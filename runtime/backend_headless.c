@@ -43,7 +43,7 @@ void frontend_frame(void){
     pm_lock(&g_hl); if(g_shot[0]){ char p[1100]; snprintf(p,sizeof p,"%s.ppm",g_shot); save_ppm(p); }
     u64 h=1469598103934665603ull; if(g_last) for(int i=0;i<g_lw*g_lh;i++){ h^=g_last[i]; h*=1099511628211ull; }
     fprintf(stderr,"\nframes=%d hash=%016llx %dx%d\n",g_frames,(unsigned long long)h,g_lw,g_lh); pm_unlock(&g_hl);
-    extern void save_hints(void); save_hints(); fflush(NULL); _exit(0); }
+    extern void save_hints(void); extern void gpu_gl_cache_finish(void); save_hints(); gpu_gl_cache_finish(); fflush(NULL); _exit(0); }
 }
 
 #if defined(_WIN32)

@@ -455,14 +455,34 @@ static void texcache_path(u64 k, char* out, size_t n, int mkdirs){
   snprintf(out,n,"%s%s_texcache",g_exedir,g_exename); if(mkdirs) plat_mkdir(out);
   size_t l=strlen(out); snprintf(out+l,n-l,"/%02x",(unsigned)(k>>56)); if(mkdirs) plat_mkdir(out);
   l=strlen(out); snprintf(out+l,n-l,"/%016llx.bc3",(unsigned long long)k); }
+#include "texture_cache_writer.h"
+static TcQ g_txq;
+static int texcache_write_async_file(u64 key,const u8* bytes,size_t size){
+  char path[1400];texcache_path(key,path,sizeof path,1);
+  return tcq_publish(path,bytes,size);
+}
+void gpu_gl_cache_finish(void){
+  if(!__atomic_load_n(&g_txq.ready,__ATOMIC_ACQUIRE))return;
+  int drained=tcq_close(&g_txq,1500000000ull);
+  pm_lock(&g_txq.lock);
+  LOG("texcache: writer %s: %llu/%llu completed, %llu failed, %llu synchronous, peak %u jobs / %llu bytes\n",
+      drained?"drained":"deadline reached",(unsigned long long)g_txq.done_jobs,(unsigned long long)g_txq.enq,
+      (unsigned long long)g_txq.failures,(unsigned long long)g_txq.sync_fallback,g_txq.peak_n,
+      (unsigned long long)g_txq.peak);
+  pm_unlock(&g_txq.lock);
+}
 static u8* texcache_get(u64 k, size_t want){
-  if(!k) return NULL; char p[1400]; texcache_path(k,p,sizeof p,0);
+  if(!k) return NULL;
+  u8* pending=tcq_copy(&g_txq,k,want); if(pending) return pending;
+  char p[1400]; texcache_path(k,p,sizeof p,0);
   FILE* f=fopen(p,"rb"); if(!f) return NULL;
   u8* b=malloc(want+16); size_t got= b? fread(b,1,want+1,f) : 0; fclose(f);
   if(got!=want){ free(b); return NULL; }
   static u64 hits; if(!(hits++&1023)) LOG("texcache: %llu textures read back from disk\n",(unsigned long long)hits);
   return b; }
 static void texcache_put(u64 k, const u8* b, size_t n){
+  /* Unset/disabled leaves the original synchronous cache writer intact. */
+  if(__atomic_load_n(&g_txq.ready,__ATOMIC_ACQUIRE)){ tcq_store(&g_txq,k,b,n); return; }
   if(!k) return; char p[1400], t[1420]; texcache_path(k,p,sizeof p,1); snprintf(t,sizeof t,"%s.tmp",p);
   FILE* f=fopen(t,"wb"); if(!f) return; size_t w=fwrite(b,1,n,f); fclose(f);
   if(w!=n || rename(t,p)) remove(t); }
@@ -4720,6 +4740,11 @@ static void gpu_thread(void* arg){ t_gpu_thread=1;
 }
 
 void gpu_gl_start(void){
+  const char* async_cache=getenv("SWR_ASYNC_TEXTURE_CACHE");
+  if(async_cache&&!strcmp(async_cache,"1")&&!__atomic_load_n(&g_txq.ready,__ATOMIC_ACQUIRE)){
+    tcq_init(&g_txq,texcache_write_async_file);
+    LOG("texcache: opt-in bounded BC3 writer enabled\n");
+  }
   pm_init(&g_ql); pc_init(&g_qcv); pc_init(&g_qspace);
   if(plat_thread(gpu_thread,NULL,64u<<20)) fatal("could not create the GPU thread");
   while(!g_gl_ready) plat_sleep_ns(1000000);

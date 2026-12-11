@@ -1392,6 +1392,13 @@ states. This verifies launcher decisions, not every asset, loading time, or game
 
 ## 4. Diagnostic switches added
 
+- `SWR_ASYNC_TEXTURE_CACHE=1` (OpenGL, experimental; unset for the original synchronous writer):
+  copies already converted BC3 blocks to a FIFO worker, at most 256 entries / 32 MiB including the
+  entry being written. Pending reads use a copy of those bytes. A full queue or failed worker
+  falls back to a synchronous write. A complete temporary is renamed into place; interruption can
+  leave an ignored temporary and an unpersisted entry is rebuilt on demand. Normal exit gives the
+  optional cache a bounded drain. It does not precompute textures or shaders and does not change saves.
+
 | Env var | Effect |
 | --- | --- |
 | `SWR_REPORT_ISSUE=print` | a fatal error skips its dialog and prints the GitHub issue link `launcher/report_issue.py` builds from the log (tests of bug 62) |
@@ -1519,6 +1526,8 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-11 | Native Windows OpenGL, RTX 3060, first board visit with an isolated cache | Same 156 texture uploads / 233 misses: largest cold frame ~999 -> 626 ms, or ~1,003 -> 604 ms in reverse order. In the first pair 705/705 cache files were byte-identical; reopening the same cache took ~483 vs ~466 ms. The observed white transition did not shorten. | Clean distribution runtime and ordinary guest module reached the board, closed normally, wrote 705/705 byte-identical entries without failures or leftovers. Opt-in for the first-write hitch only. |
+| 2026-12-11 | Lumber Tumble with bots, visible/muted native Windows, FPS overlay on in both arms | Verified active play: 59.999 FPS synchronous vs 59.990 FPS queued over 12.5 s each, p95 18.48/18.39 ms, one swap per measured frame. Separate board-motion samples ended at the shop with different characters and dice (53.86 vs 52.48); not a controlled difference. | No measured gain in this minigame; 60 FPS sustained on every board is unverified. |
 | 2026-12-08 | GitHub issue link, scratch `games/` of this branch (runtime and game code built from it), background | Failed setup (`prepare.py` with a missing `prod.keys` under the home folder): the last lines are the reason and a 1,224-character link titled `Setup failed: The prod.keys file is missing: C:\Users\<user>/...`. Forced crash (`SWR_CRASH_TEST=driver`, `SWR_REPORT_ISSUE=print`): crash handler, `FATAL: The game crashed inside the graphics driver (nvoglv64.dll)`, then a 5,191-character link with the runtime, system, OpenGL lines and the last 48 log lines; neither link holds the Windows user name or the test nickname. An older code DLL's `fatal()` gave a correct link too | works (bug 62); the Yes/No box and the browser opening not clicked here, Linux dialogs not run |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, fullscreen | Twice in one evening: another window put in front of the game for a while; on returning, the image was frozen and the music stuttered, and only closing the window got out. The session log shows FPS decaying 70 -> 30 over ~2.5 min, then frame 211248 stuck at 0.0 FPS (GPU idle) for over 10 min; its thread dump has the nn::async workers in the cycle of bug 58 | recovery added (bug 58); owner check M19 |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, online alone over ZeroTier (the friend's game left open from the previous session) | Entering Online never connected: `no host found on the network (online_host=auto)`, the npln DNS answer `-` on every retry. Adapter, firewall and id token all fine. A UDP 47450 sniff showed the friend's idle game helloing undecided every 2 s | bug 56 (the election is blocked by the idle game); fix built, owner check M17 |

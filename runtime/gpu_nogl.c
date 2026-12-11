@@ -21,6 +21,7 @@ void r3d_cb_bind_gl(GpuChannel* ch,int s,u32 v){ (void)ch;(void)s;(void)v; }
 void gpu_gl_dump_rts(void){}
 
 void gpu_gl_rec_finish(void){}
+void gpu_gl_cache_finish(void){}
 
 void gpu_gl_rt_flush(u64 a){ (void)a; }
 
