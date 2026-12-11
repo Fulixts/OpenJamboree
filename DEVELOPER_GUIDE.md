@@ -133,6 +133,7 @@ Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESS
 | `runtime/backend_win32.c`, `backend_x11.c`, `backend_headless.c` | Window, input, F-key menus |
 | `runtime/lsfg.c` | Lossless Scaling frame generation integration |
 | `runtime/lan.c`, `lan_kind.h` | Multiplayer networking: adapter pick (`lan_kind.h` names ZeroTier/Radmin/Hamachi/Tailscale/WireGuard, tested by `tools/ci/test_lan_kind.c`), ldn:u rooms (ldn_mitm protocol, `docs/LAN_SPEC.md`), the game's sockets (bsd:u), DNS, the lobby, the connection test a joining game runs and the Windows firewall check and fix (bug 28). Two copies on one Mac need `sudo ifconfig lo0 alias 127.0.0.2 up` for a 127.0.0.2 test address; online tests need the real VPN IP instead (`.agents/docs/online-network.md`) |
+| `tools/ci/test_lan_route.c` | Calls the real adapter picker with synthetic Linux interface/route answers (no packets). An explicit adapter wins; routed /32 and overlapping prefixes follow a known peer's route. |
 | `runtime/online.c`, `npln.c` | The host's built-in server for online play (TLS + HTTP/2 gRPC, NPLN services, STUN) |
 | `tool/` | The GUI tool, `Install` scripts, `get_deps.py` |
 | `tool/dev/replay.c` | Offline replay of one captured draw (section 5.4) |

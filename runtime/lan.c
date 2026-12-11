@@ -50,6 +50,8 @@ u32 online_host_ip(void);
 u16 online_port(void);
 #define plat_sleep_ms(ms) plat_sleep_ns((i64)(ms)*1000000)
 
+#define LOBBY_PORT 47450
+
 /* ============================================================ adapter */
 typedef struct { u32 ip, mask; char name[96]; int kind, nobc; } NetIf;   /* ip and mask in host order; kind: lan_kind.h, nobc: no broadcast */
 static NetIf g_if; static int g_if_ready;
@@ -98,16 +100,17 @@ int lan_list_ifaces(NetIf* out, int max){
 static u32 parse_ip(const char* s){ unsigned a,b,c,d; if(sscanf(s,"%u.%u.%u.%u",&a,&b,&c,&d)!=4) return 0; return (a<<24)|(b<<16)|(c<<8)|d; }
 static void ip_str(u32 ip, char* o){ sprintf(o,"%u.%u.%u.%u",ip>>24,(ip>>16)&255,(ip>>8)&255,ip&255); }
 
-/* the default route's source address: a UDP "connect" to a public address picks it without sending anything */
-static u32 default_route_ip(void){
+/* Which source address would the OS use for this IPv4 destination? A UDP connect chooses
+   a local route; no packet is sent and it is not evidence that a peer is online. */
+static u32 route_source_ip(u32 destination,u16 port){
   SOCKET s=socket(AF_INET,SOCK_DGRAM,0); if(s==INVALID_SOCKET) return 0;
-  struct sockaddr_in a={0}; a.sin_family=AF_INET; a.sin_port=htons(53); a.sin_addr.s_addr=htonl(0x08080808);
+  struct sockaddr_in a={0}; a.sin_family=AF_INET; a.sin_port=htons(port); a.sin_addr.s_addr=htonl(destination);
   u32 ip=0; if(!connect(s,(struct sockaddr*)&a,sizeof a)){ struct sockaddr_in m; socklen_t l=sizeof m; if(!getsockname(s,(struct sockaddr*)&m,&l)) ip=ntohl(m.sin_addr.s_addr); }
   CLOSESOCK(s); return ip; }
 
-/* online_host is an address outside the adapter in use: in Docker without host networking the game sits on the
-   container's own network, its address is unreachable for the others, and a match drops when they answer */
-int lan_off_host_net(void){ u32 h=parse_ip(ini_value("online_host","")); return h && (h>>24)!=127 && g_if.ip && ((g_if.ip^h)&g_if.mask)!=0; }
+/* A different subnet on a broadcast LAN is a useful diagnostic, not proof of a broken route.
+   On point-to-point and /32 adapters a remote peer is routinely outside the displayed subnet. */
+int lan_off_host_net(void){ u32 h=parse_ip(ini_value("online_host","")); return h && (h>>24)!=127 && g_if.ip && !g_if.nobc && ((g_if.ip^h)&g_if.mask)!=0; }
 
 void lan_pick(void){
   net_startup();
@@ -124,16 +127,22 @@ void lan_pick(void){
   /* automatic: the adapter that reaches the host or a listed friend (any kind), then ZeroTier, Radmin, Hamachi,
      then the one with the default route */
   u32 known[17]; int nk=0; known[nk++]=parse_ip(ini_value("online_host","")); for(int i=0;i<g_npeers;i++) known[nk++]=g_peers[i];
-  for(int k=0;k<nk && !g_if.ip && !w;k++) for(int i=0;i<n && !g_if.ip && known[k];i++) if(((l[i].ip^known[k])&l[i].mask)==0) g_if=l[i];
+  for(int k=0;k<nk && !g_if.ip && !w;k++) if(known[k]){
+    /* A remote WireGuard peer can have a separate /32 and overlapping LAN/VPN prefixes
+       don't tell us which interface is routed. Honor the kernel's *local* source first. */
+    u32 src=route_source_ip(known[k],LOBBY_PORT);
+    for(int i=0;i<n && !g_if.ip && src;i++) if(l[i].ip==src) g_if=l[i];
+    for(int i=0;i<n && !g_if.ip;i++) if(((l[i].ip^known[k])&l[i].mask)==0) g_if=l[i];
+  }
   for(int kind=IF_ZEROTIER;kind<IF_KINDS && !g_if.ip && !w;kind++) for(int i=0;i<n && !g_if.ip && lan_kind_auto(kind);i++) if(l[i].kind==kind) g_if=l[i];
-  if(!g_if.ip && !w){ u32 d=default_route_ip(); for(int i=0;i<n && !g_if.ip;i++) if(l[i].ip==d) g_if=l[i]; }
+  if(!g_if.ip && !w){ u32 d=route_source_ip(0x08080808,53); for(int i=0;i<n && !g_if.ip;i++) if(l[i].ip==d) g_if=l[i]; }
   if(!g_if.ip && n && !w) g_if=l[0];
   if(!g_if.mask) g_if.mask=0xFFFFFF00u;
   char a[20],m[20]; ip_str(g_if.ip,a); ip_str(g_if.mask,m);
   if(g_if.ip) LOG("lan: adapter %s, %s mask %s%s%s%s, %d peer(s)\n",g_if.name,a,m,g_if.kind? " (" : "",lan_kind_name[g_if.kind],g_if.kind? ")" : "",g_npeers);
   else LOG("lan: no usable network adapter (lan_interface=%s)\n",want);
-  if(lan_off_host_net()) LOG("online: this PC has no address on the host's network (online_host=%s): the host can't reach it and a "
-    "match drops after a few seconds. Join that network here (ZeroTier...); in Docker or a VM use the host's network (docker run --network host)\n",ini_value("online_host",""));
+  if(lan_off_host_net()) LOG("online: online_host=%s is outside this LAN adapter's subnet; if joining fails, check the adapter and whether "
+    "the host can reach the address this game advertises (especially in a VM or container)\n",ini_value("online_host",""));
   if(g_if.nobc) LOG("lan: %s carries no broadcast: friends are found through lan_peers= and through whoever reaches this PC first\n",g_if.name);
   g_if_ready=1; }
 
@@ -868,7 +877,6 @@ int online_is_host(void){
 /* ============================================================ lobby: every game with online=1 says hello every 2 s
    (UDP broadcast on port 47450 of the chosen adapter, plus lan_peers): "OJLOBBY2", an instance id, 1 if it hosts, its server port, the
    nickname. The Esc menu lists who answered in the last 6 s, so players see each other before the online mode starts */
-#define LOBBY_PORT 47450
 typedef struct { u32 ip, id; int host; u16 port; char nick[32]; u64 seen, first; } LobbyPeer;
 static LobbyPeer g_lob[16]; static PMutex g_loblk; static u32 g_lobid; static u64 g_lob_t0;
 static void lobby_thread(void* arg){ (void)arg;
