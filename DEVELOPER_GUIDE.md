@@ -112,6 +112,10 @@ named in `games/setup.log`; keep it until the recovered installation has been ch
 
 Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESSION.md.
 
+Changes to the ARM reciprocal-square-root estimate in `runtime/cpu_helpers.c` need a game-code rebuild,
+not just a new runtime executable. Run the [estimate regression check](REGRESSION.md#level-1-unit-tests)
+before comparing game performance. It checks bit patterns, not FPS.
+
 ---
 
 ## 3. Where things are

@@ -59,6 +59,19 @@ and runs them with SDL's dummy audio device. Pass when every line says `PASS` an
 `tests/VALIDATION.txt` has the expected output. Run it after any change to `runtime/audio.c`, `audio_*.h`,
 `rec_*.c/h` or `rec_audio_time.h`. Otherwise it's optional.
 
+For ARM reciprocal-square-root estimates in `runtime/cpu_helpers.c`, run the same test as the three build jobs.
+From the repository root on Linux or macOS:
+
+```sh
+cc -std=gnu17 -O2 -fno-strict-aliasing -fwrapv -Iruntime tools/ci/test_rsqrt_est.c -lm -o /tmp/test_rsqrt_est
+/tmp/test_rsqrt_est
+```
+
+On Windows use MinGW GCC with the same flags and an `.exe` output. The test compares all 384 normalized
+buckets to an independent integer reference, checks the F32/F64 and unsigned input boundaries, and
+checks special floating-point bit patterns. It needs no game data or GPU. A pass prints
+`All 384 integer buckets and their FP/unsigned boundaries match.` and exits 0.
+
 ### Level 1m: macOS arm64 (no game data)
 
 ```sh
