@@ -37,6 +37,7 @@ Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.
 | Save dates | **fixed** (bug 6): parties were dated 12/31/1969 |
 | Mode list backdrop | not reproduced: the gray panel seen there is the game's own Offline Data dialog |
 | Reading the user's dump in place | works (`game_dump=`), nothing copied |
+| Windows Easy Setup compiler | both builds use the installed GCC rather than a similarly named driver from PATH (bug 68) |
 | Setup after moving or losing game data | on a setup retry, a current build can recover its data or relink a verified local dump without recompiling; not a scan on every Play (bug 66) |
 | Dialog boxes, text bubbles, dice counters | **fixed** (bug 7): they were clipped away. Coin change popups ("-5" when buying at the shop) show too |
 | Characters missing (Mario in character select and on the board) | **fixed** with bug 7: all previews render |
@@ -1331,6 +1332,15 @@ other platforms keep the previous probe. A hint is not a validated hit: the actu
 reopens the file, reads its contents, and checks the driver's link result. Shader formats, cache
 writes, preparation and timeout/recovery policies are unchanged. No cache or settings reset is needed.
 
+### Bug 68: Windows Easy Setup can link its GNU C++ archive with the wrong compiler
+
+Issues #32 and #37 report unresolved `std::__cxx11::basic_string` symbols from the bundled SPIRV-Cross
+archive, with clang/LLD in the runtime link. After installing its private GCC/G++ toolchain, Easy Setup
+did not pass its path to either build: the recompiler's automatic search could choose a target-prefixed
+compiler on PATH first (or TCC). The launcher now passes the installed GCC explicitly for both the runtime
+and game module. Manual compiler selection in the developer CLI and existing ready installations are unchanged.
+The selection failure is reproduced with a conflicting PATH; the original players' setups were not retested.
+
 ## 3. Features added
 
 - GitHub issue link on errors, 2026-12-08 (bug 62): a crash or fatal error asks "Open a GitHub issue with this
@@ -1560,6 +1570,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 | 2026-12-11 | Windows, Lumber Tumble first visit | In the first 4.5 s, the corrected local archive preparation reduced source compiles from 36 to 1; the bridge was textured at the first sampled frame (+2.14 s). | Bounded playtest; entry hitches remained. Not a 60 FPS or loading-time guarantee. [Details](EXTENDED_SHADER_CONTROLS.md). |
 | 2026-12-10 | Mega Wiggler, fixed board camera; native Windows, Ryzen 9 5900XT, RTX 3060, 100% scale, no generated frames | The same process switched between the original reciprocal-square-root helper and the table. Mean native FPS rose 1.7% in A/B/B/A order and 2.5% in B/A/A/B order. | Fixed camera only. A separate table run averaged 59.045 FPS at the HUD. Rolls and movement still fell below 60. |
 | 2026-12-10 | Lumber Tumble with moving bots, same PC and visited cache | Original: 59.999 native FPS; table: 59.995. The bridge and match rendered normally. | No measured minigame FPS or tail-latency improvement. No macOS gameplay test. |
+| 2026-12-11 | Easy Setup, synthetic Windows selection | Two compiler candidates; both build commands now point to the release-local GCC | regression reproduced before the fix; native archive link smoke runs in Windows CI, not a player retest |
 | 2026-12-08 | GitHub issue link, scratch `games/` of this branch (runtime and game code built from it), background | Failed setup (`prepare.py` with a missing `prod.keys` under the home folder): the last lines are the reason and a 1,224-character link titled `Setup failed: The prod.keys file is missing: C:\Users\<user>/...`. Forced crash (`SWR_CRASH_TEST=driver`, `SWR_REPORT_ISSUE=print`): crash handler, `FATAL: The game crashed inside the graphics driver (nvoglv64.dll)`, then a 5,191-character link with the runtime, system, OpenGL lines and the last 48 log lines; neither link holds the Windows user name or the test nickname. An older code DLL's `fatal()` gave a correct link too | works (bug 62); the Yes/No box and the browser opening not clicked here, Linux dialogs not run |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, fullscreen | Twice in one evening: another window put in front of the game for a while; on returning, the image was frozen and the music stuttered, and only closing the window got out. The session log shows FPS decaying 70 -> 30 over ~2.5 min, then frame 211248 stuck at 0.0 FPS (GPU idle) for over 10 min; its thread dump has the nn::async workers in the cycle of bug 58 | recovery added (bug 58); owner check M19 |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, online alone over ZeroTier (the friend's game left open from the previous session) | Entering Online never connected: `no host found on the network (online_host=auto)`, the npln DNS answer `-` on every retry. Adapter, firewall and id token all fine. A UDP 47450 sniff showed the friend's idle game helloing undecided every 2 s | bug 56 (the election is blocked by the idle game); fix built, owner check M17 |

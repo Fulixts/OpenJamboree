@@ -55,6 +55,9 @@ time (`docs/MACOS.md`). macOS builds only for itself: no Windows cross target.
 
 Run `setup.py`. It downloads Python 3.14 (NuGet) and GCC (conda-forge) into the SwitchRecomp folder and checks
 each download against its SHA-256. `tool/get_deps.py` holds the pinned URLs and hashes.
+Easy Setup passes that GCC by absolute path to both the runtime and game-module builds. Keep manual
+`switchrecomp.py --cc` available for developers; a target-prefixed gcc found on PATH may be LLVM-MinGW
+and its C++ library is not ABI-compatible with the release's Windows SPIRV-Cross archive.
 
 ---
 
