@@ -493,10 +493,10 @@ there is no dump on the dev Mac. Nothing here has run with the game yet.
   ZeroTier doesn't use: it is `feth*`). With Hamachi, Radmin VPN, Tailscale or WireGuard the runtime took the home
   network, so the game announced an address the friends can't reach. Now `lan_kind.h` classifies each adapter by
   name, description and address range (Radmin 26/8, Hamachi 25/8; 100.64/10 counts as Tailscale only on a `utun`
-  interface, since phone hotspots use it too), and the automatic pick takes the adapter whose subnet holds
-  `online_host` or a `lan_peers` address, then ZeroTier, Radmin, Hamachi, then the default route. Tailscale and
-  WireGuard are only picked through that first rule, so a home-LAN player who also runs Tailscale keeps the home
-  network. Checked by `tools/ci/test_lan_kind.c` in CI.
+  interface, since phone hotspots use it too). A manual adapter wins. Automatic checks the OS route's local
+  source for each known host or friend, with a subnet match as fallback. Without a match it retains the
+  previous preferred-adapter and default-route rules. The adapter-kind and [route fixtures](LAN_ROUTE_VALIDATION.md)
+  check this selection without sending packets.
 - **No broadcast.** Tailscale and WireGuard carry only unicast and often report a /32 mask, which made the "subnet
   broadcast" this PC's own address: room scans and lobby announcements went nowhere and a reply from a friend who was
   not in `lan_peers` was dropped. Such adapters (and any `IFF_POINTOPOINT` / no `IFF_BROADCAST` interface) are marked:
@@ -901,9 +901,9 @@ first time they enter each scene, smooth the second time.
   host was the lobby thread dying of a 64 KB stack. After that fix an online party with the friend played through,
   so the drop may have had the same root (a runtime thread dying), but nothing shows it.
 - **Fix.** None for the drop itself. So the next one can be read: the last session's log is kept as
-  `<name>.prev.log` (`plat.c`); and for a PC that really is off the host's network (Docker or a VM without host
-  networking: use `docker run --network host` / compose `network_mode: host`), a game whose `online_host` is outside
-  its adapter's network logs `online: this PC has no address on the host's network ...` and the Rede tab says so in red
+  `<name>.prev.log` (`plat.c`). When a configured host is outside the selected broadcast LAN's subnet, the log
+  and the Rede tab warn to check whether the host can reach the advertised address **if joining fails**. This
+  is not proof of a dropped match; the subnet warning does not apply to no-broadcast adapters
   (`lan_off_host_net`, `lan.c`).
 - **Automatic host** (asked by the owner in the same playtest): `online_host=auto` no longer only joins. A game that
   hosts sets the lobby hello's host byte, an undecided `auto` game sets one extra byte after its nickname; an `auto` game joins the host with the lowest
