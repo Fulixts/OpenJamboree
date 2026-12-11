@@ -49,6 +49,8 @@ jobs:
         run: gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o /tmp/test_render_budget && /tmp/test_render_budget
       - name: Check same-build queued GL diagnostic labels without a graphics driver
         run: gcc -O2 -ffunction-sections -fdata-sections -Iruntime -Iruntime/khronos tools/ci/test_glq_diagnostics.c runtime/glq_gen.c -Wl,--gc-sections -o /tmp/test_glq_diagnostics && /tmp/test_glq_diagnostics
+      - name: Check opt-in WSL OpenGL adapter validation
+        run: gcc -std=c11 -Wall -Wextra -Werror -Iruntime tools/ci/test_wsl_gpu_guard.c -o /tmp/test_wsl_gpu_guard && /tmp/test_wsl_gpu_guard
       - name: Check compute readback selection and fallbacks
         run: gcc -std=c11 -Wall -Wextra -Werror -Iruntime tools/ci/test_compute_readback.c -o /tmp/test_compute_readback && /tmp/test_compute_readback
       - name: Shader seed parser on a made-up BNSH

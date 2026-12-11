@@ -92,6 +92,13 @@ The runtime prints the version `0.4.1` in the first line of every game log. A bu
 
 ## Level 1: unit tests
 
+On Linux, run the WSL classification and actual open-fd test (no GPU needed):
+`gcc -std=c11 -Wall -Wextra -Werror -Iruntime tools/ci/test_wsl_gpu_guard.c -o /tmp/test_wsl_gpu_guard && /tmp/test_wsl_gpu_guard`.
+With an installed WSL2 game, use the command in [Platforms](docs/PLATFORMS.md#linux) to check a real Mesa
+D3D12 context. Confirm that hardware passes, an explicitly selected software renderer exits 2 before gameplay,
+an alternate renderer is not certified by its OpenGL presentation context, and unsetting the guard preserves Play.
+CI tests the classifier, not a WSL GPU or game performance.
+
 ```sh
 sh tests/run_audio.sh
 ```

@@ -38,6 +38,9 @@ extern int g_opt_res;
 #include "render_scale.h"
 #include "shader_budget.h"
 #include "warm_cache_probe.h"
+#if defined(__linux__)
+#include "wsl_gpu_guard.h"
+#endif
 static float g_draw_scale=1.0f;
 static void rs_update(void);
 static float g_scale=1.0f;       /* internal res scale, 0.25..4 */
@@ -4572,16 +4575,45 @@ static void shader_caps_ubo(int vs, int fs){
 
 #include "shader_precompile.inc"
 
+
+/* Leave every existing rendering policy unchanged by default. This is a requested precondition, not a crash. */
+#if defined(__linux__)
+static void wsl_gpu_guard(const char *vendor,const char *renderer){
+  const char *req=getenv("SWR_WSL_REQUIRE_GPU");
+  if(!req || !*req || !strcmp(req,"0"))return;
+  struct utsname u;if(uname(&u) || !wsg_wsl_kernel(u.release)){
+    LOG("WSL GPU check: inactive outside a recognized WSL2 kernel; normal renderer selection is unchanged.\n");return;
+  }
+  extern int g_edenvk_want;
+  const char *other=getenv("SWR_GPU"),*want=getenv("MESA_D3D12_DEFAULT_ADAPTER_NAME");
+  int opengl=!g_edenvk_want && (!other || !*other || !strcmp(other,"gl") || !strcmp(other,"opengl"));
+  enum wsg result=wsg_classify(req,vendor,renderer,want,opengl,wsg_open_character_device("/dev/dxg"));
+  if(result==WSG_HARDWARE){LOG("WSL GPU check: %s\n",wsg_reason(result));return;}
+  char note[510];snprintf(note,sizeof note,"WSL GPU check: %s\nTo allow the normal renderer choice, unset SWR_WSL_REQUIRE_GPU.",wsg_reason(result));
+  WARN("%s\n",note);fflush(NULL);
+  const char *bg=getenv("SWR_BACKGROUND");
+  if(!(bg && *bg=='1'))plat_message(note,1,0);
+  _Exit(2);
+}
+#endif
+
 static void gpu_thread(void* arg){ t_gpu_thread=1;
   (void)arg;
   if(getenv("SWR_GPU_PROF")){ g_gps_self=plat_thread_self(); if(g_gps_self && !plat_thread(gps_thread,NULL,1u<<20)) LOG("gpu: profiling the GPU thread (gpu_profile.txt every 10 s)\n"); }
   { extern void plat_thread_high_priority(void); plat_thread_high_priority(); }
   { int qs=glq_start();   /* 1: GL lives on its own thread (context + fn pointers made there), 0: this thread */
-    if(qs<0 || (qs==0 && (!backend_gl_create() || !swr_gl_load(backend_gl_proc)))){ WARN("No OpenGL 4.3: running without a graphics card\n"); g_gl=0; g_gl_ready=1; return; } }
+    if(qs<0 || (qs==0 && (!backend_gl_create() || !swr_gl_load(backend_gl_proc)))){
+#if defined(__linux__)
+    wsl_gpu_guard(NULL,NULL);
+#endif
+    WARN("No OpenGL 4.3: running without a graphics card\n"); g_gl=0; g_gl_ready=1; return; } }
   shader_caps_version();
   LOG("OpenGL: %s / %s / %s\n",(const char*)glGetString(GL_VENDOR),(const char*)glGetString(GL_RENDERER),(const char*)glGetString(GL_VERSION));
   /* only NVIDIA has been tested: say so in the log every time, and to the player once per graphics card */
   { const char* v=(const char*)glGetString(GL_VENDOR); const char* r=(const char*)glGetString(GL_RENDERER);
+#if defined(__linux__)
+    wsl_gpu_guard(v,r);
+#endif
     if(v && !strstr(v,"NVIDIA")){
       LOG("gpu: this graphics card's maker hasn't been tested with this port yet (only NVIDIA has); problems are likely to be new ones\n");
       char p[1300]; snprintf(p,sizeof p,"%suntested_gpu_notice.txt",g_datadir); FILE* f=fopen(p,"rb"); char seen[256]="";

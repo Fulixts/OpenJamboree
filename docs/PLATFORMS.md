@@ -3,7 +3,7 @@
 | System | Recompile | Run | Notes |
 | --- | --- | --- | --- |
 | Windows 10/11 x64 | yes | yes | OpenGL 4.3+, in-game Esc menu, SDL3 pads (PlayStation, Xbox, Switch Pro) |
-| Linux x86_64 | yes | built, not yet played through (in WSL2 it stops before the first image, bug 34) | X11 backend (works under Wayland through XWayland), OpenGL 4.3+, in-game Esc menu, SDL2 pads |
+| Linux x86_64 | yes | WSLg hardware reached board and minigame on one RTX 3060, below 60 FPS | X11 backend (works under Wayland through XWayland), OpenGL 4.3+, in-game Esc menu, SDL2 pads |
 | macOS (Apple Silicon) | builds | not played | SDL3 backend, OpenGL 4.6 from Mesa (zink on KosmicKrisp, needs macOS 26) or llvmpipe, SDL3 pads; no Esc menu, no `renderer=vulkan`; see below |
 
 ## Windows
@@ -31,6 +31,27 @@ source it needs the .NET 10 SDK; the release package already has `tools/nsp_extr
 The in-game Esc menu works on Linux too (keyboard, mouse, Back+Start on a pad). SDL2 (pads and audio) comes from the
 system, or from the package's `lib/`. Not on Linux yet: SDL3 pads (SDL2 also covers DualSense) and F6 recording.
 Tests: `SWR_BACKGROUND=1` shows no window (the game draws into an offscreen pbuffer).
+
+### WSL2: distinguish a hardware adapter from software OpenGL
+
+For the graphical Linux executable, from the installation directory:
+
+```sh
+GALLIUM_DRIVER=d3d12 MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA SWR_WSL_REQUIRE_GPU=1 ./games/SuperMarioPartyJamboree
+```
+
+Use a substring of **your adapter's name** instead of `NVIDIA` (or omit the adapter-name variable to accept any recognized
+Mesa D3D12 hardware adapter). These variables apply to this launch only. The guard checks the running GL context and an
+already-open WSL GPU bridge in the same process. Once that check runs, it exits with status 2 if it finds software rendering, cannot verify the
+hardware path, or finds a different adapter. A missing/unknown renderer is not proof of software rendering. This is an
+opt-in check for the Mesa D3D12 OpenGL path on recognized WSL2 kernels, not a Vulkan/headless or generic Linux GPU detector.
+Omit `SWR_WSL_REQUIRE_GPU` or set it to 0 to keep normal behavior. No system settings change.
+
+WSLg gets the vendor display driver from Windows. Do not install a Linux NVIDIA display driver in the guest for this game.
+See [Microsoft's WSLg GPU selection](https://github.com/microsoft/wslg/wiki/GPU-selection-in-WSLg) and the
+[NVIDIA WSL guide](https://docs.nvidia.com/cuda/wsl-user-guide/index.html#step-1-install-nvidia-driver-for-gpu-support).
+On one WSLg/Mesa D3D12 RTX 3060, the game identified the hardware and played, but active board/minigame samples still
+measured about 11–14 native FPS. A positive check is not a speed improvement.
 
 ## macOS (Apple Silicon)
 
