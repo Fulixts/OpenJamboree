@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'launcher'))
@@ -234,6 +235,34 @@ class DumpTest(unittest.TestCase):
         self.assertNotIn('unexpected extraction', p.stdout)
         self.assertIn('data repair lock is unavailable', p.stderr)
 
+    def test_windows_easy_setup_pins_both_compiler_invocations(self):
+        # Test the real Easy Setup control flow without a dump, a network download or a GPU.
+        # A second x86_64-w64-mingw32-gcc on PATH may be an LLVM/libc++ driver.
+        self.meta['build'] = -1  # require both runtime and game-code build steps
+        self.marker.write_text(json.dumps(self.meta))
+        populate(self.dump)
+        name = 'x86_64-w64-mingw32-gcc.exe'
+        bundled = self.root / 'gcc' / 'Library' / 'bin' / name
+        rogue = self.root / 'foreign tools' / name
+        for exe in (bundled, rogue):
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            exe.chmod(0o755)
+        for artifact in (prepare.GAME + '.exe', prepare.GAME + '_code.dll'):
+            (self.games / artifact).touch()
+        windows_os = SimpleNamespace(**{**vars(os), 'name': 'nt'})
+        with patch.object(prepare, 'os', windows_os), patch.dict(os.environ, PATH=str(rogue.parent)), \
+                patch.object(prepare, 'seed_inputs'):
+            prepare.main()
+        builds = [c.args[0] for c in self.build.call_args_list if 'switchrecomp.py' in c.args[0][2]]
+        self.assertEqual(len(builds), 2)
+        self.assertIn('--build-runtime', builds[0])
+        self.assertIn('--link', builds[1])
+        for argv in builds:
+            self.assertIn('--cc', argv)
+            self.assertEqual(argv[argv.index('--cc') + 1], str(bundled))
+        self.assertEqual(self.save.read_bytes(), b'personal save')
+
     def test_real_launcher_cannot_report_ready_when_extractor_writes_nothing(self):
         # Unmodified product scripts and actual process/exit codes. Only the NSP extractor is a test
         # double: its metadata matches, but it falsely exits 0 without producing any game data.
@@ -282,6 +311,29 @@ class DumpTest(unittest.TestCase):
         self.assertFalse(self.release.exists())
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.ini.read_bytes(), self.cfg)
+
+
+class WindowsCompilerTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt', 'tests the installed native Windows compiler and PE archive')
+    def test_release_compiler_links_real_spirv_cross(self):
+        repo = Path(prepare.__file__).resolve().parents[1]
+        cc = prepare.setup_compiler()
+        if not Path(cc).is_file():
+            if os.environ.get('GITHUB_ACTIONS') == 'true':
+                self.fail('Windows CI must run setup.py before the C++ ABI link smoke')
+            self.skipTest('run setup.py --deps-only to install the Windows GCC/G++ pair')
+        # Use the actual LSFG wrapper and archive, not a fake linker diagnostic. No shader or game is run.
+        with tempfile.TemporaryDirectory() as d:
+            main = Path(d) / 'main.c'
+            main.write_text('int main(void) { return 0; }\n', encoding='ascii')
+            out = Path(d) / 'link-smoke.exe'
+            spvc = repo / 'runtime' / 'spvc'
+            env = dict(os.environ, PATH=os.path.dirname(cc) + os.pathsep + os.environ.get('PATH', ''))
+            cp = subprocess.run([cc, str(main), str(repo / 'runtime' / 'lsfg_spvc.cpp'), '-I', str(spvc),
+                                 str(spvc / 'win' / 'libspvc.a'), '-lstdc++', '-static', '-o', str(out)],
+                                env=env, capture_output=True, text=True, errors='replace', timeout=120)
+            self.assertEqual(cp.returncode, 0, cp.stderr)
+            self.assertEqual(subprocess.run([str(out)], timeout=15).returncode, 0)
 
 
 if __name__ == '__main__':

@@ -111,6 +111,10 @@ tab (Shortcuts), along with the mouse on the right stick (Windows); the Graphics
 21:9, 32:9 or the window's shape), texture filtering, the FPS limit (30, 60, 90, 120 or unlimited), an FPS counter and
 frame generation (off, up to 60 or 120; needs your own Lossless.dll, pauses in online play, the game itself stays at 60).
 
+Optional OpenGL first-visit test: set `SWR_ASYNC_TEXTURE_CACHE=1` **for the game process** to let a worker
+write newly converted BC3 textures to disk. Unset it to restore synchronous writes. This does not change
+your saves, precompile shaders, or increase the frame-rate target. [Details and limits](docs/JAMBOREE_PORT.md#4-diagnostic-switches-added).
+
 ## Playing online with friends
 
 One player's game is the server; nobody needs a Nintendo account or an outside server. Tested 2026-12-06: a Windows
