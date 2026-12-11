@@ -478,6 +478,12 @@ New entrants, multi-user requests and password checks keep the normal rules. Ver
 issued identity on the real service over TLS/HTTP2: host and peer discovered each other, joined, disconnected
 their RPC transport and retried using auto or explicit host. A third player could not join the full room.
 This was a controlled two-address loopback test, not a new two-PC ZeroTier, VPN or full gameplay test.
+### Online adapter follow-up: a known peer selected the wrong interface
+
+Subnet or adapter preference could select the wrong local source for a configured peer with a /32
+route or overlapping interfaces. Automatic selection now checks the OS route to the known host or
+friend before falling back; manual selection still wins. See [local route checks](LAN_ROUTE_VALIDATION.md).
+
 ### Bug 27: multiplayer only found the friends over ZeroTier
 
 Found by reading the code (five parallel audits of `runtime/lan.c`, `online.c`, `npln.c`, `svc_core.c`), not in play:
@@ -487,10 +493,10 @@ there is no dump on the dev Mac. Nothing here has run with the game yet.
   ZeroTier doesn't use: it is `feth*`). With Hamachi, Radmin VPN, Tailscale or WireGuard the runtime took the home
   network, so the game announced an address the friends can't reach. Now `lan_kind.h` classifies each adapter by
   name, description and address range (Radmin 26/8, Hamachi 25/8; 100.64/10 counts as Tailscale only on a `utun`
-  interface, since phone hotspots use it too), and the automatic pick takes the adapter whose subnet holds
-  `online_host` or a `lan_peers` address, then ZeroTier, Radmin, Hamachi, then the default route. Tailscale and
-  WireGuard are only picked through that first rule, so a home-LAN player who also runs Tailscale keeps the home
-  network. Checked by `tools/ci/test_lan_kind.c` in CI.
+  interface, since phone hotspots use it too). A manual adapter wins. Automatic checks the OS route's local
+  source for each known host or friend, with a subnet match as fallback. Without a match it retains the
+  previous preferred-adapter and default-route rules. The adapter-kind and [route fixtures](LAN_ROUTE_VALIDATION.md)
+  check this selection without sending packets.
 - **No broadcast.** Tailscale and WireGuard carry only unicast and often report a /32 mask, which made the "subnet
   broadcast" this PC's own address: room scans and lobby announcements went nowhere and a reply from a friend who was
   not in `lan_peers` was dropped. Such adapters (and any `IFF_POINTOPOINT` / no `IFF_BROADCAST` interface) are marked:
@@ -895,9 +901,9 @@ first time they enter each scene, smooth the second time.
   host was the lobby thread dying of a 64 KB stack. After that fix an online party with the friend played through,
   so the drop may have had the same root (a runtime thread dying), but nothing shows it.
 - **Fix.** None for the drop itself. So the next one can be read: the last session's log is kept as
-  `<name>.prev.log` (`plat.c`); and for a PC that really is off the host's network (Docker or a VM without host
-  networking: use `docker run --network host` / compose `network_mode: host`), a game whose `online_host` is outside
-  its adapter's network logs `online: this PC has no address on the host's network ...` and the Rede tab says so in red
+  `<name>.prev.log` (`plat.c`). When a configured host is outside the selected broadcast LAN's subnet, the log
+  and the Rede tab warn to check whether the host can reach the advertised address **if joining fails**. This
+  is not proof of a dropped match; the subnet warning does not apply to no-broadcast adapters
   (`lan_off_host_net`, `lan.c`).
 - **Automatic host** (asked by the owner in the same playtest): `online_host=auto` no longer only joins. A game that
   hosts sets the lobby hello's host byte, an undecided `auto` game sets one extra byte after its nickname; an `auto` game joins the host with the lowest
@@ -1576,6 +1582,9 @@ Note: the minigames and boards are NROs in `romfs/nro/NX_Release/`. The recompil
 (`nxloader.romfs_nros`), so the romfs NROs are part of the code build input as well.
 
 ## 7. Playtest log (found, not all fixed yet)
+
+2026-12-11, private-peer adapter: six local selector fixtures passed with simulated routes and
+interfaces, with and without UBSan. No packets were sent or routes changed; this was not a live VPN match.
 
 2026-12-11, bug 67: four isolated, visible and muted Windows OpenGL launches on an RTX 3060.
 With the same populated application cache copied to two new paths, the window appeared at +0.51 s in

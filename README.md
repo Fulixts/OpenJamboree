@@ -124,9 +124,13 @@ host and a friend on Linux played a whole party over ZeroTier.
 1. **Everyone installs the game** (Recomp Launcher or Setup above), from their own dump. Use the same release on every PC.
 2. **Put everyone on one network.** Easiest is ZeroTier: one person creates a free network at
    [my.zerotier.com](https://my.zerotier.com), everyone installs ZeroTier and joins its network ID, and the creator ticks
-   "Auth" for each member. Radmin VPN, Hamachi, Tailscale or the same home Wi-Fi also work
-   ([details](.agents/docs/online-network.md#which-virtual-lan-no-server-of-ours-anywhere)).
-   Check with `ping <friend's ZeroTier IP>`.
+   "Auth" for each member. The game also supports a home LAN, Radmin VPN, Hamachi, Tailscale and WireGuard
+   ([details](.agents/docs/online-network.md#which-virtual-lan-no-server-of-ours-anywhere)); this is not a fresh
+   end-to-end test of every VPN. If broadcast discovery is unavailable, set **Friends' IPs** to the other PC's
+   private overlay IPv4 on both ends, then restart. On recognized non-broadcast Tailscale/WireGuard interfaces
+   one end can learn the other. **Join by IP** can target the host directly.
+   With a known host/friend, Automatic uses the OS route to choose the adapter. The host connection test below is
+   more useful than a ping alone: it checks whether the game's service answers.
 3. **Turn online on in every game.** Esc (or Share + Options) > **Network** tab: **Online** on, **Who hosts: Automatic**,
    and type your **Nickname**. Automatic picks a host by itself; the **Players on the network** list shows who is in.
    In the Recomp Launcher you can set the same on the game's page: **Online play > Automatic**. macOS has no Esc menu

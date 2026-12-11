@@ -25,6 +25,8 @@ docs/JAMBOREE_PORT.md under the bug number.
   without sharing an executable. This improves diagnosis, not the AMD driver crash itself (bug 54).
 - WSL2: opt in to a startup check that refuses to play through software OpenGL or an unverified
   adapter instead of silently accepting it. Off by default; it doesn't install a driver or increase FPS (bug 34).
+- Online: automatic adapter selection now follows the route to the configured host or friend, including
+  private VPN peers with a separate /32 route or a subnet that overlaps the home LAN.
 - On the tested desktop GeForce RTX 3060, native Windows OpenGL now avoids a driver readback stall
   on the board without lowering resolution or generating frames. Other NVIDIA models and Wine keep
   their previous default. SWR_CS_READBACK=call restores the old route (bug 42 follow-up).

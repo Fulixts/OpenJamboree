@@ -144,6 +144,7 @@ Any OS, after a change to `runtime/lan_kind.h` or the adapter pick in `runtime/l
 
 ```sh
 cc -Wall -Iruntime tools/ci/test_lan_kind.c -o test_lan_kind && ./test_lan_kind   # prints "lan_kind: ok"
+gcc -std=gnu11 -O1 -ffunction-sections -fdata-sections -Iruntime tools/ci/test_lan_route.c runtime/lan.c -Wl,--gc-sections,--wrap=getifaddrs,--wrap=freeifaddrs,--wrap=socket,--wrap=connect,--wrap=getsockname,--wrap=close -o /tmp/oj-route && /tmp/oj-route  # synthetic Linux route fixture
 ```
 
 Pass when each exits 0 (`test_gl_provider` prints `PASS`). Run them after any change to `a64.py`, `runtime/cpu.h`,

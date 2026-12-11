@@ -63,6 +63,8 @@ jobs:
         run: gcc -Wall -Iruntime tools/ci/test_lan_kind.c -o /tmp/test_lan_kind && /tmp/test_lan_kind
       - name: Private online room rejoin and capacity
         run: gcc -std=gnu11 -O1 -Iruntime tools/ci/test_room_rejoin.c -o /tmp/test_room_rejoin && /tmp/test_room_rejoin
+      - name: LAN adapter follows the private peer route (no packets)
+        run: gcc -std=gnu11 -O1 -ffunction-sections -fdata-sections -Iruntime tools/ci/test_lan_route.c runtime/lan.c -Wl,--gc-sections,--wrap=getifaddrs,--wrap=freeifaddrs,--wrap=socket,--wrap=connect,--wrap=getsockname,--wrap=close -o /tmp/oj-route && /tmp/oj-route
       - name: Test scaled depth-copy bounds
         run: gcc -std=c11 -Wall -Wextra -Iruntime tools/ci/test_depth_copy.c -o /tmp/test_depth_copy && /tmp/test_depth_copy
       - name: No game files or keys tracked

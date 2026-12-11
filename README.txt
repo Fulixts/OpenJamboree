@@ -165,7 +165,7 @@ notice) that the recompiler and every recompiled game show when they start.
                            host answers and has a button that lets the game through the Windows firewall
     nickname=Player        the name the other players see
     lan_interface=         the adapter's IP; empty = found by itself (the network that reaches the host)
-    lan_peers=             friends' IPs, comma separated: only on Tailscale/WireGuard (no broadcast), one side is enough
+    lan_peers=             friends' private IPv4s, comma separated: seed discovery without broadcast (Tailscale/WireGuard); restart after editing
     resolution=1           internal resolution scale (0.25 .. 4)
     fps_limit=60           60 FPS like the console; 30, 90, 120, or 0 = unlimited
     show_fps=0             1 = FPS counter in the top-left corner

@@ -713,14 +713,14 @@ static void tab_network(void) {
   const char* cur = ini_value("lan_interface", ""); int sel = 0;
   for (int i = 0; i < n; i++) if (*cur && !strcmp(cur, ips[i])) sel = i + 1;
   if (choice_row("Adapter", names, n + 1, &sel,
-                 "Automatic picks ZeroTier, Radmin, Hamachi or Tailscale, else the network with internet. Pick the virtual network's adapter if the PC has more than one."))
+                 "With a host or friend IP, Automatic follows its route. Otherwise it prefers a virtual LAN, then the default network. Pick an adapter to override."))
     ini_set_apply("lan_interface", sel ? ips[sel - 1] : "");
   if (button_row("Look for adapters again", "Use it after starting ZeroTier, Hamachi or another VPN.")) n = lan_menu_ifaces(labels, ips, 16);
   unsigned ip = lan_ip();
   info(C_MUTED, "In use: %s %s  %u.%u.%u.%u", lan_if_kind_name(), lan_if_name(), ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
   if (lan_off_host_net())
-    info(C_DANGER, "This PC has no address on the host's network: the host can't reach you and the match drops. Join the same "
-                   "network (ZeroTier...). In Docker or a VM, use the PC's network (docker run --network host).");
+    info(C_WARN, "The host is outside this adapter's subnet. If joining fails, check that the host can reach this PC's advertised address, "
+                 "especially in a VM or container.");
   static char peers[256]; static int peers_init;
   if (!peers_init) { snprintf(peers, sizeof peers, "%s", ini_value("lan_peers", "")); peers_init = 1; }
   if (text_row("Friends' IPs (optional)", peers, sizeof peers,
