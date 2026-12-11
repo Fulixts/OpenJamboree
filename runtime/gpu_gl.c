@@ -37,6 +37,7 @@ static u64 st_compiling, st_cb_skip, st_cb_bytes, st_vb_hashed, st_vb_up, st_tex
 extern int g_opt_res;
 #include "render_scale.h"
 #include "shader_budget.h"
+#include "warm_cache_probe.h"
 #if defined(__linux__)
 #include "wsl_gpu_guard.h"
 #endif
@@ -458,14 +459,34 @@ static void texcache_path(u64 k, char* out, size_t n, int mkdirs){
   snprintf(out,n,"%s%s_texcache",g_exedir,g_exename); if(mkdirs) plat_mkdir(out);
   size_t l=strlen(out); snprintf(out+l,n-l,"/%02x",(unsigned)(k>>56)); if(mkdirs) plat_mkdir(out);
   l=strlen(out); snprintf(out+l,n-l,"/%016llx.bc3",(unsigned long long)k); }
+#include "texture_cache_writer.h"
+static TcQ g_txq;
+static int texcache_write_async_file(u64 key,const u8* bytes,size_t size){
+  char path[1400];texcache_path(key,path,sizeof path,1);
+  return tcq_publish(path,bytes,size);
+}
+void gpu_gl_cache_finish(void){
+  if(!__atomic_load_n(&g_txq.ready,__ATOMIC_ACQUIRE))return;
+  int drained=tcq_close(&g_txq,1500000000ull);
+  pm_lock(&g_txq.lock);
+  LOG("texcache: writer %s: %llu/%llu completed, %llu failed, %llu synchronous, peak %u jobs / %llu bytes\n",
+      drained?"drained":"deadline reached",(unsigned long long)g_txq.done_jobs,(unsigned long long)g_txq.enq,
+      (unsigned long long)g_txq.failures,(unsigned long long)g_txq.sync_fallback,g_txq.peak_n,
+      (unsigned long long)g_txq.peak);
+  pm_unlock(&g_txq.lock);
+}
 static u8* texcache_get(u64 k, size_t want){
-  if(!k) return NULL; char p[1400]; texcache_path(k,p,sizeof p,0);
+  if(!k) return NULL;
+  u8* pending=tcq_copy(&g_txq,k,want); if(pending) return pending;
+  char p[1400]; texcache_path(k,p,sizeof p,0);
   FILE* f=fopen(p,"rb"); if(!f) return NULL;
   u8* b=malloc(want+16); size_t got= b? fread(b,1,want+1,f) : 0; fclose(f);
   if(got!=want){ free(b); return NULL; }
   static u64 hits; if(!(hits++&1023)) LOG("texcache: %llu textures read back from disk\n",(unsigned long long)hits);
   return b; }
 static void texcache_put(u64 k, const u8* b, size_t n){
+  /* Unset/disabled leaves the original synchronous cache writer intact. */
+  if(__atomic_load_n(&g_txq.ready,__ATOMIC_ACQUIRE)){ tcq_store(&g_txq,k,b,n); return; }
   if(!k) return; char p[1400], t[1420]; texcache_path(k,p,sizeof p,1); snprintf(t,sizeof t,"%s.tmp",p);
   FILE* f=fopen(t,"wb"); if(!f) return; size_t w=fwrite(b,1,n,f); fclose(f);
   if(w!=n || rename(t,p)) remove(t); }
@@ -4285,14 +4306,14 @@ static void warm_load(void){
       char* src=malloc(a+1); if(fread(src,1,a,f)!=a){ free(src); break; } src[a]=0;
       if(pk_has(key) || g_worker!=1){ free(src); continue; } pk_put(key);
       char path[160]; snprintf(path,sizeof path,"shader_cache/%s_s%016llx.bin",g_pc_tag,(unsigned long long)key);
-      FILE* t= g_pcache? fopen(path,"rb") : NULL; if(t){ fclose(t); free(src); continue; }
+      if(g_pcache && swr_warm_bin_present(path)){ free(src); continue; }
       wq_add(key,src,NULL,1,st); continue; }
     if(fread(&a,4,1,f)!=1 || a>(8u<<20)) break;
     char* vs=malloc(a+1); if(fread(vs,1,a,f)!=a){ free(vs); break; } vs[a]=0;
     if(fread(&b,4,1,f)!=1 || b>(8u<<20)){ free(vs); break; } char* fs=malloc(b+1); if(fread(fs,1,b,f)!=b){ free(vs); free(fs); break; } fs[b]=0;
     if(pk_has(key)){ free(vs); free(fs); continue; } pk_put(key);
     char path[160]; snprintf(path,sizeof path,"shader_cache/%s_%016llx.bin",g_pc_tag,(unsigned long long)key);
-    FILE* t= g_pcache? fopen(path,"rb") : NULL; if(t){ fclose(t); free(vs); free(fs); continue; }   /* already have a binary for this PC */
+    if(g_pcache && swr_warm_bin_present(path)){ free(vs); free(fs); continue; }   /* already have a binary for this PC */
     wq_add(key,vs,fs,0,0); }
   fclose(f);
   if(wq_n) LOG("shaders: %u from the pack are precompiled in the background while you play\n",wq_n); }
@@ -4752,6 +4773,11 @@ static void gpu_thread(void* arg){ t_gpu_thread=1;
 }
 
 void gpu_gl_start(void){
+  const char* async_cache=getenv("SWR_ASYNC_TEXTURE_CACHE");
+  if(async_cache&&!strcmp(async_cache,"1")&&!__atomic_load_n(&g_txq.ready,__ATOMIC_ACQUIRE)){
+    tcq_init(&g_txq,texcache_write_async_file);
+    LOG("texcache: opt-in bounded BC3 writer enabled\n");
+  }
   pm_init(&g_ql); pc_init(&g_qcv); pc_init(&g_qspace);
   if(plat_thread(gpu_thread,NULL,64u<<20)) fatal("could not create the GPU thread");
   while(!g_gl_ready) plat_sleep_ns(1000000);

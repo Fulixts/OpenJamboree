@@ -735,6 +735,51 @@ T_glGetQueryObjectui64v r_glGetQueryObjectui64v;
 typedef struct { GLuint id; GLenum pname; GLuint64 * params; } S_glGetQueryObjectui64v;
 static void e_glGetQueryObjectui64v(void* p){ S_glGetQueryObjectui64v* qa_=(S_glGetQueryObjectui64v*)p; r_glGetQueryObjectui64v(qa_->id, qa_->pname, qa_->params); }
 void APIENTRY q_glGetQueryObjectui64v(GLuint id, GLenum pname, GLuint64 * params){ if(t_glq_direct){ r_glGetQueryObjectui64v(id, pname, params); return; } S_glGetQueryObjectui64v qa_; qa_.id=id; qa_.pname=pname; qa_.params=params; glq_sync_n(e_glGetQueryObjectui64v,&qa_,"glGetQueryObjectui64v"); }
+
+/* Addresses refer to this exact build, not the layout of a downloaded runtime. The queue records the
+   replay function, not the producer q_* or driver pointer. Look up its constant name only on a report. */
+const char* glq_generated_replay_name(void (*ex)(void*)){
+  static const struct { void (*fn)(void*); const char* name; } ops[]={
+#define OP(n) {e_##n,#n},
+    OP(glGetString) OP(glGetError) OP(glViewport) OP(glViewportIndexedf)
+    OP(glScissor) OP(glScissorIndexed) OP(glDepthRangeIndexed) OP(glClear)
+    OP(glClearColor) OP(glClearDepth) OP(glClearStencil) OP(glClearBufferfv)
+    OP(glClearBufferiv) OP(glClearBufferuiv) OP(glClearBufferfi) OP(glDepthMask)
+    OP(glStencilMaskSeparate) OP(glDepthFunc) OP(glStencilFuncSeparate) OP(glStencilOpSeparate)
+    OP(glBlendFuncSeparatei) OP(glBlendEquationSeparatei) OP(glBlendColor) OP(glCullFace)
+    OP(glFrontFace) OP(glPolygonMode) OP(glPolygonOffset) OP(glLineWidth)
+    OP(glPointSize) OP(glPrimitiveRestartIndex) OP(glLogicOp) OP(glDeleteTextures)
+    OP(glBindTexture) OP(glActiveTexture) OP(glTexImage2D) OP(glTexSubImage2D)
+    OP(glTexSubImage3D) OP(glTexStorage2D) OP(glTexStorage3D) OP(glCompressedTexSubImage2D)
+    OP(glCompressedTexSubImage3D) OP(glTexParameteri) OP(glTexParameteriv) OP(glBindSampler)
+    OP(glSamplerParameteri) OP(glSamplerParameterf) OP(glSamplerParameterfv) OP(glDeleteBuffers)
+    OP(glBufferData) OP(glBufferSubData) OP(glBindBufferRange) OP(glBindBufferBase)
+    OP(glBindVertexArray) OP(glEnableVertexAttribArray) OP(glDisableVertexAttribArray) OP(glVertexAttribPointer)
+    OP(glVertexAttribIPointer) OP(glVertexAttribDivisor) OP(glVertexAttrib4f) OP(glDrawArraysInstancedBaseInstance)
+    OP(glDrawElementsInstancedBaseVertexBaseInstance) OP(glDrawArrays) OP(glCreateShader) OP(glShaderSource)
+    OP(glCompileShader) OP(glGetShaderiv) OP(glGetShaderInfoLog) OP(glCreateProgram)
+    OP(glAttachShader) OP(glLinkProgram) OP(glGetProgramiv) OP(glGetProgramInfoLog)
+    OP(glUseProgram) OP(glDeleteShader) OP(glGetUniformLocation) OP(glUniform1i)
+    OP(glUniform4fv) OP(glUniform1f) OP(glUniform4iv) OP(glUniform1iv)
+    OP(glGetUniformBlockIndex) OP(glUniformBlockBinding) OP(glDeleteFramebuffers) OP(glBindFramebuffer)
+    OP(glFramebufferTexture2D) OP(glFramebufferTextureLayer) OP(glFramebufferTexture) OP(glCheckFramebufferStatus)
+    OP(glDrawBuffers) OP(glReadBuffer) OP(glBlitFramebuffer) OP(glFinish)
+    OP(glFlush) OP(glCopyImageSubData) OP(glDispatchCompute) OP(glMemoryBarrier)
+    OP(glBindImageTexture) OP(glGetProgramResourceIndex) OP(glShaderStorageBlockBinding) OP(glDrawBuffer)
+    OP(glTexParameterf) OP(glGetBufferSubData) OP(glProvokingVertex) OP(glSampleCoverage)
+    OP(glDeleteProgram) OP(glCopyBufferSubData) OP(glProgramUniform4fv) OP(glGenerateMipmap)
+    OP(glClipControl) OP(glProgramBinary) OP(glGetProgramBinary) OP(glProgramParameteri)
+    OP(glBindProgramPipeline) OP(glBindSamplers) OP(glBindTextures) OP(glBufferStorage)
+    OP(glClearTexImage) OP(glDebugMessageCallback) OP(glGenProgramPipelines) OP(glGetStringi)
+    OP(glMapBufferRange) OP(glMaxShaderCompilerThreadsARB) OP(glMaxShaderCompilerThreadsKHR) OP(glTextureView)
+    OP(glGetnTexImage) OP(glUnmapBuffer) OP(glUseProgramStages) OP(glGenQueries)
+    OP(glBeginQuery) OP(glEndQuery) OP(glGetQueryObjectui64v)
+#undef OP
+  };
+  for(size_t i=0;i<sizeof ops/sizeof ops[0];i++) if(ops[i].fn==ex) return ops[i].name;
+  return NULL;
+}
+
 const GlqEnt g_glq_tab[]={
  {"glGetString",(void**)&r_glGetString,(void*)q_glGetString,(void**)&p_glGetString},
  {"glGetIntegerv",(void**)&r_glGetIntegerv,(void*)q_glGetIntegerv,(void**)&p_glGetIntegerv},
