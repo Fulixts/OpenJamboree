@@ -67,6 +67,7 @@ Full notes, every bug with its cause and fix, and the plan: [`docs/JAMBOREE_PORT
 ## What you need
 
 - Windows 10/11 x64 or Linux x86_64, a GPU with OpenGL 4.3+ (tested on NVIDIA RTX 4060 Ti and RTX 3060).
+  On WSL2, see [how to verify the active graphics adapter](docs/PLATFORMS.md#linux) if the game is unusually slow.
 - Or an Apple Silicon Mac (macOS 26 for the GPU path; builds, not played yet): see [`docs/MACOS.md`](docs/MACOS.md).
 - Your own Super Mario Party Jamboree base game and its 2.3.0 update (.nsp), plus your `prod.keys`, dumped from your own Switch.
 

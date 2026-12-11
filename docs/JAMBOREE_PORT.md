@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -51,7 +51,7 @@ Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | CI builds the SDL and headless runtimes. The arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. The launcher recognizes the optional shader CLI in the installed arm64 runtime (bug 52). **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
-| Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS, on a local build with bug 37's fix (the black-screen freeze and the lobby). Main only got that fix for Linux on 2026-12-06: v0.3.6 to v0.3.9 had it in the Windows code by mistake. the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
+| Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS, on a local build with bug 37's fix (the black-screen freeze and the lobby). Main only got that fix for Linux on 2026-12-06: v0.3.6 to v0.3.9 had it in the Windows code by mistake. the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In the old WSL2 software case it stopped before its first image (bug 34). WSLg on one verified RTX 3060 reached board/minigame at ~11–14 native FPS; an opt-in hardware check is available |
 | Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). 2026-12-06: a whole party between the owner (Windows host) and a friend on Linux over ZeroTier; the friend dropped twice and rejoined, and the party went on (bug 44). Not tested with any VPN other than ZeroTier, nor on macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off. 2026-12-08: a friend's game left open idle in the plaza blocked the auto election (bug 56); an undecided peer idle over a minute no longer counts in the vote |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
@@ -585,6 +585,11 @@ programs from the runtime cache.
   thread in `svc` waits for.
 - **2026-12-05:** a real Linux PC showed the same picture (one submit, one semaphore, every game thread asleep) and
   its cause was bug 37 (the audio clock thread dying of a 64 KB stack). Recheck WSL2 with that fix before digging further.
+
+- **WSLg hardware follow-up (2026-12-11):** the same Ubuntu GLX setup can select llvmpipe by default and the
+  physical RTX 3060 when the process selects Mesa D3D12. In real play the latter opened the WSL GPU bridge and
+  reached the board and Lumber Tumble, but stayed below 60 FPS. This does not establish a fix for the software freeze.
+  The optional startup guard (section 4) checks the renderer actually selected, not just adapter enumeration.
 
 ### Bug 35: online turned on in the Esc menu never connected ("Connect" looped back) (fixed)
 
@@ -1435,6 +1440,7 @@ states. This verifies launcher decisions, not every asset, loading time, or game
 | `SWR_NO_ICON_SWAP=1` | disable position transforms for the button icon sheets and balloon confirm mask (bugs 11 and 22) |
 | `SWR_BACKGROUND=1` | background test mode: the window sits past the right edge of all monitors, is never activated, has no taskbar or Alt+Tab entry; sound is silenced (still sent to the device so audio timing is unchanged); the real pad, mouse and keyboard are ignored, only posted keys count. F7 captures and logs work as usual. `run.ps1` sets it unless `-Foreground` |
 | `SWR_GL_PROVIDER=auto/native/mesa/zink/llvmpipe` (or `gl_provider=` in the `.ini`) | SDL backend (macOS, also Linux): where the OpenGL 4.3 context comes from. `auto` is `mesa` on macOS; `mesa` tries zink, then llvmpipe |
+| `SWR_WSL_REQUIRE_GPU=1` | Graphical WSL2 OpenGL Play: require a recognized Mesa D3D12 hardware adapter and the open GPU bridge. If set, the active name must match `MESA_D3D12_DEFAULT_ADAPTER_NAME`. Software/unverified/mismatch exits 2; unset/0 keeps normal behavior. [Usage](PLATFORMS.md#linux). |
 | `SWR_MESA_DIR=<prefix>` | SDL backend: use the Mesa under that prefix instead of Homebrew's |
 | `SWR_SPEED=1`, `SWR_SPEED=2` or `SWR_SPEED=4` | startup fast-forward target on OpenGL, for scripted tests. Invalid values use 1x |
 | `SWR_MUTE=1` | silence only, everything else as normal |
@@ -1519,6 +1525,7 @@ Everything seen in manual and scripted play goes here first, fixed or not, so no
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-11 | WSLg, standalone Linux X11 runtime | With the opt-in guard: RTX/D3D12 accepted, llvmpipe rejected before play, alternate backend reported unverified. Unset used the normal hardware runtime path. | Selection checked, not a 60 FPS result. |
 | 2026-12-08 | GitHub issue link, scratch `games/` of this branch (runtime and game code built from it), background | Failed setup (`prepare.py` with a missing `prod.keys` under the home folder): the last lines are the reason and a 1,224-character link titled `Setup failed: The prod.keys file is missing: C:\Users\<user>/...`. Forced crash (`SWR_CRASH_TEST=driver`, `SWR_REPORT_ISSUE=print`): crash handler, `FATAL: The game crashed inside the graphics driver (nvoglv64.dll)`, then a 5,191-character link with the runtime, system, OpenGL lines and the last 48 log lines; neither link holds the Windows user name or the test nickname. An older code DLL's `fatal()` gave a correct link too | works (bug 62); the Yes/No box and the browser opening not clicked here, Linux dialogs not run |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, fullscreen | Twice in one evening: another window put in front of the game for a while; on returning, the image was frozen and the music stuttered, and only closing the window got out. The session log shows FPS decaying 70 -> 30 over ~2.5 min, then frame 211248 stuck at 0.0 FPS (GPU idle) for over 10 min; its thread dump has the nn::async workers in the cycle of bug 58 | recovery added (bug 58); owner check M19 |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, online alone over ZeroTier (the friend's game left open from the previous session) | Entering Online never connected: `no host found on the network (online_host=auto)`, the npln DNS answer `-` on every retry. Adapter, firewall and id token all fine. A UDP 47450 sniff showed the friend's idle game helloing undecided every 2 s | bug 56 (the election is blocked by the idle game); fix built, owner check M17 |
@@ -1647,9 +1654,8 @@ mutex repairs and whether play resumed (owner check M19).
     drewkellar) is listed since 2026-12-02: base game 1.1.0, Windows only, no online. The fork stays on update 2.3.0
     (owner's decision, 2026-12-03); upstream's issue #24 says 2.4.0 is the only update a Switch can still download, so
     only players who kept a 2.3.0 dump can build the fork.
-21. Bug 34: the game stops before its first image in WSL2 (llvmpipe). See whether it happens on a Linux PC with a GPU
-    (the friend), then trace the waiting game thread. The Esc menu on Linux (done 2026-12-03) has only been compiled
-    there, since no Linux run reached an image yet.
+21. Bug 34: recheck the older software-renderer hang separately. WSLg Mesa D3D12 on a verified RTX reaches
+    gameplay; investigate slow board movement, minigame frames and loading separately from adapter selection.
 22. Also from upstream, not taken yet (see section 11): the launcher's settings rows, the FPS counter, texture
     filtering and 90/120 FPS in the Esc menu (they are `.ini` options now), remappable hotkeys, `.xci` input, a
     smaller release zip.
