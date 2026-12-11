@@ -113,7 +113,25 @@ During a data-only repair, setup stages a fresh extraction on the same volume be
 data. Allow room for the new copy (about 5 GB). If older extracted files were displaced, their backup is
 named in `games/setup.log`; keep it until the recovered installation has been checked (bug 66).
 
+### Generated object reuse
+
+The recompiler keeps the generated C in `<Game>_build`. Ordinary generated chunks share the `cpu.h` preamble;
+only `module.c` includes `cpu_helpers.c`. The compiler supplies the effective header dependencies (including
+system headers). The cache keys hash the C, those files, the toolchain, compile options, target and ABI. An
+edit to a helper body can now reuse the chunks; an edit to a shared declaration, layout or inline still
+invalidates the affected objects. Restoring a file timestamp does not hide a content change.
+
+The first build with the new keys recompiles once; legacy objects have no content receipts and are left in
+place, not trusted. If dependency discovery or the toolchain cannot be verified, or custom compiler flags
+may introduce hidden inputs (including `--native` and `SWR_CFLAGS`), compilation still works without
+reusing objects. Concurrent builds should use different output directories. `--jobs` still controls how
+many chunks compile in parallel inside one build. This is build time only, not an in-game FPS improvement.
+
 Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESSION.md.
+
+Changes to the ARM reciprocal-square-root estimate in `runtime/cpu_helpers.c` need a game-code rebuild,
+not just a new runtime executable. Run the [estimate regression check](REGRESSION.md#level-1-unit-tests)
+before comparing game performance. It checks bit patterns, not FPS.
 
 ---
 
@@ -136,6 +154,7 @@ Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESS
 | `runtime/backend_win32.c`, `backend_x11.c`, `backend_headless.c` | Window, input, F-key menus |
 | `runtime/lsfg.c` | Lossless Scaling frame generation integration |
 | `runtime/lan.c`, `lan_kind.h` | Multiplayer networking: adapter pick (`lan_kind.h` names ZeroTier/Radmin/Hamachi/Tailscale/WireGuard, tested by `tools/ci/test_lan_kind.c`), ldn:u rooms (ldn_mitm protocol, `docs/LAN_SPEC.md`), the game's sockets (bsd:u), DNS, the lobby, the connection test a joining game runs and the Windows firewall check and fix (bug 28). Two copies on one Mac need `sudo ifconfig lo0 alias 127.0.0.2 up` for a 127.0.0.2 test address; online tests need the real VPN IP instead (`.agents/docs/online-network.md`) |
+| `tools/ci/test_room_rejoin.c` | Regression for private-room reconnects using the real NPLN service dispatcher: an existing single caller retries without reseeding Gamesync; other users, passwords and capacity follow the normal rules. |
 | `runtime/online.c`, `npln.c` | The host's built-in server for online play (TLS + HTTP/2 gRPC, NPLN services, STUN) |
 | `tool/` | The GUI tool, `Install` scripts, `get_deps.py` |
 | `tool/dev/replay.c` | Offline replay of one captured draw (section 5.4) |
@@ -217,6 +236,12 @@ to select the setup folder containing `dump/`. No inputs are downloaded. The ded
 without booting the guest and times out after 300 s. Do not substitute `SWR_PRECOMPILE_EXIT=1`:
 it uses the gameplay path. `tools/shader_seed.py <romfs> --check <shader_inputs_v1.bin>` says how much
 of a played inputs file the seed covers (bug 52).
+
+On Windows Play, existing ordinary local shader binaries are checked by metadata during the optional
+startup pack walk, not opened for data. This hint does not verify a binary: the real loader still
+reads and validates it on use. When timing launch, report whether the application cache is populated
+and whether the paths have been opened before; time the first recognizable picture separately from
+later white transitions and frame pacing (bug 67).
 
 The save-library helper can stage hard links from a prepared build snapshot. Supply the snapshot
 directory, which must contain both binaries and its replay configuration (`Recomp.ini`).
