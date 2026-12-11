@@ -21,7 +21,8 @@ Output (next to the executable):
 
 LEGAL: does not include or download games, keys or firmware. Use your own copy.
 """
-import argparse, os, sys, shutil, subprocess, time, hashlib, filecmp, re, struct, threading
+import argparse, os, sys, shutil, subprocess, time, hashlib, filecmp, re, struct, threading, errno, json, platform, tempfile
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -91,7 +92,8 @@ def cc_env(cc):
 
 def run_cc(cmd, cc, **kw):
     # compilers print in the console code page: never let a decode error hide the real message
-    r = subprocess.run(cmd, capture_output=True, text=True, errors='replace', env=cc_env(cc), **kw)
+    kw.setdefault('env', cc_env(cc))
+    r = subprocess.run(cmd, capture_output=True, text=True, errors='replace', **kw)
     return (r.stderr or r.stdout or 'exit code %d' % r.returncode) if r.returncode else None
 
 
@@ -172,9 +174,194 @@ def gen_module(prog, mods, npdm, outdir, title, chunk_instrs, say):
     return files
 
 
+# Compiler-reported dependencies and file contents, not the names or clocks of the old objects.
+_CPU_INCLUDE = b'#include "cpu.h"'
+_HELPER_INCLUDE = b'#include "cpu_helpers.c"'
+_DYNAMIC_C = re.compile(rb'\b__(?:DATE|TIME|TIMESTAMP|BASE_FILE)__\b')
+_CC_SETTINGS = ('PATH', 'PATHEXT', 'CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'INCLUDE',
+                'COMPILER_PATH', 'LIBRARY_PATH', 'GCC_EXEC_PREFIX', 'GCC_SPECS', 'SDKROOT',
+                'DEVELOPER_DIR', 'MACOSX_DEPLOYMENT_TARGET', 'IPHONEOS_DEPLOYMENT_TARGET',
+                'SOURCE_DATE_EPOCH', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH', 'SYSTEMROOT', 'CONDA_PREFIX')
+
+
+def _content_hash(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''): h.update(chunk)
+    return h.hexdigest()
+
+
+def _cache_key(*parts):
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=True, separators=(',', ':')).encode('ascii')).hexdigest()
+
+
+def _dependency_paths(output, src):
+    """Read one make rule, with compiler-escaped spaces, dollars and drive paths."""
+    prefix = b'swr_object:'
+    data = output.replace(b'\\\r\n', b' ').replace(b'\\\n', b' ').strip()
+    if not data.startswith(prefix) or b'\n' in data or b'\r' in data: return None
+    data = data[len(prefix):]
+    fields, field = [], bytearray()
+    i = 0
+    while i < len(data):
+        c = data[i]; i += 1
+        if c in b' \t':
+            if field: fields.append(os.path.abspath(os.fsdecode(bytes(field)))); field.clear()
+        elif c == 36:  # GNU make escapes a dollar by doubling it
+            if i == len(data) or data[i] != 36: return None
+            field.append(c); i += 1
+        elif c == 92 and i < len(data) and data[i] in b' \t#\\:':
+            field.append(data[i]); i += 1
+        elif c in b'#\x00': return None
+        else: field.append(c)
+    if field: fields.append(os.path.abspath(os.fsdecode(bytes(field))))
+    src = os.path.normcase(os.path.abspath(src))
+    if not fields or os.path.normcase(fields[0]) != src: return None
+    return tuple(dict.fromkeys(p for p in fields[1:] if os.path.normcase(p) != src))
+
+
+def _preamble_group(src, data):
+    first, _, body = data.partition(b'\n')
+    group = first.rstrip(b'\r')
+    if group == _CPU_INCLUDE:
+        line, _, tail = body.partition(b'\n')
+        if line.rstrip(b'\r') == _HELPER_INCLUDE:
+            group += b'\n' + _HELPER_INCLUDE
+            body = tail
+        # No other directives, including alternate tokens or continuations. Unknown TUs get
+        # their own probe; a future generated include must not be mistaken for a plain chunk.
+        if not any(t in body for t in (b'#', b'%:', b'??=', b'\\\n', b'\\\r\n')):
+            return (os.path.dirname(src), group)
+    return (src, None)
+
+
+class ObjectKeys:
+    def __init__(self, cc, flags, target_win, extra_flags):
+        self.cc, self.flags, self.env = cc, flags, cc_env(cc)
+        self.inputs, self.groups, self.deps, self.specs = {}, {}, {}, {}
+        self.base = None
+        # These can select hidden inputs (response files, plugins, specs) or host CPU flags.
+        # The compiler still gets the original options; do not guess a key for them.
+        try:
+            cc_path = self.compiler_path(cc)
+            if not cc_path: return
+            self.cc = cc_path
+            opaque_env = ('LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'GCC_SPECS', 'CCC_OVERRIDE_OPTIONS')
+            if extra_flags or any(self.env.get(v) for v in opaque_env):
+                return
+            with open(cc_path, 'rb') as f: magic = f.read(4)
+            if magic[:2] != b'MZ' and magic not in (b'\x7fELF', b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf'):
+                return  # no assumption that a wrapper's executable is its whole toolchain
+            version = self.query(['-v'] if is_tcc(cc) else ['--version'])
+            if version is None: return
+            kind = version.lower()
+            tools = [cc_path]
+            if is_tcc(cc):
+                if b'tcc version' not in kind: return
+                target = version
+            else:
+                target = self.query(['-dumpmachine'])
+                if not target: return
+                if b'clang version' not in kind:
+                    # GCC's executable is only a driver; the frontend and assembler create the object.
+                    for name in ('cc1', 'as'):
+                        answer = self.query(['-print-prog-name=' + name])
+                        tool = answer and self.compiler_path(os.fsdecode(answer.strip()))
+                        if not tool: return
+                        tools.append(tool)
+                    self.gcc_specs('specs', optional=True)
+            identities = [(path, self.file_hash(path)) for path in tools]
+            self.base = _cache_key('swr-object-v2', ABI, target_win, MAC, sys.platform, platform.machine(),
+                                   os.getcwd(), cc, flags, version.hex(), target.hex(), identities,
+                                   [(name, path, self.inputs.get(path)) for name, path in self.specs.items()],
+                                   [(name, self.env.get(name)) for name in _CC_SETTINGS])
+        except (OSError, UnicodeError, ValueError, subprocess.TimeoutExpired):
+            pass  # the ordinary compile remains available without reuse
+
+    def compiler_path(self, name):
+        path = shutil.which(name, path=self.env.get('PATH')) or (name if os.path.isfile(name) else None)
+        return os.path.abspath(path) if path else None
+
+    def query(self, args):
+        p = subprocess.run([self.cc] + args, stdin=subprocess.DEVNULL, capture_output=True,
+                           env=self.env, timeout=15)
+        return (p.stdout or p.stderr).strip() if p.returncode == 0 else None
+
+    def gcc_specs_path(self, name):
+        reply = self.query(['-print-file-name=' + name])
+        if not reply: raise ValueError('unrecognized GCC specs search')
+        path = os.fsdecode(reply)
+        if path == name and not os.path.isfile(path): return None
+        if not os.path.isfile(path): raise ValueError('unreadable GCC specs')
+        return os.path.abspath(path)
+
+    def gcc_specs(self, name, *, optional=False):
+        # The bundled Windows GCC can load a specs file and an optional nested specs file.
+        # They change code-generation options without changing the driver executable or flags.
+        if name in self.specs: return
+        if len(self.specs) >= 16: raise ValueError('opaque GCC specs tree')
+        path = self.gcc_specs_path(name)
+        self.specs[name] = path
+        if not path:
+            if optional: return
+            raise ValueError('missing included GCC specs')
+        with open(path, 'rb') as f: payload = f.read((1 << 20) + 1)
+        if len(payload) > 1 << 20: raise ValueError('opaque GCC specs file')
+        self.inputs[path] = hashlib.sha256(payload).hexdigest()
+        for line in payload.splitlines():
+            line = line.strip()
+            if not line.startswith(b'%include'): continue
+            m = re.fullmatch(rb'%include(_noerr)?[ \t]+<([^>]+)>', line)
+            if not m: raise ValueError('opaque GCC specs include')
+            self.gcc_specs(os.fsdecode(m[2]), optional=bool(m[1]))
+
+    def file_hash(self, path, c_source=False):
+        if path not in self.inputs:
+            if c_source:
+                with open(path, 'rb') as f: data = f.read()
+                if _DYNAMIC_C.search(data): raise ValueError('context-dependent C preprocessor input')
+                self.inputs[path] = hashlib.sha256(data).hexdigest()
+            else: self.inputs[path] = _content_hash(path)
+        return self.inputs[path]
+
+    def signature(self, src):
+        if self.base is None: return None
+        try:
+            with open(src, 'rb') as f: data = f.read()
+            if _DYNAMIC_C.search(data): return None
+            group = _preamble_group(src, data)
+            if group not in self.groups:
+                self.groups[group] = None
+                output = self.query(self.flags + ['-M', '-MT', 'swr_object', src])
+                deps = output and _dependency_paths(output, src)
+                if deps is None or not deps: return None
+                self.groups[group] = [(p, self.file_hash(p, c_source=True)) for p in deps]
+            deps = self.groups[group]
+            if deps is None: return None
+            self.inputs[src] = hashlib.sha256(data).hexdigest()
+            self.deps[src] = tuple(p for p, _ in deps)
+            return _cache_key(self.base, src, self.inputs[src], deps)
+        except (OSError, UnicodeError, ValueError, subprocess.TimeoutExpired):
+            return None
+
+    def unchanged(self):
+        try:
+            return (all(_content_hash(p) == value for p, value in self.inputs.items()) and
+                    all(self.gcc_specs_path(name) == path for name, path in self.specs.items()))
+        except (OSError, UnicodeError, ValueError, subprocess.TimeoutExpired):
+            return False
+
+
+def _verified_object(obj, sig):
+    try:
+        with open(obj + '.sha256', 'rb') as f: marker = f.read(131)
+        if len(marker) != 130 or not marker.startswith(sig.encode('ascii') + b' '): return False
+        return os.path.getsize(obj) > 0 and marker[65:] == (_content_hash(obj) + '\n').encode('ascii')
+    except OSError:
+        return False
+
+
 def compile_all(files, cc, opt, outdir, target_win, jobs, say, extra_flags=()):
-    objs = []
-    base = [cc]
     if is_tcc(cc):
         flags = ['-w', '-I', RT] + tcc_b(cc)
     else:
@@ -184,38 +371,61 @@ def compile_all(files, cc, opt, outdir, target_win, jobs, say, extra_flags=()):
         flags += list(extra_flags)
     t0 = time.time()
     done = [0]; lock = threading.Lock()
+    keys = ObjectKeys(cc, flags, target_win, extra_flags)
+    plan = []
+    for src in files:
+        source_path = os.path.abspath(src)
+        sig = keys.signature(source_path)
+        suffix = '.v2-' + sig[:32] + '.o' if sig else '.uncached.o'
+        plan.append((source_path, os.path.splitext(source_path)[0] + suffix, sig))
 
-    # object names are keyed on compiler + flags + cpu.h, so tcc and gcc objects never mix
-    with open(os.path.join(RT, 'cpu.h'), 'rb') as f1, open(os.path.join(RT, 'cpu_helpers.c'), 'rb') as f2:
-        key = '|'.join(base + flags) + '|' + f1.read().decode('latin1') + '|' + f2.read().decode('latin1')
-    try:
-        key = key.encode('latin1')
-    except UnicodeEncodeError:      # compiler path outside latin-1, e.g. a Cyrillic or CJK user name
-        key = key.encode('utf-8')
-    sig = hashlib.sha1(key).hexdigest()[:10]
+    # Independent invocations cannot share a partially written temporary object. Keep changes
+    # staged until all compiles succeed and the inputs for published keys are still the same.
+    with tempfile.TemporaryDirectory(prefix='.swr-objects-', dir=outdir) as stage:
+        def one(item):
+            index, (src, obj, sig) = item
+            tmp, err = None, None
+            if not (sig and _verified_object(obj, sig)):
+                tmp = os.path.join(stage, '%d.o' % index)
+                dep_flags = ['-MD', '-MF', tmp + '.d', '-MT', 'swr_object'] if sig else []
+                err = run_cc([keys.cc] + flags + dep_flags + ['-c', src, '-o', tmp], cc, env=keys.env)
+                if err is None and (not os.path.isfile(tmp) or not os.path.getsize(tmp)):
+                    err = 'The compiler did not produce an object.'
+                if err is None and sig:
+                    try:
+                        with open(tmp + '.d', 'rb') as f: actual = _dependency_paths(f.read(), src)
+                    except (OSError, UnicodeError): actual = None
+                    if actual != keys.deps[src]: err = 'Compiler dependency list changed. Retry the build.'
+            with lock:
+                done[0] += 1; n = done[0]
+            if n % 10 == 0 or n == len(files):
+                say('  compiled %d/%d (%.0fs)' % (n, len(files), time.time() - t0))
+            return obj, sig, tmp, err
 
-    def one(src):
-        obj = os.path.splitext(src)[0] + '.' + sig + '.o'
-        err = None
-        if not (os.path.exists(obj) and os.path.getmtime(obj) >= os.path.getmtime(src)):
-            # write to a temp name: a build that is cancelled or crashes must not leave a
-            # truncated .o that looks newer than its .c and gets reused next time
-            tmp = obj + '.tmp'
-            err = run_cc(base + flags + ['-c', src, '-o', tmp], cc)
-            if err is None: replace_retry(tmp, obj)
-            elif os.path.exists(tmp): os.remove(tmp)
-        with lock:
-            done[0] += 1; n = done[0]
-        if n % 10 == 0 or n == len(files):
-            say('  compiled %d/%d (%.0fs)' % (n, len(files), time.time() - t0))
-        return obj, err
-    with ThreadPoolExecutor(max_workers=jobs) as ex:
-        for obj, err in ex.map(one, files):
-            if err:
-                ex.shutdown(cancel_futures=True)   # don't keep compiling the rest
-                raise SystemExit('Compilation failed:\n' + err[-4000:])
-            objs.append(obj)
-    return objs
+        results = []
+        with ThreadPoolExecutor(max_workers=jobs) as ex:
+            for obj, sig, tmp, err in ex.map(one, enumerate(plan)):
+                if err:
+                    ex.shutdown(cancel_futures=True)
+                    raise SystemExit('Compilation failed:\n' + err[-4000:])
+                results.append((obj, sig, tmp))
+        if any(sig and tmp for _, sig, tmp in results) and not keys.unchanged():
+            raise SystemExit('Build inputs changed during compilation. Retry the build.')
+        pending = [(obj, sig, tmp) for obj, sig, tmp in results if tmp]
+        for obj, sig, tmp in pending:
+            if sig:
+                with open(tmp + '.sha256', 'wb') as f:
+                    f.write(('%s %s\n' % (sig, _content_hash(tmp))).encode('ascii'))
+        if pending:
+            # A key can have multiple producers; serialize each output/receipt pair. A crash
+            # between the two replacements leaves a miss, never a trusted partial object.
+            with _build_lock_file(os.path.join(outdir, '.swr-objects.lock'), wait=True):
+                for obj, sig, tmp in pending:
+                    replace_retry(tmp, obj)
+                    if sig: replace_retry(tmp + '.sha256', obj + '.sha256')
+        reused = sum(tmp is None for _, _, tmp in results)
+        say('  object cache: %d reused, %d compiled' % (reused, len(results) - reused))
+    return [obj for obj, _, _ in results]
 
 
 def link_module(objs, cc, out, target_win, say):
@@ -465,6 +675,28 @@ language=1
 """
 
 
+@contextmanager
+def _build_lock_file(path, *, wait=False):
+    with open(path, 'a+b') as lock:
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                lock.seek(0); msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except OSError as e:
+            if e.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise SystemExit('This output already has a build in progress. Wait or use a different --outdir.') from None
+            raise
+        yield
+
+
+def generated_build_lock(directory):
+    """One changing generated-source tree and linker output per destination, with parallel TUs inside it."""
+    return _build_lock_file(os.path.join(directory, '.swr-build.lock'))
+
+
 def main():
     ap = argparse.ArgumentParser(description='Recompiles a Switch game into a native executable.')
     ap.add_argument('input', nargs='?', help='game folder (exefs/ + romfs/) or .nro file')
@@ -540,48 +772,49 @@ def main():
         prog.analyze(say)
     build = base + '_build'
     os.makedirs(build, exist_ok=True)
-    say('Translating ARM64 to C...')
-    files = gen_module(prog, mods, npdm, build, title, a.chunk, say)
-    datadir = base + '_data'
-    if a.link and isinstance(romfs, str) and not (os.path.isfile(a.input) and a.input.lower().endswith('.nro')):
-        # nothing of the game is copied: the runtime reads the user's dump where it is. only the title/icon for the tool
-        os.makedirs(datadir, exist_ok=True)
-        root = os.path.dirname(os.path.normpath(nxloader.find_exefs(a.input)))
-        for d in (root, os.path.join(root, 'control')):
-            for name in ('control.nacp', 'icon_AmericanEnglish.dat'):
-                if os.path.isfile(os.path.join(d, name)): shutil.copyfile(os.path.join(d, name), os.path.join(datadir, name))
-        set_ini_key(base + '.ini', 'game_dump', root, title)
-        say('Linked the dump in place: %s' % root)
-    else:
-        copy_data(mods, npdm, romfs, a.input, datadir, say)
-    if not os.path.exists(base + '.ini'):
-        with open(base + '.ini', 'w', encoding='utf-8') as fo: fo.write(INI % {'title': title})
-    if a.no_build: return
-    say('Compiling with %s (-O%s, %d at a time)...' % (os.path.basename(cc), a.O, a.jobs))
-    extra = []
-    if a.native and not is_tcc(cc): extra.append('-march=native')
-    if os.environ.get('SWR_CFLAGS') and not is_tcc(cc): extra += os.environ['SWR_CFLAGS'].split()   # e.g. -march for someone else's cpu
-    objs = compile_all(files, cc, a.O, build, target_win, a.jobs, say, extra)
-    say('Linking %s ...' % os.path.basename(modout))
-    link_module(objs, cc, modout, target_win, say)
-    if a.runtime:
-        shutil.copyfile(a.runtime, exe)
-    else:
-        pre = runtime_path(target_win, backend)
-        if os.path.exists(pre):
-            shutil.copyfile(pre, exe)
+    with generated_build_lock(build):
+        say('Translating ARM64 to C...')
+        files = gen_module(prog, mods, npdm, build, title, a.chunk, say)
+        datadir = base + '_data'
+        if a.link and isinstance(romfs, str) and not (os.path.isfile(a.input) and a.input.lower().endswith('.nro')):
+            # nothing of the game is copied: the runtime reads the user's dump where it is. only the title/icon for the tool
+            os.makedirs(datadir, exist_ok=True)
+            root = os.path.dirname(os.path.normpath(nxloader.find_exefs(a.input)))
+            for d in (root, os.path.join(root, 'control')):
+                for name in ('control.nacp', 'icon_AmericanEnglish.dat'):
+                    if os.path.isfile(os.path.join(d, name)): shutil.copyfile(os.path.join(d, name), os.path.join(datadir, name))
+            set_ini_key(base + '.ini', 'game_dump', root, title)
+            say('Linked the dump in place: %s' % root)
         else:
-            say('Compiling the runtime (%s)...' % backend)
-            build_runtime(cc, exe, target_win, backend, say)
-    if target_win and backend == 'win32':
-        sdl = os.path.join(HERE, 'lib', 'SDL3.dll')
-        if os.path.isfile(sdl):
-            dst = os.path.join(os.path.dirname(exe), 'SDL3.dll')
-            if os.path.abspath(sdl) != os.path.abspath(dst):
-                shutil.copyfile(sdl, dst + '.tmp')
-                replace_retry(dst + '.tmp', dst)
-    if not target_win: os.chmod(exe, 0o755)
-    say('Done: %s' % exe)
+            copy_data(mods, npdm, romfs, a.input, datadir, say)
+        if not os.path.exists(base + '.ini'):
+            with open(base + '.ini', 'w', encoding='utf-8') as fo: fo.write(INI % {'title': title})
+        if a.no_build: return
+        say('Compiling with %s (-O%s, %d at a time)...' % (os.path.basename(cc), a.O, a.jobs))
+        extra = []
+        if a.native and not is_tcc(cc): extra.append('-march=native')
+        if os.environ.get('SWR_CFLAGS') and not is_tcc(cc): extra += os.environ['SWR_CFLAGS'].split()   # e.g. -march for someone else's cpu
+        objs = compile_all(files, cc, a.O, build, target_win, a.jobs, say, extra)
+        say('Linking %s ...' % os.path.basename(modout))
+        link_module(objs, cc, modout, target_win, say)
+        if a.runtime:
+            shutil.copyfile(a.runtime, exe)
+        else:
+            pre = runtime_path(target_win, backend)
+            if os.path.exists(pre):
+                shutil.copyfile(pre, exe)
+            else:
+                say('Compiling the runtime (%s)...' % backend)
+                build_runtime(cc, exe, target_win, backend, say)
+        if target_win and backend == 'win32':
+            sdl = os.path.join(HERE, 'lib', 'SDL3.dll')
+            if os.path.isfile(sdl):
+                dst = os.path.join(os.path.dirname(exe), 'SDL3.dll')
+                if os.path.abspath(sdl) != os.path.abspath(dst):
+                    shutil.copyfile(sdl, dst + '.tmp')
+                    replace_retry(dst + '.tmp', dst)
+        if not target_win: os.chmod(exe, 0o755)
+        say('Done: %s' % exe)
 
 
 if __name__ == '__main__':

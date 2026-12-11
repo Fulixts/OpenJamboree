@@ -23,6 +23,12 @@ with Python 3.14 for the built-in zstd decoder. The suite uses invented local ar
 fixtures. It checks that valid extended effect controls are included, out-of-bounds or truncated data do
 not produce records, and the seed-repair paths preserve existing inputs. Windows, Linux and macOS CI run
 this check without a game dump or a GPU. See the [bounded playtest notes](docs/EXTENDED_SHADER_CONTROLS.md).
+For changes to generated-object reuse, run `python tools/ci/test_object_cache.py` from the source checkout
+with native GCC (the bundled MinGW GCC on Windows) or Clang on macOS. It uses small invented C inputs and
+no game data or GPU. A helper body or helper-only header edit should compile only the module; a shared
+header or ABI change should rebuild dependent objects. The suite also checks edits with unchanged timestamps,
+compiler options/specs, legacy and damaged cache entries, failed compiles, and concurrent publication.
+Run the Windows, Linux and macOS CI builds before merging cache changes.
 
 | Level | What | Who runs it | Time |
 | --- | --- | --- | --- |
