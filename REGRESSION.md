@@ -3,13 +3,38 @@
 Every runtime change goes through these checks before it reaches users. They run in order. A level that fails stops
 the release until it is fixed or explained. Report the results with the template at the end.
 
+For shader-pack probes (bug 67), run `python tools/ci/test_warm_cache_probe.py` (or pass `--cc PATH`).
+The temporary-file test checks data-open counts, unusual paths and file removal. The separate runtime
+`tools/ci/test_shader_precompile.py` smoke must still reject a truncated binary and rebuild it.
+
 For the December player-report fixes, run `python tools/ci/test_prepare_progress.py` and build/run
 `gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o test_render_budget`. The former exercises
 real subprocess output and errors; the latter checks frame-rate admission and shader-queue pacing without game assets.
 
+For private-room retries, build and run `cc -std=gnu11 -O1 -Iruntime tools/ci/test_room_rejoin.c -o /tmp/oj-room && /tmp/oj-room`.
+It uses the real local service dispatch with synthetic players and checks the original seat, password,
+capacity and unchanged Gamesync state. It does not test an installed VPN or a full game's P2P traffic.
+
+Run `python tools/ci/test_prepare_dump.py` for the Windows compiler-selection regression (issues #32/#37):
+a synthetic Easy Setup build must select the installed GCC for both build steps despite a conflicting PATH.
+On native Windows after `setup.py --deps-only`, the same suite links the real LSFG wrapper and bundled
+SPIRV-Cross archive with the selected compiler and launches the tiny smoke executable; no game data needed.
+
 Run `python tools/ci/test_prepare_dump.py` for install recovery (bug 66). A still-matching executable/code
 library must not be rebuilt just to recover data. Extraction, validation and relinking failures must not
 mark the release ready. The tests use invented local files and stub the extractor/build tools.
+
+For shader seed extraction or recovery changes (bug 52), run `python tools/ci/test_shader_seed_repair.py`
+with Python 3.14 for the built-in zstd decoder. The suite uses invented local archives and installed-game
+fixtures. It checks that valid extended effect controls are included, out-of-bounds or truncated data do
+not produce records, and the seed-repair paths preserve existing inputs. Windows, Linux and macOS CI run
+this check without a game dump or a GPU. See the [bounded playtest notes](docs/EXTENDED_SHADER_CONTROLS.md).
+For changes to generated-object reuse, run `python tools/ci/test_object_cache.py` from the source checkout
+with native GCC (the bundled MinGW GCC on Windows) or Clang on macOS. It uses small invented C inputs and
+no game data or GPU. A helper body or helper-only header edit should compile only the module; a shared
+header or ABI change should rebuild dependent objects. The suite also checks edits with unchanged timestamps,
+compiler options/specs, legacy and damaged cache entries, failed compiles, and concurrent publication.
+Run the Windows, Linux and macOS CI builds before merging cache changes.
 
 Run `python tools/ci/test_texture_cache_writer.py --cc <native-compiler>` for the optional BC3 writer.
 Synthetic payloads exercise ownership, FIFO order, both capacity limits, synchronous fallback, bounded
@@ -68,6 +93,24 @@ This builds `tests/test_audio.c` and `tests/test_record_time.c` with AddressSani
 and runs them with SDL's dummy audio device. Pass when every line says `PASS` and the sanitizers report nothing.
 `tests/VALIDATION.txt` has the expected output. Run it after any change to `runtime/audio.c`, `audio_*.h`,
 `rec_*.c/h` or `rec_audio_time.h`. Otherwise it's optional.
+
+For ARM reciprocal-square-root estimates in `runtime/cpu_helpers.c`, run the same test as the three build jobs.
+From the repository root on Linux or macOS:
+
+```sh
+cc -std=gnu17 -O2 -fno-strict-aliasing -fwrapv -Iruntime tools/ci/test_rsqrt_est.c -lm -o /tmp/test_rsqrt_est
+/tmp/test_rsqrt_est
+```
+
+On Windows use MinGW GCC with the same flags and an `.exe` output. The test compares all 384 normalized
+buckets to an independent integer reference, checks the F32/F64 and unsigned input boundaries, and
+checks special floating-point bit patterns. It needs no game data or GPU. A pass prints
+`All 384 integer buckets and their FP/unsigned boundaries match.` and exits 0.
+
+For launcher problem reports, run `python launcher/report_issue.py --selftest`. A long synthetic graphics
+crash must preserve this run's driver and queue diagnostics in the printed issue link, omit raw register,
+command and private-name data, and fit the 7,000-character URL limit. An ordinary setup failure keeps its
+scrubbed tail. The test does not open a browser or submit a report.
 
 ### Level 1m: macOS arm64 (no game data)
 
@@ -317,3 +360,28 @@ a driver or feed it game shaders. Check that a fresh helper still succeeds and t
 confirmed faults qualify for a persistent block; temporary per-session deferrals do not survive
 a new session. Optionally supply `--real-gl-id 'vendor|renderer|version'` to compile one benign
 fragment shader through the real WGL helper with the normal production deadline.
+
+### Static FADDP/ZIP vector lanes
+
+After setup, run `python tools/ci/test_static_simd_lanes.py --cc cc` (use the packaged
+`x86_64-w64-mingw32-gcc` on Windows, or clang on macOS). This generates C from synthetic
+instructions and compares it with the generic AdvSIMD decoder. Cover both source/destination
+aliases, 64-bit forms' zero upper lanes, IEEE edge values, all four rounding modes, the complete
+CPU state and host FP exception flags. The normal macOS arm64 test also executes representative
+instructions on actual ARM. The dynamic interpreter and the module ABI are unchanged.
+
+For a performance regression check, rebuild the game, use the same copied save and visited
+shader/texture cache, and compare the same live Mega Wiggler Turn 1 Dice Block HUD plus a real
+dice roll and an active Lumber Tumble match with bots. Use 1x native rendering, no frame
+generation; count game renders and window swaps separately. Record p95/p99 and action as well
+as averages. Do not treat a HUD average or displayed frame rate as a guaranteed floor.
+
+In a Windows RTX 3060 validation with the same reciprocal-estimate baseline on both sides,
+two in-process reversed comparisons improved the combined HUD mean by 1.60% and 2.04%. An
+ordinary full build (553 generated translation units, 554 fresh objects) produced 59.9
+renders/s in each of two 30 s HUD windows, versus 58.8 and 59.0 with the same ordinary host
+and unmodified lane handling. A separate per-frame run using that release game module measured
+59.798 FPS in the HUD (p95/p99 18.018/19.068 ms) and 53.715 during the roll/movement
+(23.749/25.896 ms). A verified active minigame measured 59.910 (18.863/19.638 ms), essentially
+unchanged. No inserted/missing swaps in these intervals; tail behavior was mixed. The
+reciprocal-estimate change is not part of this patch. No WSL or macOS gameplay gain is claimed.

@@ -37,6 +37,7 @@ static u64 st_compiling, st_cb_skip, st_cb_bytes, st_vb_hashed, st_vb_up, st_tex
 extern int g_opt_res;
 #include "render_scale.h"
 #include "shader_budget.h"
+#include "warm_cache_probe.h"
 static float g_draw_scale=1.0f;
 static void rs_update(void);
 static float g_scale=1.0f;       /* internal res scale, 0.25..4 */
@@ -4302,14 +4303,14 @@ static void warm_load(void){
       char* src=malloc(a+1); if(fread(src,1,a,f)!=a){ free(src); break; } src[a]=0;
       if(pk_has(key) || g_worker!=1){ free(src); continue; } pk_put(key);
       char path[160]; snprintf(path,sizeof path,"shader_cache/%s_s%016llx.bin",g_pc_tag,(unsigned long long)key);
-      FILE* t= g_pcache? fopen(path,"rb") : NULL; if(t){ fclose(t); free(src); continue; }
+      if(g_pcache && swr_warm_bin_present(path)){ free(src); continue; }
       wq_add(key,src,NULL,1,st); continue; }
     if(fread(&a,4,1,f)!=1 || a>(8u<<20)) break;
     char* vs=malloc(a+1); if(fread(vs,1,a,f)!=a){ free(vs); break; } vs[a]=0;
     if(fread(&b,4,1,f)!=1 || b>(8u<<20)){ free(vs); break; } char* fs=malloc(b+1); if(fread(fs,1,b,f)!=b){ free(vs); free(fs); break; } fs[b]=0;
     if(pk_has(key)){ free(vs); free(fs); continue; } pk_put(key);
     char path[160]; snprintf(path,sizeof path,"shader_cache/%s_%016llx.bin",g_pc_tag,(unsigned long long)key);
-    FILE* t= g_pcache? fopen(path,"rb") : NULL; if(t){ fclose(t); free(vs); free(fs); continue; }   /* already have a binary for this PC */
+    if(g_pcache && swr_warm_bin_present(path)){ free(vs); free(fs); continue; }   /* already have a binary for this PC */
     wq_add(key,vs,fs,0,0); }
   fclose(f);
   if(wq_n) LOG("shaders: %u from the pack are precompiled in the background while you play\n",wq_n); }

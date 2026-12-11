@@ -39,6 +39,30 @@ def write_fixture(romfs):
     return seed.record(4, code, b'')
 
 
+def effect_payload():
+    """An invented BNSH with a long control allocation and a small constant bank."""
+    control_off, control_size = 0x100, 0x2400
+    code_off = control_off + control_size + 0x20
+    code = struct.pack('<I', 5 << 10) + bytes(108)
+    constants = struct.pack('<II', 64, 96)
+    payload = bytearray(code_off)
+    payload[:4] = b'BNSH'
+    struct.pack_into('<QQII', payload, 0x40, control_off, code_off, 0x30 + len(code) + len(constants), control_size)
+    payload[control_off:control_off + 8] = seed.CTL
+    struct.pack_into('<II', payload, control_off + 0x700, 0x30 + len(code), 0x30 + len(code) + len(constants))
+    payload.extend(bytes(0x30) + code + constants)
+    return payload, code + constants, constants
+
+
+def write_effect_entry(path, data, *, decoded_size=None, offset=0x40):
+    entry = bytearray(0x40)
+    entry[:4] = b'ASST'
+    struct.pack_into('<II', entry, 0x14, len(data), len(data) if decoded_size is None else decoded_size)
+    entry[0x1c:0x23] = b'_VFX2SH'
+    struct.pack_into('<Q', entry, 0x38, offset)
+    path.write_bytes(entry + data)
+
+
 class RepairTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -60,6 +84,73 @@ class RepairTest(unittest.TestCase):
 
     def run_seed(self):
         seed.seed(str(self.romfs), str(self.games), say=lambda msg: print(msg, file=self.out))
+
+    def test_extended_control_is_extracted_and_published_once(self):
+        payload, code, constants = effect_payload()
+        write_effect_entry(self.romfs / 'Archive' / 'effect.bea', payload)
+        expect = seed.record(4, code, constants)
+        self.assertEqual(list(seed.programs(payload)), [(4, code, constants)])
+        self.run_seed()
+        self.assertEqual(self.inputs.read_bytes(), expect)
+        self.mark.unlink()
+        self.run_seed()
+        self.assertEqual(self.inputs.read_bytes(), expect)
+
+    def test_truncated_or_overlapping_controls_do_not_make_a_seed(self):
+        payload, _, _ = effect_payload()
+        variants = [('truncated payload', payload[:-1])]
+        for name, field, fmt, value in (
+                ('control shorter than fixed header', 0x54, '<I', 0x87f),
+                ('control end beyond asset', 0x54, '<I', len(payload)),
+                ('control overlaps code', 0x54, '<I', 0x2450),
+                ('code offset outside asset', 0x48, '<Q', len(payload) + 1),
+                ('constant range outside code', 0x804, '<I', len(payload))):
+            bad = bytearray(payload)
+            struct.pack_into(fmt, bad, field, value)
+            variants.append((name, bad))
+        for name, bad in variants:
+            with self.subTest(case=name):
+                self.assertEqual(list(seed.programs(bad)), [])
+                write_effect_entry(self.romfs / 'Archive' / 'effect.bea', bad)
+                self.run_seed()
+                self.assertFalse(self.inputs.exists())
+                self.assertFalse(self.mark.exists())
+
+    def test_asset_bounds_are_checked_before_decoding(self):
+        file = self.romfs / 'Archive' / 'effect.bea'
+        decoder = lambda *_: self.fail('invalid archive must not reach the decoder')
+        for size, offset in ((seed.MAX_ASSET + 1, 0x40), (8, 0), (8, 0x50), (0, 0x40)):
+            with self.subTest(decoded=size, offset=offset):
+                write_effect_entry(file, b'abc', decoded_size=size, offset=offset)
+                self.assertEqual(list(seed.assets(file, decoder)), [])
+        write_effect_entry(file, b'abc', decoded_size=8)
+        with patch.object(seed, 'MAX_ARCHIVE', 0x40):
+            self.assertEqual(list(seed.assets(file, decoder)), [])
+        self.assertEqual(list(seed.assets(file, lambda data, cap: b'123456789')), [])
+        self.assertEqual(list(seed.assets(file, lambda data, cap: b'1234')), [])
+
+    def test_compressed_long_control_requires_one_complete_frame_and_exact_size(self):
+        payload, code, constants = effect_payload()
+        try:
+            from compression import zstd
+            compressed = zstd.compress(payload)
+        except ImportError:
+            try:
+                import zstandard
+            except ImportError:
+                self.skipTest('no local zstd decoder')
+            compressed = zstandard.ZstdCompressor().compress(payload)
+        file = self.romfs / 'Archive' / 'effect.bea'
+        for data, size in ((compressed[:-1], len(payload)), (compressed, len(payload) - 1),
+                           (compressed + compressed, len(payload))):
+            with self.subTest(encoded=len(data), decoded=size):
+                write_effect_entry(file, data, decoded_size=size)
+                self.run_seed()
+                self.assertFalse(self.inputs.exists())
+                self.assertFalse(self.mark.exists())
+        write_effect_entry(file, compressed, decoded_size=len(payload))
+        self.run_seed()
+        self.assertEqual(self.inputs.read_bytes(), seed.record(4, code, constants))
 
     def test_empty_or_orphan_then_retry_and_recover_lost_marker(self):
         self.mark.write_text('0\n')  # old setup used to consider this a success
