@@ -3,6 +3,10 @@
 Every runtime change goes through these checks before it reaches users. They run in order. A level that fails stops
 the release until it is fixed or explained. Report the results with the template at the end.
 
+For shader-pack probes (bug 67), run `python tools/ci/test_warm_cache_probe.py` (or pass `--cc PATH`).
+The temporary-file test checks data-open counts, unusual paths and file removal. The separate runtime
+`tools/ci/test_shader_precompile.py` smoke must still reject a truncated binary and rebuild it.
+
 For the December player-report fixes, run `python tools/ci/test_prepare_progress.py` and build/run
 `gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o test_render_budget`. The former exercises
 real subprocess output and errors; the latter checks frame-rate admission and shader-queue pacing without game assets.

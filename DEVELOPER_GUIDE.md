@@ -216,6 +216,12 @@ without booting the guest and times out after 300 s. Do not substitute `SWR_PREC
 it uses the gameplay path. `tools/shader_seed.py <romfs> --check <shader_inputs_v1.bin>` says how much
 of a played inputs file the seed covers (bug 52).
 
+On Windows Play, existing ordinary local shader binaries are checked by metadata during the optional
+startup pack walk, not opened for data. This hint does not verify a binary: the real loader still
+reads and validates it on use. When timing launch, report whether the application cache is populated
+and whether the paths have been opened before; time the first recognizable picture separately from
+later white transitions and frame pacing (bug 67).
+
 The save-library helper can stage hard links from a prepared build snapshot. Supply the snapshot
 directory, which must contain both binaries and its replay configuration (`Recomp.ini`).
 
