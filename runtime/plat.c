@@ -135,9 +135,9 @@ typedef struct { PThreadFn fn; void* arg; } TArg;
 static unsigned __stdcall tstart(void* p){ TArg a=*(TArg*)p; free(p); a.fn(a.arg); return 0; }
 
 int plat_thread(PThreadFn fn, void* arg, size_t stack){
-  TArg* a=malloc(sizeof *a); a->fn=fn; a->arg=arg;
+  TArg* a=malloc(sizeof *a); if(!a)return -1; a->fn=fn; a->arg=arg;
   uintptr_t h=_beginthreadex(NULL,(unsigned)stack,tstart,a,STACK_SIZE_PARAM_IS_A_RESERVATION,NULL);
-  if(!h) return -1;
+  if(!h){ free(a); return -1; }
   { extern void plat_prof_add_thread(HANDLE); plat_prof_add_thread((HANDLE)h); }
   CloseHandle((HANDLE)h); return 0; }
 
@@ -583,8 +583,8 @@ static void* tstart(void* p){ TArg a=*(TArg*)p; free(p); a.fn(a.arg); return NUL
 #define PLAT_MIN_STACK (1u<<20)
 int plat_thread(PThreadFn fn, void* arg, size_t stack){
   if(stack<PLAT_MIN_STACK) stack=PLAT_MIN_STACK;
-  TArg* a=malloc(sizeof *a); a->fn=fn; a->arg=arg; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at,stack);
-  pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED); pthread_t t; int r=pthread_create(&t,&at,tstart,a); pthread_attr_destroy(&at); return r? -1 : 0; }
+  TArg* a=malloc(sizeof *a); if(!a)return -1; a->fn=fn; a->arg=arg; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at,stack);
+  pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED); pthread_t t; int r=pthread_create(&t,&at,tstart,a); pthread_attr_destroy(&at); if(r){ free(a); return -1; } return 0; }
 
 void plat_thread_exit(void){ pthread_exit(NULL); }
 

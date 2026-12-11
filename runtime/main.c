@@ -909,7 +909,7 @@ int swr_main(int argc, char** argv){
     now=plat_ns();
     if(wake>now) plat_sleep_ns((i64)(wake-now));
   }
-  save_hints(); { extern void gpu_gl_rec_finish(void); gpu_gl_rec_finish(); } LOG("Exit.\n"); fflush(NULL);
+  save_hints(); { extern void gpu_gl_rec_finish(void); extern void gpu_gl_cache_finish(void); gpu_gl_rec_finish(); gpu_gl_cache_finish(); } LOG("Exit.\n"); fflush(NULL);
 #if defined(_WIN32)
   TerminateProcess(GetCurrentProcess(),0);   /* don't join the guest threads */
 #endif

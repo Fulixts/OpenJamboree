@@ -36,6 +36,18 @@ header or ABI change should rebuild dependent objects. The suite also checks edi
 compiler options/specs, legacy and damaged cache entries, failed compiles, and concurrent publication.
 Run the Windows, Linux and macOS CI builds before merging cache changes.
 
+Run `python tools/ci/test_texture_cache_writer.py --cc <native-compiler>` for the optional BC3 writer.
+Synthetic payloads exercise ownership, FIFO order, both capacity limits, synchronous fallback, bounded
+shutdown, partial file writes and interrupted atomic publication. A timed subprocess holds the optional
+write past the 1.5-second drain budget; ordinary log/save streams must still flush and the last complete
+cache must survive. No game data or GPU is needed.
+
+For a real first-visit check, keep the executable, shader inputs and save fixture constant; start each arm
+with a separate empty texture cache and toggle only `SWR_ASYNC_TEXTURE_CACHE` (unset versus `1`).
+Compare the equivalent upload burst in both orders, check final cache bytes, then reopen **the same
+physical cache**. A newly copied "warm" cache can exaggerate open costs. Do not count a shorter
+writeback stall as a higher board frame rate or a shorter observed white transition.
+
 | Level | What | Who runs it | Time |
 | --- | --- | --- | --- |
 | 0 | The four runtimes and the tool build, packages are complete | developer | 5 min |
