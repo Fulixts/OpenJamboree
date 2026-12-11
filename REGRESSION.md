@@ -3,14 +3,26 @@
 Every runtime change goes through these checks before it reaches users. They run in order. A level that fails stops
 the release until it is fixed or explained. Report the results with the template at the end.
 
+For shader-pack probes (bug 67), run `python tools/ci/test_warm_cache_probe.py` (or pass `--cc PATH`).
+The temporary-file test checks data-open counts, unusual paths and file removal. The separate runtime
+`tools/ci/test_shader_precompile.py` smoke must still reject a truncated binary and rebuild it.
+
 For the December player-report fixes, run `python tools/ci/test_prepare_progress.py` and build/run
 `gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o test_render_budget`. The former exercises
 real subprocess output and errors; the latter checks frame-rate admission and shader-queue pacing without game assets.
 
+For private-room retries, build and run `cc -std=gnu11 -O1 -Iruntime tools/ci/test_room_rejoin.c -o /tmp/oj-room && /tmp/oj-room`.
+It uses the real local service dispatch with synthetic players and checks the original seat, password,
+capacity and unchanged Gamesync state. It does not test an installed VPN or a full game's P2P traffic.
 Run `python tools/ci/test_prepare_dump.py` for install recovery (bug 66). A still-matching executable/code
 library must not be rebuilt just to recover data. Extraction, validation and relinking failures must not
 mark the release ready. The tests use invented local files and stub the extractor/build tools.
 
+For shader seed extraction or recovery changes (bug 52), run `python tools/ci/test_shader_seed_repair.py`
+with Python 3.14 for the built-in zstd decoder. The suite uses invented local archives and installed-game
+fixtures. It checks that valid extended effect controls are included, out-of-bounds or truncated data do
+not produce records, and the seed-repair paths preserve existing inputs. Windows, Linux and macOS CI run
+this check without a game dump or a GPU. See the [bounded playtest notes](docs/EXTENDED_SHADER_CONTROLS.md).
 For changes to generated-object reuse, run `python tools/ci/test_object_cache.py` from the source checkout
 with native GCC (the bundled MinGW GCC on Windows) or Clang on macOS. It uses small invented C inputs and
 no game data or GPU. A helper body or helper-only header edit should compile only the module; a shared
@@ -65,6 +77,19 @@ This builds `tests/test_audio.c` and `tests/test_record_time.c` with AddressSani
 and runs them with SDL's dummy audio device. Pass when every line says `PASS` and the sanitizers report nothing.
 `tests/VALIDATION.txt` has the expected output. Run it after any change to `runtime/audio.c`, `audio_*.h`,
 `rec_*.c/h` or `rec_audio_time.h`. Otherwise it's optional.
+
+For ARM reciprocal-square-root estimates in `runtime/cpu_helpers.c`, run the same test as the three build jobs.
+From the repository root on Linux or macOS:
+
+```sh
+cc -std=gnu17 -O2 -fno-strict-aliasing -fwrapv -Iruntime tools/ci/test_rsqrt_est.c -lm -o /tmp/test_rsqrt_est
+/tmp/test_rsqrt_est
+```
+
+On Windows use MinGW GCC with the same flags and an `.exe` output. The test compares all 384 normalized
+buckets to an independent integer reference, checks the F32/F64 and unsigned input boundaries, and
+checks special floating-point bit patterns. It needs no game data or GPU. A pass prints
+`All 384 integer buckets and their FP/unsigned boundaries match.` and exits 0.
 
 ### Level 1m: macOS arm64 (no game data)
 
