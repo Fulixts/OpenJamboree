@@ -3,10 +3,17 @@
 Every runtime change goes through these checks before it reaches users. They run in order. A level that fails stops
 the release until it is fixed or explained. Report the results with the template at the end.
 
+For shader-pack probes (bug 67), run `python tools/ci/test_warm_cache_probe.py` (or pass `--cc PATH`).
+The temporary-file test checks data-open counts, unusual paths and file removal. The separate runtime
+`tools/ci/test_shader_precompile.py` smoke must still reject a truncated binary and rebuild it.
+
 For the December player-report fixes, run `python tools/ci/test_prepare_progress.py` and build/run
 `gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o test_render_budget`. The former exercises
 real subprocess output and errors; the latter checks frame-rate admission and shader-queue pacing without game assets.
 
+For private-room retries, build and run `cc -std=gnu11 -O1 -Iruntime tools/ci/test_room_rejoin.c -o /tmp/oj-room && /tmp/oj-room`.
+It uses the real local service dispatch with synthetic players and checks the original seat, password,
+capacity and unchanged Gamesync state. It does not test an installed VPN or a full game's P2P traffic.
 Run `python tools/ci/test_prepare_dump.py` for install recovery (bug 66). A still-matching executable/code
 library must not be rebuilt just to recover data. Extraction, validation and relinking failures must not
 mark the release ready. The tests use invented local files and stub the extractor/build tools.
@@ -15,7 +22,7 @@ For shader seed extraction or recovery changes (bug 52), run `python tools/ci/te
 with Python 3.14 for the built-in zstd decoder. The suite uses invented local archives and installed-game
 fixtures. It checks that valid extended effect controls are included, out-of-bounds or truncated data do
 not produce records, and the seed-repair paths preserve existing inputs. Windows, Linux and macOS CI run
-this check without a game dump or a GPU.
+this check without a game dump or a GPU. See the [bounded playtest notes](docs/EXTENDED_SHADER_CONTROLS.md).
 
 | Level | What | Who runs it | Time |
 | --- | --- | --- | --- |

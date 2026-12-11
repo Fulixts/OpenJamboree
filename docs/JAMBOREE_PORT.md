@@ -5,11 +5,11 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
-| Boot, loading screen | works |
+| Boot, loading screen | Windows gets to the opening artwork sooner with a populated shader cache (bug 67); brief white transitions are still visible |
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
@@ -467,6 +467,14 @@ checks and normal shader rejection remain unchanged.
   opened fell from 668 ms to 622 ms. Both runs had six gaps over 50 ms. Texture work in the slowest
   frame was 297 ms before and 316 ms after, so the pair does not isolate a board-wide speedup.
 
+### Online room follow-up: a member retry was rejected as "full"
+
+The direct private-PC online server counted the already-joined caller as an extra seat on a retried
+`JoinGameSession`. The same user now gets their existing seat; this does not reset the room's Gamesync data.
+New entrants, multi-user requests and password checks keep the normal rules. Verified with the same locally
+issued identity on the real service over TLS/HTTP2: host and peer discovered each other, joined, disconnected
+their RPC transport and retried using auto or explicit host. A third player could not join the full room.
+This was a controlled two-address loopback test, not a new two-PC ZeroTier, VPN or full gameplay test.
 ### Bug 27: multiplayer only found the friends over ZeroTier
 
 Found by reading the code (five parallel audits of `runtime/lan.c`, `online.c`, `npln.c`, `svc_core.c`), not in play:
@@ -702,12 +710,6 @@ first time they enter each scene, smooth the second time.
   optional driver pass. A completed collection needs positive, structurally complete records; an interrupted retry
   does not duplicate intact records. An unrecognized nonempty file is left alone, not replaced. This was reproduced
   and tested on synthetic Windows and WSL installations, not attributed to a player's log or measured as an FPS gain.
-- **Extended effect controls.** The extractor used to ignore NVN control sections at least 4 KiB long, even
-  when the entire section was in the local archive. It now checks the declared ranges and bounds decompression.
-  In one Windows Lumber Tumble run, preparing a bounded subset of these effect shaders from the local dump
-  reduced the first 4.5 seconds from 36 source compiles with the previous archive preparation to one. The bridge
-  was textured at the first captured sample (+2.14 s). This is not a loading-time or frame-rate guarantee;
-  texture/asset hitches remained. Existing valid seeds are not rescanned automatically.
 - **Measured** (same route, same build, empty caches; "slow" = a frame over 50 ms):
 
   | Run | slow frames | over 250 ms | over 1 s | longest | time in slow frames | draws skipped while compiling |
@@ -1307,6 +1309,16 @@ data directory; saves, unrelated files and other settings are not moved. A faile
 Windows and WSL: synthetic setup runs with valid, moved, absent, partial and wrong-version data
 states. This verifies launcher decisions, not every asset, loading time, or gameplay FPS.
 
+### Bug 67: an optional Windows shader pack scan postponed the opening image
+
+Before starting the guest, Play walked the recorded shader pack and opened every matching binary
+for reading just to close it without reading. On Windows, hundreds of first data opens on an
+already-populated cache could take seconds. The scan now uses file metadata as an optional scheduling
+hint for ordinary, plausibly sized files. Missing paths still queue the shader; unusual paths and
+other platforms keep the previous probe. A hint is not a validated hit: the actual demand loader
+reopens the file, reads its contents, and checks the driver's link result. Shader formats, cache
+writes, preparation and timeout/recovery policies are unchanged. No cache or settings reset is needed.
+
 ## 3. Features added
 
 - GitHub issue link on errors, 2026-12-08 (bug 62): a crash or fatal error asks "Open a GitHub issue with this
@@ -1521,6 +1533,14 @@ Note: the minigames and boards are NROs in `romfs/nro/NX_Release/`. The recompil
 
 ## 7. Playtest log (found, not all fixed yet)
 
+2026-12-11, bug 67: four isolated, visible and muted Windows OpenGL launches on an RTX 3060.
+With the same populated application cache copied to two new paths, the window appeared at +0.51 s in
+both; the interval from the saved-input summary to the first guest service call fell from 2.46 to
+0.07 s. The opening artwork was first captured by +6.68 s (control) and +4.58 s (candidate);
+on the same paths in reversed order it was captured by +5.28 s and +3.89 s. These are sampled
+upper bounds, not the exact first present. White transitions followed the artwork on both binaries.
+All four runs closed normally. This does not establish a fix for a later hang or a gameplay FPS gain.
+
 Everything seen in manual and scripted play goes here first, fixed or not, so nothing gets lost.
 
 | Date | Where | What | State |
@@ -1605,6 +1625,8 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 ## 8. Next steps
 Retest cold-scene pacing on the reporting GPUs, the 45% installation with a fresh authorized dump, and the
 AMD title-screen hang with the bug 61 build. A failed character-selection session needs its own log (bugs 63-64).
+Do not attribute a later white transition or a recorded no-frame menu stall to bug 67. Correlate
+window responsiveness, presents, and the game image on any subsequent run that shows the stall.
 Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session produces a matching stall log.
 Bug 58's alt-tab freeze has a recovery but no confirmed cure yet: if it recurs, read the log for `frozen owner`
 mutex repairs and whether play resumed (owner check M19).

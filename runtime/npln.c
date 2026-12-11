@@ -401,11 +401,19 @@ static int gamesession(const char* m, const u8* q, size_t n, PB* out){
   if(!strcmp(m,"JoinGameSession")){ hexlog("JoinGameSession request",q,n);
     char nm[96], pw[64]; pb_getstr(q,n,1,nm,sizeof nm); pb_getstr(q,n,2,pw,sizeof pw);
     Ticket t; memset(&t,0,sizeof t); t.kind=1; defs_parse(&t,q,n,3);
+    char me[120]=""; real_user(me,sizeof me);
     int st=0; mmlk(); Session* s=ss_find(nm);
+    /* A retry by one current member takes no slot. Only that caller's own single seat can
+       replay; do not treat a group or an unrelated user definition as a reconnect. */
+    int retry=s && *me && t.nu==1 && !strcmp(t.user[0],me) && ss_has(s,me);
     if(!s) st=5;                                                            /* NOT_FOUND */
     else if(*s->pw && strcmp(pw,s->pw)) st=7;                               /* PERMISSION_DENIED: wrong password */
-    else if(s->nu+t.nu>mm_size()) st=9;                                     /* FAILED_PRECONDITION: full */
-    else { ss_add(s,&t); matched_msgs(out,1,s,&t); PB g={0}; session_msg(&g,s); pb_msg(out,2,&g); gs_room_docs(s); }
+    else if(!retry && s->nu+t.nu>mm_size()) st=9;                                     /* FAILED_PRECONDITION: full */
+    else {
+      if(!retry) ss_add(s,&t);
+      matched_msgs(out,1,s,&t); PB g={0}; session_msg(&g,s); pb_msg(out,2,&g);
+      if(!retry) gs_room_docs(s); /* keep the existing Gamesync state on a pure retry */
+    }
     pm_unlock(&g_mmlk);
     LOG("online: %s joins group %s -> %s\n",t.nu? t.user[0] : "?",nm,st==5? "no such group" : st==7? "wrong password" : st==9? "full" : "joined");
     for(int i=0;i<t.nu;i++) free(t.defs[i]);
