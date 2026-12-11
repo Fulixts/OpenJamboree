@@ -339,3 +339,28 @@ a driver or feed it game shaders. Check that a fresh helper still succeeds and t
 confirmed faults qualify for a persistent block; temporary per-session deferrals do not survive
 a new session. Optionally supply `--real-gl-id 'vendor|renderer|version'` to compile one benign
 fragment shader through the real WGL helper with the normal production deadline.
+
+### Static FADDP/ZIP vector lanes
+
+After setup, run `python tools/ci/test_static_simd_lanes.py --cc cc` (use the packaged
+`x86_64-w64-mingw32-gcc` on Windows, or clang on macOS). This generates C from synthetic
+instructions and compares it with the generic AdvSIMD decoder. Cover both source/destination
+aliases, 64-bit forms' zero upper lanes, IEEE edge values, all four rounding modes, the complete
+CPU state and host FP exception flags. The normal macOS arm64 test also executes representative
+instructions on actual ARM. The dynamic interpreter and the module ABI are unchanged.
+
+For a performance regression check, rebuild the game, use the same copied save and visited
+shader/texture cache, and compare the same live Mega Wiggler Turn 1 Dice Block HUD plus a real
+dice roll and an active Lumber Tumble match with bots. Use 1x native rendering, no frame
+generation; count game renders and window swaps separately. Record p95/p99 and action as well
+as averages. Do not treat a HUD average or displayed frame rate as a guaranteed floor.
+
+In a Windows RTX 3060 validation with the same reciprocal-estimate baseline on both sides,
+two in-process reversed comparisons improved the combined HUD mean by 1.60% and 2.04%. An
+ordinary full build (553 generated translation units, 554 fresh objects) produced 59.9
+renders/s in each of two 30 s HUD windows, versus 58.8 and 59.0 with the same ordinary host
+and unmodified lane handling. A separate per-frame run using that release game module measured
+59.798 FPS in the HUD (p95/p99 18.018/19.068 ms) and 53.715 during the roll/movement
+(23.749/25.896 ms). A verified active minigame measured 59.910 (18.863/19.638 ms), essentially
+unchanged. No inserted/missing swaps in these intervals; tail behavior was mixed. The
+reciprocal-estimate change is not part of this patch. No WSL or macOS gameplay gain is claimed.

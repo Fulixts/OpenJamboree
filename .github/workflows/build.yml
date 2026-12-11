@@ -112,6 +112,11 @@ jobs:
           & "$env:RUNNER_TEMP/test_rsqrt_est.exe"
       - name: Generated C object-cache keys and locks
         run: python tools/ci/test_object_cache.py
+      - name: Static ARM vector lane equivalence
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD/gcc/Library/bin;$env:PATH"
+          python tools/ci/test_static_simd_lanes.py --cc x86_64-w64-mingw32-gcc
       - name: Installed dump repair (Windows CLI and file operations)
         shell: pwsh
         run: |
@@ -151,6 +156,8 @@ jobs:
         run: python3 setup.py
       - name: Exact ARM reciprocal square-root estimates
         run: cc -std=gnu17 -O2 -fno-strict-aliasing -fwrapv -Iruntime tools/ci/test_rsqrt_est.c -lm -o /tmp/test_rsqrt_est && /tmp/test_rsqrt_est
+      - name: Static ARM vector lane equivalence
+        run: python3 tools/ci/test_static_simd_lanes.py --cc cc
       - name: Shader preparation CLI (no display, then one synthetic shader on Mesa)
         run: |
           DISPLAY= python3 tools/ci/test_shader_precompile.py bin/runtime_linux_x11 --expect no_gl_context
@@ -189,6 +196,8 @@ jobs:
         run: python3 setup.py
       - name: Exact ARM reciprocal square-root estimates
         run: cc -std=gnu17 -O2 -fno-strict-aliasing -fwrapv -Iruntime tools/ci/test_rsqrt_est.c -lm -o /tmp/test_rsqrt_est && /tmp/test_rsqrt_est
+      - name: Static ARM vector lane equivalence
+        run: python3 tools/ci/test_static_simd_lanes.py --cc clang
       - name: arm64 host checks (recompiled C bit-exact, 16 KB pages)
         run: |
           python3 tools/ci/test_prepare_dump.py

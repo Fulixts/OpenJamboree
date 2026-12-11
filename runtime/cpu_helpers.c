@@ -495,6 +495,18 @@ static u64 fcmpmask(int sel, f64 a, f64 b, int sz){
   return r? (sz? ~0ull : 0xFFFFFFFFull) : 0; }
 
 /* three-same, vector + scalar */
+/* FADDP for 2S, emitted only for that exact static instruction.
+   Use the generic path's same promoted addition and single rounding. */
+static f32 vfaddp_2s_lane(const V128* x){
+  if((x->s[0]&0x7f800000u)!=0x7f800000u && (x->s[1]&0x7f800000u)!=0x7f800000u)
+    return (f32)((f64)x->f[0]+(f64)x->f[1]);
+  return (f32)fop2(0,rdf(x,0,0),rdf(x,0,1),0);
+}
+void swr_vfaddp_2s_exact(CPU* c,u32 d,u32 n,u32 m){
+  V128 r;r.f[0]=vfaddp_2s_lane(&c->v[n]);r.f[1]=vfaddp_2s_lane(&c->v[m]);
+  r.d[1]=0;c->v[d]=r;
+}
+
 static int simd_3same(CPU* c, u32 w, int scalar){
   int Q=(w>>30)&1, U=(w>>29)&1, size=(w>>22)&3, rm=(w>>16)&31, op=(w>>11)&31, rn=(w>>5)&31, rd=w&31;
   V128 a=*VR(rn), b=*VR(rm), d=*VR(rd), r; memset(&r,0,16);
