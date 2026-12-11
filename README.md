@@ -67,6 +67,7 @@ Full notes, every bug with its cause and fix, and the plan: [`docs/JAMBOREE_PORT
 ## What you need
 
 - Windows 10/11 x64 or Linux x86_64, a GPU with OpenGL 4.3+ (tested on NVIDIA RTX 4060 Ti and RTX 3060).
+  On WSL2, see [how to verify the active graphics adapter](docs/PLATFORMS.md#linux) if the game is unusually slow.
 - Or an Apple Silicon Mac (macOS 26 for the GPU path; builds, not played yet): see [`docs/MACOS.md`](docs/MACOS.md).
 - Your own Super Mario Party Jamboree base game and its 2.3.0 update (.nsp), plus your `prod.keys`, dumped from your own Switch.
 
@@ -110,6 +111,10 @@ Esc opens the in-game menu; quitting is a button there. Every shortcut key can b
 tab (Shortcuts), along with the mouse on the right stick (Windows); the Graphics tab has the aspect ratio (16:9, 16:10,
 21:9, 32:9 or the window's shape), texture filtering, the FPS limit (30, 60, 90, 120 or unlimited), an FPS counter and
 frame generation (off, up to 60 or 120; needs your own Lossless.dll, pauses in online play, the game itself stays at 60).
+
+Optional OpenGL first-visit test: set `SWR_ASYNC_TEXTURE_CACHE=1` **for the game process** to let a worker
+write newly converted BC3 textures to disk. Unset it to restore synchronous writes. This does not change
+your saves, precompile shaders, or increase the frame-rate target. [Details and limits](docs/JAMBOREE_PORT.md#4-diagnostic-switches-added).
 
 ## Playing online with friends
 

@@ -5,15 +5,16 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
-| Boot, loading screen | works |
-| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a suspect fixed, and the start after such a crash names the failing call). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
+| Boot, loading screen | Windows gets to the opening artwork sooner with a populated shader cache (bug 67); brief white transitions are still visible |
+| Recompiled CPU: pairwise float add and word interleaves | Direct static templates for FADDP .2S and ZIP1/2 .2S/.4S; the [regression procedure](../REGRESSION.md#static-faddpzip-vector-lanes) distinguishes a measured board-HUD gain from a sustained gameplay floor. |
+| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a mitigation is present; the crash signature still occurs on v0.4.15 and needs AMD validation; logs can name known queued OpenGL operations from the running build, not the cause). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
-| Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link; posting needs the player's own Submit (bug 62). Checked on Windows in background runs; not yet clicked through or run on Linux |
+| Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link. Graphics-driver crashes preserve a bounded diagnostic summary, not raw queue data. Posting needs the player's own Submit (bug 62). Checked on Windows in background runs and via the print-only CLI on Linux; browser Submit not tested |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
 | Freeze after alt-tabbing from fullscreen | **recovery added** (bug 58), owner check M19: after 6 s with no image and no GPU submits, the mutex heal also hands over mutexes whose owner is blocked in a wait, breaking the stuck nn::async worker cycle from the 2026-12-08 logs |
@@ -24,6 +25,7 @@ Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.
 | Saves | `bqSaveData`, `bqSaveData2` written to `<name>_data/save/user/`; intro skippable (+) once a save exists |
 | Menus | player count, character select (3D preview), Party Plaza hub (walk, talk, Toad's tutorial), balloon tour and mode list (`menu01.nro`), party rules, opponent/board setup |
 | Boards | all seven load and play their first turn (section 9). Mega Wiggler's Tree Party (`bd01.nro`) plays further: intro, dice/items/board menu, HUD, CPU turns, minigame and back, autosave, 55-60 FPS. Full 10-turn parties not played through yet |
+| CPU estimate in rebuilt game code | The 384-entry reciprocal-square-root table gave a small gain at a fixed Windows board camera. Moving turns still dipped below 60 FPS; see the December 10 playtest below. |
 | Minigames | **107 of 112** played from practice to the results in Minigame Bay (section 10); the other 5 are locked on the test save. Sandwiched also played inside a party, back to the board |
 | Fast-forward | The owner confirmed fast-forward works on the updated OpenGL runtime. Heavy scenes in the opening fell short of the targets |
 | Motion minigames (25) | **fixed** (bug 19): play as one Joy-Con with F9; right stick tilts, O shakes. Feel still to be checked by the owner (M10) |
@@ -35,6 +37,7 @@ Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.
 | Save dates | **fixed** (bug 6): parties were dated 12/31/1969 |
 | Mode list backdrop | not reproduced: the gray panel seen there is the game's own Offline Data dialog |
 | Reading the user's dump in place | works (`game_dump=`), nothing copied |
+| Windows Easy Setup compiler | both builds use the installed GCC rather than a similarly named driver from PATH (bug 68) |
 | Setup after moving or losing game data | on a setup retry, a current build can recover its data or relink a verified local dump without recompiling; not a scan on every Play (bug 66) |
 | Dialog boxes, text bubbles, dice counters | **fixed** (bug 7): they were clipped away. Coin change popups ("-5" when buying at the shop) show too |
 | Characters missing (Mario in character select and on the board) | **fixed** with bug 7: all previews render |
@@ -51,7 +54,7 @@ Last updated 2026-12-10. Keep this table current with every change (see `AGENTS.
 | Background test evidence | Explicit milestone screenshots, bounded automatic captures, and cleanup for finished replays (bug 23) |
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | CI builds the SDL and headless runtimes. The arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. The launcher recognizes the optional shader CLI in the installed arm64 runtime (bug 52). **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
-| Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS, on a local build with bug 37's fix (the black-screen freeze and the lobby). Main only got that fix for Linux on 2026-12-06: v0.3.6 to v0.3.9 had it in the Windows code by mistake. the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In WSL2 (software OpenGL) the game stops before its first image (bug 34, open); not yet run on a Linux PC with a GPU |
+| Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS, on a local build with bug 37's fix (the black-screen freeze and the lobby). Main only got that fix for Linux on 2026-12-06: v0.3.6 to v0.3.9 had it in the Windows code by mistake. the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In the old WSL2 software case it stopped before its first image (bug 34). WSLg on one verified RTX 3060 reached board/minigame at ~11–14 native FPS; an opt-in hardware check is available |
 | Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). 2026-12-06: a whole party between the owner (Windows host) and a friend on Linux over ZeroTier; the friend dropped twice and rejoined, and the party went on (bug 44). Not tested with any VPN other than ZeroTier, nor on macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off. 2026-12-08: a friend's game left open idle in the plaza blocked the auto election (bug 56); an undecided peer idle over a minute no longer counts in the vote |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
@@ -475,6 +478,12 @@ New entrants, multi-user requests and password checks keep the normal rules. Ver
 issued identity on the real service over TLS/HTTP2: host and peer discovered each other, joined, disconnected
 their RPC transport and retried using auto or explicit host. A third player could not join the full room.
 This was a controlled two-address loopback test, not a new two-PC ZeroTier, VPN or full gameplay test.
+### Online adapter follow-up: a known peer selected the wrong interface
+
+Subnet or adapter preference could select the wrong local source for a configured peer with a /32
+route or overlapping interfaces. Automatic selection now checks the OS route to the known host or
+friend before falling back; manual selection still wins. See [local route checks](LAN_ROUTE_VALIDATION.md).
+
 ### Bug 27: multiplayer only found the friends over ZeroTier
 
 Found by reading the code (five parallel audits of `runtime/lan.c`, `online.c`, `npln.c`, `svc_core.c`), not in play:
@@ -593,6 +602,11 @@ programs from the runtime cache.
   thread in `svc` waits for.
 - **2026-12-05:** a real Linux PC showed the same picture (one submit, one semaphore, every game thread asleep) and
   its cause was bug 37 (the audio clock thread dying of a 64 KB stack). Recheck WSL2 with that fix before digging further.
+
+- **WSLg hardware follow-up (2026-12-11):** the same Ubuntu GLX setup can select llvmpipe by default and the
+  physical RTX 3060 when the process selects Mesa D3D12. In real play the latter opened the WSL GPU bridge and
+  reached the board and Lumber Tumble, but stayed below 60 FPS. This does not establish a fix for the software freeze.
+  The optional startup guard (section 4) checks the renderer actually selected, not just adapter enumeration.
 
 ### Bug 35: online turned on in the Esc menu never connected ("Connect" looped back) (fixed)
 
@@ -726,6 +740,9 @@ first time they enter each scene, smooth the second time.
   long gaps left (3.2 s at 103 s, 2.3 s at board entry) had no shader queued: asset and texture loading (section 9).
   In the first 60 s of the first launch the background compiles cost a little: 93 slow frames instead of 72, the
   longest 0.8 s instead of 1.3 s.
+
+- **Extended effect controls (PR #45).** Some first-visit effects were missing from local shader seeds because the extractor rejected valid NVN control sections at or above 4 KiB.
+  It now checks the declared ranges against the full local asset instead. Existing valid seeds are not automatically rescanned; see [evidence and limits](EXTENDED_SHADER_CONTROLS.md).
 
 ### Bug 45: a Recomp Launcher update kept playing the old build (fixed)
 
@@ -1111,6 +1128,15 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   names `glBindBuffer`, `glCopyBufferSubData` and `glDrawElementsInstancedBaseVertexBaseInstance` from their
   wrappers' offsets in that build's exe (checked against its symbol table). Not checked on AMD.
 
+- **2026-12-11 follow-up (fork issues #49, #50, #52)**: the crash signature recurs on AMD. A runtime
+  compiled on another PC can have different wrapper offsets even when the release version matches.
+  The stall/crash report now looks up the *recorded replay function* in this process's fixed name table.
+  A known operation is named alongside its existing relative offset; an unrecognized record or generic
+  synchronous trampoline is not guessed from the thread waiting behind it. No lookup is performed in
+  the draw/dispatch path and no packet arguments are added to the log. The GPU may execute work later:
+  this snapshot, even with per-call checking active, does not identify the driver fault by itself.
+  Real queued draw and bind records with fake driver callbacks passed without hardware. No AMD retest.
+
 ### Bug 55: a failed setup's Recomp Launcher report carried `CHANGELOG.txt` instead of a log (fixed)
 
 - **Evidence** (developer hub, 2026-12-08): two "Won't run" reports from a failed setup had a log attached, and both
@@ -1242,7 +1268,14 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
     Yes/No question (Windows `MessageBox`; Linux `zenity --question` or `kdialog --yesno`, nothing without them or
     without a display). Yes runs the helper with `--open` (found from `games/`, a source checkout or `games/branches/<branch>/`; the release's `python/python.exe` on Windows, `python3`
     elsewhere) and waits up to 30 s before exiting. Background test runs (`SWR_BACKGROUND=1`) keep the plain box.
-- **Checked**: see the playtest log (section 7), and `report_issue.py --selftest` in CI (scrubbing, length cap).
+- **Driver-crash reporting follow-up (2026-12-11):** A long queue dump displaced the exception and the
+  current wrapper from the 60-line tail. For a recognized graphics-driver fatal, the form now uses only
+  the last crash's numeric signal, recognized driver basename and relative offset, queue state, optional
+  runtime-relative wrapper, and whether per-call checking was active at that instant. It does not copy
+  the raw diagnostic block, absolute addresses or payloads. Other failure types keep their usual
+  scrubbed tail. This changes reporting, not AMD rendering or the driver.
+- **Checked:** see the playtest log (section 7) and `python launcher/report_issue.py --selftest` in CI:
+  synthetic logs exercise the actual `--log ... --print` path, privacy, repeated sessions and the link cap.
 
 ### Bug 63: repeated shader warm-up slices on the render submission thread (bounded)
 
@@ -1308,6 +1341,25 @@ validated extraction from the supplied local packages. Displaced managed files a
 data directory; saves, unrelated files and other settings are not moved. A failed repair is not ready.
 Windows and WSL: synthetic setup runs with valid, moved, absent, partial and wrong-version data
 states. This verifies launcher decisions, not every asset, loading time, or gameplay FPS.
+
+### Bug 67: an optional Windows shader pack scan postponed the opening image
+
+Before starting the guest, Play walked the recorded shader pack and opened every matching binary
+for reading just to close it without reading. On Windows, hundreds of first data opens on an
+already-populated cache could take seconds. The scan now uses file metadata as an optional scheduling
+hint for ordinary, plausibly sized files. Missing paths still queue the shader; unusual paths and
+other platforms keep the previous probe. A hint is not a validated hit: the actual demand loader
+reopens the file, reads its contents, and checks the driver's link result. Shader formats, cache
+writes, preparation and timeout/recovery policies are unchanged. No cache or settings reset is needed.
+
+### Bug 68: Windows Easy Setup can link its GNU C++ archive with the wrong compiler
+
+Issues #32 and #37 report unresolved `std::__cxx11::basic_string` symbols from the bundled SPIRV-Cross
+archive, with clang/LLD in the runtime link. After installing its private GCC/G++ toolchain, Easy Setup
+did not pass its path to either build: the recompiler's automatic search could choose a target-prefixed
+compiler on PATH first (or TCC). The launcher now passes the installed GCC explicitly for both the runtime
+and game module. Manual compiler selection in the developer CLI and existing ready installations are unchanged.
+The selection failure is reproduced with a conflicting PATH; the original players' setups were not retested.
 
 ## 3. Features added
 
@@ -1400,6 +1452,13 @@ states. This verifies launcher decisions, not every asset, loading time, or game
 
 ## 4. Diagnostic switches added
 
+- `SWR_ASYNC_TEXTURE_CACHE=1` (OpenGL, experimental; unset for the original synchronous writer):
+  copies already converted BC3 blocks to a FIFO worker, at most 256 entries / 32 MiB including the
+  entry being written. Pending reads use a copy of those bytes. A full queue or failed worker
+  falls back to a synchronous write. A complete temporary is renamed into place; interruption can
+  leave an ignored temporary and an unpersisted entry is rebuilt on demand. Normal exit gives the
+  optional cache a bounded drain. It does not precompute textures or shaders and does not change saves.
+
 | Env var | Effect |
 | --- | --- |
 | `SWR_REPORT_ISSUE=print` | a fatal error skips its dialog and prints the GitHub issue link `launcher/report_issue.py` builds from the log (tests of bug 62) |
@@ -1443,6 +1502,7 @@ states. This verifies launcher decisions, not every asset, loading time, or game
 | `SWR_NO_ICON_SWAP=1` | disable position transforms for the button icon sheets and balloon confirm mask (bugs 11 and 22) |
 | `SWR_BACKGROUND=1` | background test mode: the window sits past the right edge of all monitors, is never activated, has no taskbar or Alt+Tab entry; sound is silenced (still sent to the device so audio timing is unchanged); the real pad, mouse and keyboard are ignored, only posted keys count. F7 captures and logs work as usual. `run.ps1` sets it unless `-Foreground` |
 | `SWR_GL_PROVIDER=auto/native/mesa/zink/llvmpipe` (or `gl_provider=` in the `.ini`) | SDL backend (macOS, also Linux): where the OpenGL 4.3 context comes from. `auto` is `mesa` on macOS; `mesa` tries zink, then llvmpipe |
+| `SWR_WSL_REQUIRE_GPU=1` | Graphical WSL2 OpenGL Play: require a recognized Mesa D3D12 hardware adapter and the open GPU bridge. If set, the active name must match `MESA_D3D12_DEFAULT_ADAPTER_NAME`. Software/unverified/mismatch exits 2; unset/0 keeps normal behavior. [Usage](PLATFORMS.md#linux). |
 | `SWR_MESA_DIR=<prefix>` | SDL backend: use the Mesa under that prefix instead of Homebrew's |
 | `SWR_SPEED=1`, `SWR_SPEED=2` or `SWR_SPEED=4` | startup fast-forward target on OpenGL, for scripted tests. Invalid values use 1x |
 | `SWR_MUTE=1` | silence only, everything else as normal |
@@ -1523,10 +1583,29 @@ Note: the minigames and boards are NROs in `romfs/nro/NX_Release/`. The recompil
 
 ## 7. Playtest log (found, not all fixed yet)
 
+2026-12-11, private-peer adapter: six local selector fixtures passed with simulated routes and
+interfaces, with and without UBSan. No packets were sent or routes changed; this was not a live VPN match.
+
+2026-12-11, bug 67: four isolated, visible and muted Windows OpenGL launches on an RTX 3060.
+With the same populated application cache copied to two new paths, the window appeared at +0.51 s in
+both; the interval from the saved-input summary to the first guest service call fell from 2.46 to
+0.07 s. The opening artwork was first captured by +6.68 s (control) and +4.58 s (candidate);
+on the same paths in reversed order it was captured by +5.28 s and +3.89 s. These are sampled
+upper bounds, not the exact first present. White transitions followed the artwork on both binaries.
+All four runs closed normally. This does not establish a fix for a later hang or a gameplay FPS gain.
+
 Everything seen in manual and scripted play goes here first, fixed or not, so nothing gets lost.
 
 | Date | Where | What | State |
 | --- | --- | --- | --- |
+| 2026-12-11 | Windows, Lumber Tumble first visit | In the first 4.5 s, the corrected local archive preparation reduced source compiles from 36 to 1; the bridge was textured at the first sampled frame (+2.14 s). | Bounded playtest; entry hitches remained. Not a 60 FPS or loading-time guarantee. [Details](EXTENDED_SHADER_CONTROLS.md). |
+| 2026-12-10 | Mega Wiggler, fixed board camera; native Windows, Ryzen 9 5900XT, RTX 3060, 100% scale, no generated frames | The same process switched between the original reciprocal-square-root helper and the table. Mean native FPS rose 1.7% in A/B/B/A order and 2.5% in B/A/A/B order. | Fixed camera only. A separate table run averaged 59.045 FPS at the HUD. Rolls and movement still fell below 60. |
+| 2026-12-10 | Lumber Tumble with moving bots, same PC and visited cache | Original: 59.999 native FPS; table: 59.995. The bridge and match rendered normally. | No measured minigame FPS or tail-latency improvement. No macOS gameplay test. |
+| 2026-12-11 | Easy Setup, synthetic Windows selection | Two compiler candidates; both build commands now point to the release-local GCC | regression reproduced before the fix; native archive link smoke runs in Windows CI, not a player retest |
+| 2026-12-11 | Native Windows OpenGL, RTX 3060, first board visit with an isolated cache | Same 156 texture uploads / 233 misses: largest cold frame ~999 -> 626 ms, or ~1,003 -> 604 ms in reverse order. In the first pair 705/705 cache files were byte-identical; reopening the same cache took ~483 vs ~466 ms. The observed white transition did not shorten. | Clean distribution runtime and ordinary guest module reached the board, closed normally, wrote 705/705 byte-identical entries without failures or leftovers. Opt-in for the first-write hitch only. |
+| 2026-12-11 | Lumber Tumble with bots, visible/muted native Windows, FPS overlay on in both arms | Verified active play: 59.999 FPS synchronous vs 59.990 FPS queued over 12.5 s each, p95 18.48/18.39 ms, one swap per measured frame. Separate board-motion samples ended at the shop with different characters and dice (53.86 vs 52.48); not a controlled difference. | No measured gain in this minigame; 60 FPS sustained on every board is unverified. |
+| 2026-12-11 | Offline graphics diagnostic (no game or GPU) | Queued indexed draw and buffer bind correctly distinguished from a separate producer wait; unknown records stay unnamed | evidence for future reports, not a fix or retest of the AMD crash (bug 54) |
+| 2026-12-11 | WSLg, standalone Linux X11 runtime | With the opt-in guard: RTX/D3D12 accepted, llvmpipe rejected before play, alternate backend reported unverified. Unset used the normal hardware runtime path. | Selection checked, not a 60 FPS result. |
 | 2026-12-08 | GitHub issue link, scratch `games/` of this branch (runtime and game code built from it), background | Failed setup (`prepare.py` with a missing `prod.keys` under the home folder): the last lines are the reason and a 1,224-character link titled `Setup failed: The prod.keys file is missing: C:\Users\<user>/...`. Forced crash (`SWR_CRASH_TEST=driver`, `SWR_REPORT_ISSUE=print`): crash handler, `FATAL: The game crashed inside the graphics driver (nvoglv64.dll)`, then a 5,191-character link with the runtime, system, OpenGL lines and the last 48 log lines; neither link holds the Windows user name or the test nickname. An older code DLL's `fatal()` gave a correct link too | works (bug 62); the Yes/No box and the browser opening not clicked here, Linux dialogs not run |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, fullscreen | Twice in one evening: another window put in front of the game for a while; on returning, the image was frozen and the music stuttered, and only closing the window got out. The session log shows FPS decaying 70 -> 30 over ~2.5 min, then frame 211248 stuck at 0.0 FPS (GPU idle) for over 10 min; its thread dump has the nn::async workers in the cycle of bug 58 | recovery added (bug 58); owner check M19 |
 | 2026-12-08 | Owner, Recomp Launcher build v0.4.4, online alone over ZeroTier (the friend's game left open from the previous session) | Entering Online never connected: `no host found on the network (online_host=auto)`, the npln DNS answer `-` on every retry. Adapter, firewall and id token all fine. A UDP 47450 sniff showed the friend's idle game helloing undecided every 2 s | bug 56 (the election is blocked by the idle game); fix built, owner check M17 |
@@ -1607,6 +1686,8 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 ## 8. Next steps
 Retest cold-scene pacing on the reporting GPUs, the 45% installation with a fresh authorized dump, and the
 AMD title-screen hang with the bug 61 build. A failed character-selection session needs its own log (bugs 63-64).
+Do not attribute a later white transition or a recorded no-frame menu stall to bug 67. Correlate
+window responsiveness, presents, and the game image on any subsequent run that shows the stall.
 Recheck the intermittent Mega Wiggler Look Around freeze if a subsequent session produces a matching stall log.
 Bug 58's alt-tab freeze has a recovery but no confirmed cure yet: if it recurs, read the log for `frozen owner`
 mutex repairs and whether play resumed (owner check M19).
@@ -1655,16 +1736,16 @@ mutex repairs and whether play resumed (owner check M19).
     drewkellar) is listed since 2026-12-02: base game 1.1.0, Windows only, no online. The fork stays on update 2.3.0
     (owner's decision, 2026-12-03); upstream's issue #24 says 2.4.0 is the only update a Switch can still download, so
     only players who kept a 2.3.0 dump can build the fork.
-21. Bug 34: the game stops before its first image in WSL2 (llvmpipe). See whether it happens on a Linux PC with a GPU
-    (the friend), then trace the waiting game thread. The Esc menu on Linux (done 2026-12-03) has only been compiled
-    there, since no Linux run reached an image yet.
+21. Bug 34: recheck the older software-renderer hang separately. WSLg Mesa D3D12 on a verified RTX reaches
+    gameplay; investigate slow board movement, minigame frames and loading separately from adapter selection.
 22. Also from upstream, not taken yet (see section 11): the launcher's settings rows, the FPS counter, texture
     filtering and 90/120 FPS in the Esc menu (they are `.ini` options now), remappable hotkeys, `.xci` input, a
     smaller release zip.
 23. Bug 43: letters missing from text (see the bug for the next trace).
-24. Bugs 42 and 54: a check on a real AMD card. The first log from a release with bug 54 tells whether the
-    deferred delete fixed the crash; if it still crashes, the second start's log names the call (decode it with
-    `tools/glq_call_name.py` and that release's runtime exe). Also wanted: the RX 6600 player's log (low FPS, wrong
+24. Bugs 42 and 54: the early driver crash signature has recurred on v0.4.15; this is distinct from the
+    RX 6800 XT title hang. A relative wrapper offset needs the **same locally built runtime** to name it;
+    the CI build of the same release is not a reliable symbol match. The cause and a fix still need
+    verification on the affected AMD hardware. Also wanted: the RX 6600 player's log (low FPS, wrong
     textures, 2026-12-07) and the Linux hybrid laptop's log with the NVIDIA card (stuck on the first loading screen).
 25. Bug 44: the friend's log (and `SWR_ONLINE_UDP=1` on both) from the next party with a drop.
 26. Bug 45: update v0.3.11 to v0.4.0 in the Recomp Launcher and see the setup step run (and whether it asks for the

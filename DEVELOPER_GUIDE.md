@@ -55,8 +55,16 @@ time (`docs/MACOS.md`). macOS builds only for itself: no Windows cross target.
 
 Run `setup.py`. It downloads Python 3.14 (NuGet) and GCC (conda-forge) into the SwitchRecomp folder and checks
 each download against its SHA-256. `tool/get_deps.py` holds the pinned URLs and hashes.
+Easy Setup passes that GCC by absolute path to both the runtime and game-module builds. Keep manual
+`switchrecomp.py --cc` available for developers; a target-prefixed gcc found on PATH may be LLVM-MinGW
+and its C++ library is not ABI-compatible with the release's Windows SPIRV-Cross archive.
 
 ---
+
+When reading a stall/crash log, `queued operation: gl...` is an optional static label matched by the running
+executable to its own queue replay function. A GPU-thread wait on the same line is a different observation.
+Do not map another executable's offsets or infer which call caused an asynchronous driver failure. If the
+snapshot has no known label, leave it unknown and retain the existing offset (bug 54).
 
 ## 2. Building
 
@@ -110,7 +118,25 @@ During a data-only repair, setup stages a fresh extraction on the same volume be
 data. Allow room for the new copy (about 5 GB). If older extracted files were displaced, their backup is
 named in `games/setup.log`; keep it until the recovered installation has been checked (bug 66).
 
+### Generated object reuse
+
+The recompiler keeps the generated C in `<Game>_build`. Ordinary generated chunks share the `cpu.h` preamble;
+only `module.c` includes `cpu_helpers.c`. The compiler supplies the effective header dependencies (including
+system headers). The cache keys hash the C, those files, the toolchain, compile options, target and ABI. An
+edit to a helper body can now reuse the chunks; an edit to a shared declaration, layout or inline still
+invalidates the affected objects. Restoring a file timestamp does not hide a content change.
+
+The first build with the new keys recompiles once; legacy objects have no content receipts and are left in
+place, not trusted. If dependency discovery or the toolchain cannot be verified, or custom compiler flags
+may introduce hidden inputs (including `--native` and `SWR_CFLAGS`), compilation still works without
+reusing objects. Concurrent builds should use different output directories. `--jobs` still controls how
+many chunks compile in parallel inside one build. This is build time only, not an in-game FPS improvement.
+
 Regression checks (builds, unit tests, homebrew GPU tests, games) are in REGRESSION.md.
+
+Changes to the ARM reciprocal-square-root estimate in `runtime/cpu_helpers.c` need a game-code rebuild,
+not just a new runtime executable. Run the [estimate regression check](REGRESSION.md#level-1-unit-tests)
+before comparing game performance. It checks bit patterns, not FPS.
 
 ---
 
@@ -216,6 +242,12 @@ to select the setup folder containing `dump/`. No inputs are downloaded. The ded
 without booting the guest and times out after 300 s. Do not substitute `SWR_PRECOMPILE_EXIT=1`:
 it uses the gameplay path. `tools/shader_seed.py <romfs> --check <shader_inputs_v1.bin>` says how much
 of a played inputs file the seed covers (bug 52).
+
+On Windows Play, existing ordinary local shader binaries are checked by metadata during the optional
+startup pack walk, not opened for data. This hint does not verify a binary: the real loader still
+reads and validates it on use. When timing launch, report whether the application cache is populated
+and whether the paths have been opened before; time the first recognizable picture separately from
+later white transitions and frame pacing (bug 67).
 
 The save-library helper can stage hard links from a prepared build snapshot. Supply the snapshot
 directory, which must contain both binaries and its replay configuration (`Recomp.ini`).

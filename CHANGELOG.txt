@@ -3,8 +3,28 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Windows: Play reaches the opening artwork sooner when the shader cache is already populated, without
+  changing shader validation or touching saves (bug 67). Later white transitions are a separate issue.
 - A player retrying entry to their own existing seat in a full private online room is no longer told
   the room is full. The original slot and live room data are kept; passwords and capacity still apply.
+- Shader seed extraction now includes more effect shaders from the player's local dump. Existing valid
+  seeds are not automatically rescanned (bug 52).
+- Rebuilding the game uses a faster CPU reciprocal-square-root estimate with the same output bits. The board HUD
+  ran slightly faster on the tested Windows PC; rolls and movement still dipped below 60 FPS.
+- Rebuilds reuse generated code chunks when only the helper implementation changes. The first build
+  with the new, content-checked object cache recompiles once. This does not change Play or saves.
+- Rebuilding the game now emits direct code for a small group of ARM vector instructions. This
+  reduced CPU overhead on a tested board scene; it does not guarantee a 60 FPS floor.
+- Graphics-driver crash reports keep the last crash's diagnostic fields even after a long command dump;
+  the report link omits raw dump entries and still fits the existing limit. Reporting only (bug 62).
+- Windows Easy Setup now uses the GCC it just installed for both builds. Another MinGW/Clang on PATH no
+  longer takes over and fails to link the bundled SPIRV-Cross archive (issues #32/#37, bug 68).
+- Optional: set SWR_ASYNC_TEXTURE_CACHE=1 to write newly converted BC3 textures in the background.
+  This shortened the first board-entry hitch on the tested Windows PC; normal cache behavior is unchanged unless enabled.
+- Graphics crash and stall logs can now name a known queued OpenGL operation from the running build,
+  without sharing an executable. This improves diagnosis, not the AMD driver crash itself (bug 54).
+- WSL2: opt in to a startup check that refuses to play through software OpenGL or an unverified
+  adapter instead of silently accepting it. Off by default; it doesn't install a driver or increase FPS (bug 34).
 - Online: automatic adapter selection now follows the route to the configured host or friend, including
   private VPN peers with a separate /32 route or a subnet that overlaps the home LAN.
 - On the tested desktop GeForce RTX 3060, native Windows OpenGL now avoids a driver readback stall

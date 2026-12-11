@@ -378,7 +378,7 @@ void frontend_frame(void){
   if((g_maxframes>=0 && g_frames>=g_maxframes) || (g_seconds && el>=(u64)g_seconds*1000000000ull)){
     u64 h=gpu_gl_screenshot(g_shot[0]? g_shot : NULL);
     fprintf(stderr,"\nframes=%d hash=%016llx\n",g_frames,(unsigned long long)h);
-    extern void save_hints(void); save_hints(); fflush(NULL); _exit(0); }
+    extern void save_hints(void); extern void gpu_gl_cache_finish(void); save_hints(); gpu_gl_cache_finish(); fflush(NULL); _exit(0); }
 }
 
 int backend_glq_ok(void){ return 1; }   /* GL calls go through glq */

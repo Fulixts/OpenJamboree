@@ -92,6 +92,14 @@ def compile_progress(line):
         progress(0.92, 'Linking compiled game code')
 
 
+def setup_compiler():
+    # setup.py --deps-only provisioned this particular GCC. PATH may have an LLVM-MinGW
+    # driver with the same target-prefixed name but libc++ rather than the archive's GNU ABI.
+    if os.name == 'nt':
+        return os.path.join(HERE, 'gcc', 'Library', 'bin', 'x86_64-w64-mingw32-gcc.exe')
+    return 'clang' if sys.platform == 'darwin' else 'gcc'
+
+
 def run_logged(args, on_line=None):
     """run a tool with its output passed through line by line (so it reaches setup.log too); returns its exit code"""
     with subprocess.Popen(args, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -472,7 +480,7 @@ def main():
 
     # 4) runtime + game code (GCC, several minutes the first time; reused when nothing changed)
     progress(0.35, 'Building the runtime')
-    cc = [] if os.name == 'nt' else ['--cc', 'clang' if sys.platform == 'darwin' else 'gcc']
+    cc = ['--cc', setup_compiler()]
     run([PY, '-u', os.path.join(HERE, 'switchrecomp.py'), '--build-runtime'] + cc, 'Building the runtime')
     progress(0.45, 'Recompiling the game code (10 to 30 minutes the first time)')
     os.makedirs(games, exist_ok=True)

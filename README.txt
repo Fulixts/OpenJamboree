@@ -18,6 +18,9 @@ OPENJAMBOREE: HOW TO START (read this first)
   current code. Old extracted files, if replaced, stay in a dump-before-repair
   backup under the setup data folder. Saves stay in the game folder.
 
+  WSL2: to require a verified hardware OpenGL adapter on startup, see docs/PLATFORMS.md
+  (Linux). It is optional; the check is off by default and does not change your drivers.
+
   Optional after setup: prepare shaders from your own dump before playing.
   In this folder, run python launcher/prepare.py --precompile-shaders (on Windows
   with the bundled Python: python\python.exe launcher\prepare.py --precompile-shaders).
