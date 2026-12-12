@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -14,7 +14,7 @@ Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a mitigation is present; the crash signature still occurs on v0.4.15 and needs AMD validation; logs can name known queued OpenGL operations from the running build, not the cause). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
-| Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link. Graphics-driver crashes preserve a bounded diagnostic summary, not raw queue data. Posting needs the player's own Submit (bug 62). Checked on Windows in background runs and via the print-only CLI on Linux; browser Submit not tested |
+| Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link. Graphics-driver crashes preserve a bounded diagnostic summary, not raw queue data. Posting needs the player's own Submit (bug 62). Checked on Windows in background runs and via the print-only CLI on Linux; browser Submit not tested. Normal empty nonblocking UDP receives no longer crowd the log (bug 70). |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
 | Freeze after alt-tabbing from fullscreen | **recovery added** (bug 58), owner check M19: after 6 s with no image and no GPU submits, the mutex heal also hands over mutexes whose owner is blocked in a wait, breaking the stuck nn::async worker cycle from the 2026-12-08 logs |
@@ -1361,6 +1361,15 @@ compiler on PATH first (or TCC). The launcher now passes the installed GCC expli
 and game module. Manual compiler selection in the developer CLI and existing ready installations are unchanged.
 The selection failure is reproduced with a conflicting PATH; the original players' setups were not retested.
 
+### Bug 70: empty UDP receive polls drowned out the online game log
+
+In one attached Windows v0.4.15 log excerpt, 50,350 of 50,992 lines were the same guest
+`RecvFrom` result: -1, errno 11. The excerpt ends with a normal window close and does not reproduce
+the reported host exit or identify the cause of the stutters.
+The runtime now omits only that result line when the descriptor or the individual call requested
+nonblocking mode. It leaves all guest replies unchanged, keeps the separate bounded request trace,
+and still records other commands, errors, successful/zero-byte packets and blocking receive timeouts.
+
 ## 3. Features added
 
 - GitHub issue link on errors, 2026-12-08 (bug 62): a crash or fatal error asks "Open a GitHub issue with this
@@ -1582,6 +1591,11 @@ Note: the minigames and boards are NROs in `romfs/nro/NX_Release/`. The recompil
 (`nxloader.romfs_nros`), so the romfs NROs are part of the code build input as well.
 
 ## 7. Playtest log (found, not all fixed yet)
+
+2026-12-12, bug 70: the Linux loopback BSD service regression logged 50,000 result lines for
+50,000 empty nonblocking receives before the change and none after. The same fixture checks
+data, source address, guest return/errno and the diagnostic for a real blocking timeout.
+No online game crash, gameplay stutter or cross-machine play was reproduced by this socket test.
 
 2026-12-11, private-peer adapter: six local selector fixtures passed with simulated routes and
 interfaces, with and without UBSan. No packets were sent or routes changed; this was not a live VPN match.

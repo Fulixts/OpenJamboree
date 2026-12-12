@@ -1085,9 +1085,7 @@ static SvcObj* new_hwopus(void){ return svcobj_new("hwopus",hwopus_disp,0); }
 
 static void net_trace(const char* who, IpcCtx* c);
 extern int lan_bsd_disp(SvcObj* o, IpcCtx* c);   /* lan.c: the game's sockets on host sockets */
-static int bsd_disp(SvcObj* o, IpcCtx* c){ net_trace("bsd",c); int r=lan_bsd_disp(o,c);
-  if(c->out_size>=8 && c->cmd){ i32 ret; u32 er; memcpy(&ret,c->out,4); memcpy(&er,c->out+4,4); LOG("lan: bsd cmd %u -> %d errno %u\n",c->cmd,ret,er); }
-  return r; }
+static int bsd_disp(SvcObj* o, IpcCtx* c){ net_trace("bsd",c); return lan_bsd_disp(o,c); }
 
 static SvcObj* new_bsd(void){ return svcobj_new("bsd",bsd_disp,0); }
 
