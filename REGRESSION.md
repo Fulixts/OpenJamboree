@@ -150,7 +150,9 @@ checks special floating-point bit patterns. It needs no game data or GPU. A pass
 For launcher problem reports, run `python launcher/report_issue.py --selftest`. A long synthetic graphics
 crash must preserve this run's driver and queue diagnostics in the printed issue link, omit raw register,
 command and private-name data, and fit the 7,000-character URL limit. An ordinary setup failure keeps its
-scrubbed tail. The test does not open a browser or submit a report.
+scrubbed tail. Known manual and generated replay labels pass through the print-only CLI; absent, unknown,
+malformed, clipped and wait-only fields must not add a name. In a source checkout the same selftest
+compares the exact allowlist with both C replay tables. It does not open a browser or submit a report.
 
 ### Level 1m: macOS arm64 (no game data)
 
