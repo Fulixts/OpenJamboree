@@ -5,6 +5,7 @@ docs/JAMBOREE_PORT.md under the bug number.
 
 - The OpenGL renderer now keeps draw buffers alive through readback even when a batch has over
   64 sources. This repairs a gap in the AMD workaround; the reported driver crashes are not confirmed fixed.
+- Apple Silicon: pairwise float addition no longer raises a spurious invalid-operation flag in the case 350 regression.
 - Windows: Play reaches the opening artwork sooner when the shader cache is already populated, without
   changing shader validation or touching saves (bug 67). Later white transitions are a separate issue.
 - A player retrying entry to their own existing seat in a full private online room is no longer told
