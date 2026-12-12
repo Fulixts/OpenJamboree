@@ -35,6 +35,8 @@ jobs:
           python -c "import json,jsonschema; jsonschema.Draft7Validator(json.load(open('/tmp/schema.json'))).validate(json.load(open('recomplauncher.json'))); print('ok')"
       - name: Intro trimmer on a synthetic movie
         run: python tools/ci/test_trim_intro.py
+      - name: Easy Setup dependency refusal (offline synthetic inputs)
+        run: python tools/ci/test_setup_download.py
       - name: Launcher compilation progress
         run: python tools/ci/test_prepare_progress.py
       - name: Generated C object-cache keys and locks
@@ -102,6 +104,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: '3.14' }
+      - name: Easy Setup dependency refusal (native Windows, offline synthetic inputs)
+        run: python tools/ci/test_setup_download.py
       - name: Shader seed repair (Windows file and lock semantics)
         run: python tools/ci/test_shader_seed_repair.py
       - uses: actions/setup-dotnet@v4

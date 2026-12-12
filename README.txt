@@ -13,6 +13,9 @@ OPENJAMBOREE: HOW TO START (read this first)
   first time) and starts it. After 45%, the launcher counts generated chunks and compiled files;
   linking starts at 92%. For a real error, keep games\setup.log.
 
+  HTTP 451 at Getting the compiler means the download request was declined for
+  legal reasons. Setup stops. The status alone does not identify a country.
+
   If you moved the library or lost extracted data, rerun setup with your
   original packages. It can repair the data link or recover data without rebuilding
   current code. Old extracted files, if replaced, stay in a dump-before-repair

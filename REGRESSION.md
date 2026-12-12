@@ -20,6 +20,12 @@ For private-room retries, build and run `cc -std=gnu11 -O1 -Iruntime tools/ci/te
 It uses the real local service dispatch with synthetic players and checks the original seat, password,
 capacity and unchanged Gamesync state. It does not test an installed VPN or a full game's P2P traffic.
 
+Run `python tools/ci/test_setup_download.py` for Windows Easy Setup's dependency-download errors.
+The real manifest command, setup and downloader run on invented inputs with a stubbed HTTP response:
+GCC and G++ must both stop after one 451, without echoing the response or marking the install ready.
+A 403/503 followed by a checksum mismatch and valid response must still retry and verify.
+This test does not reproduce the country-message report in issue #37.
+
 Run `python tools/ci/test_prepare_dump.py` for the Windows compiler-selection regression (issues #32/#37):
 a synthetic Easy Setup build must select the installed GCC for both build steps despite a conflicting PATH.
 On native Windows after `setup.py --deps-only`, the same suite links the real LSFG wrapper and bundled
