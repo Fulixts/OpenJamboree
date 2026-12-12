@@ -10,7 +10,7 @@ Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.
 | Area | State |
 | --- | --- |
 | Boot, loading screen | Windows gets to the opening artwork sooner with a populated shader cache (bug 67); brief white transitions are still visible |
-| Recompiled CPU: pairwise float add and word interleaves | Direct static templates for FADDP .2S and ZIP1/2 .2S/.4S; the [regression procedure](../REGRESSION.md#static-faddpzip-vector-lanes) distinguishes a measured board-HUD gain from a sustained gameplay floor. |
+| Recompiled CPU: pairwise float add and word interleaves | FADDP .2S uses the hardware instruction on Apple Silicon and a static helper elsewhere. ZIP1/2 .2S/.4S retain their static templates on every host. The [regression procedure](../REGRESSION.md#static-faddpzip-vector-lanes) distinguishes a measured board-HUD gain from a sustained gameplay floor. |
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a mitigation is present; the crash signature still occurs on v0.4.15 and needs AMD validation; logs can name known queued OpenGL operations from the running build, not the cause). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55). While checking inputs, setup.log identifies which package the reader is checking (bug 71). |
@@ -1370,6 +1370,18 @@ did not pass its path to either build: the recompiler's automatic search could c
 compiler on PATH first (or TCC). The launcher now passes the installed GCC explicitly for both the runtime
 and game module. Manual compiler selection in the developer CLI and existing ready installations are unchanged.
 The selection failure is reproduced with a conflicting PATH; the original players' setups were not retested.
+
+### macOS CI follow-up: Apple Silicon pairwise-add equivalence
+
+The [macOS job on #58](https://github.com/Fulixts/OpenJamboree/actions/runs/48867429362/job/150274732313)
+compiled both runtimes, then failed synthetic lane case 350 (two subnormal operands, negative
+zero and infinity). In contrast, an [earlier job](https://github.com/Fulixts/OpenJamboree/actions/runs/48830886323/job/150144865912)
+did not acquire a runner and ran no steps. Do not count an unassigned job as a code failure or a pass.
+The native check found identical result bits but a spurious invalid-operation flag in the
+decoder (case 350, round-to-nearest). Both Apple Silicon paths now use hardware FADDP .2S. ZIP and the
+non-Apple path are unchanged. The test retains the complete result and exception comparisons and
+checks the incident's four input bit patterns against an actual ARM instruction on arm64.
+This is not a Mac gameplay or frame-rate measurement.
 
 ## 3. Features added
 
