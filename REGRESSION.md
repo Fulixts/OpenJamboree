@@ -45,6 +45,13 @@ with Python 3.14 for the built-in zstd decoder. The suite uses invented local ar
 fixtures. It checks that valid extended effect controls are included, out-of-bounds or truncated data do
 not produce records, and the seed-repair paths preserve existing inputs. Windows, Linux and macOS CI run
 this check without a game dump or a GPU. See the [bounded playtest notes](docs/EXTENDED_SHADER_CONTROLS.md).
+For native-runtime build changes, run `python tools/ci/test_runtime_build.py --cc <native GCC or Clang>`.
+It compiles, links and runs a synthetic C/C++ program in a path with spaces (including two sources with the
+same basename), checks one-worker and mixed completion order, per-language flags, platform and optional
+library selection, and preservation of the previous executable on compile or link failure. For native
+coverage also build the shipped backend with `switchrecomp.py --build-runtime`; a mock platform test is
+not a substitute for its actual build. See the [build notes](DEVELOPER_GUIDE.md#building-the-native-runtime).
+
 For changes to generated-object reuse, run `python tools/ci/test_object_cache.py` from the source checkout
 with native GCC (the bundled MinGW GCC on Windows) or Clang on macOS. It uses small invented C inputs and
 no game data or GPU. A helper body or helper-only header edit should compile only the module; a shared

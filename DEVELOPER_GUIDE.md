@@ -118,6 +118,21 @@ During a data-only repair, setup stages a fresh extraction on the same volume be
 data. Allow room for the new copy (about 5 GB). If older extracted files were displaced, their backup is
 named in `games/setup.log`; keep it until the recovered installation has been checked (bug 66).
 
+### Building the native runtime
+
+Easy Setup calls `python switchrecomp.py --build-runtime --cc <compiler>` before compiling the game module;
+the Windows playtest updater (`_work/playtest-build.ps1`) uses the same runtime builder. It compiles independent
+C/C++ sources into an invocation-private directory, then links once in the original source and archive order.
+The previous executable is replaced only after a successful link. Objects are temporary, **not** a persistent
+runtime cache. To run one compiler at a time, add `--jobs 1` on the recompiler CLI. The runtime respects a
+smaller jobs limit and never uses more than eight workers or the CPU count available to Python. The existing
+generated-game-code job limit and content cache are separate and unchanged.
+
+For an A/B, keep checkout, toolchain, optional libraries, backend and output name constant. Compare clean
+object builds in both orders, report the runtime step separately from a first install and don't flush system
+caches. Set the same `SOURCE_DATE_EPOCH` when comparing binary hashes with a toolchain that honors it.
+No dump, game window or GPU is needed to build the native runtime.
+
 ### Generated object reuse
 
 The recompiler keeps the generated C in `<Game>_build`. Ordinary generated chunks share the `cpu.h` preamble;

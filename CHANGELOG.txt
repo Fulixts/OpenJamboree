@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Setup and developer rebuilds can compile the native runtime in parallel, up to eight sources at once.
+  This shortens the runtime build, not game-code translation or gameplay.
 - The OpenGL renderer now keeps draw buffers alive through readback even when a batch has over
   64 sources. This repairs a gap in the AMD workaround; the reported driver crashes are not confirmed fixed.
 - Easy Setup stops after a compiler download returns HTTP 451 (Unavailable For Legal Reasons). It shows the

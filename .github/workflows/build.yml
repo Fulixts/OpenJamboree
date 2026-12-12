@@ -39,6 +39,8 @@ jobs:
         run: python tools/ci/test_setup_download.py
       - name: Launcher compilation progress
         run: python tools/ci/test_prepare_progress.py
+      - name: Parallel runtime compilation and mixed-language link
+        run: python tools/ci/test_runtime_build.py --cc gcc
       - name: Generated C object-cache keys and locks
         run: python tools/ci/test_object_cache.py
       - name: Launcher dump validation and data-only repair
@@ -125,6 +127,8 @@ jobs:
           x86_64-w64-mingw32-gcc -std=gnu17 -O2 -fno-strict-aliasing -fwrapv -Iruntime tools/ci/test_rsqrt_est.c -lm -o "$env:RUNNER_TEMP/test_rsqrt_est.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/test_rsqrt_est.exe"
+      - name: Parallel runtime compilation and mixed-language link
+        run: python tools/ci/test_runtime_build.py --cc x86_64-w64-mingw32-gcc
       - name: Generated C object-cache keys and locks
         run: python tools/ci/test_object_cache.py
       - name: Static ARM vector lane equivalence
@@ -226,6 +230,7 @@ jobs:
         run: |
           python3 tools/ci/test_prepare_dump.py
           python3 tools/ci/test_object_cache.py
+          python3 tools/ci/test_runtime_build.py --cc clang
           python3 tools/ci/test_arm64_helpers.py
           clang -std=gnu17 -w -fno-strict-aliasing -Iruntime tools/ci/test_mac_pages.c runtime/plat.c -o /tmp/test_mac_pages
           /tmp/test_mac_pages
