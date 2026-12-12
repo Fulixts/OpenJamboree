@@ -35,8 +35,12 @@ jobs:
           python -c "import json,jsonschema; jsonschema.Draft7Validator(json.load(open('/tmp/schema.json'))).validate(json.load(open('recomplauncher.json'))); print('ok')"
       - name: Intro trimmer on a synthetic movie
         run: python tools/ci/test_trim_intro.py
+      - name: Easy Setup dependency refusal (offline synthetic inputs)
+        run: python tools/ci/test_setup_download.py
       - name: Launcher compilation progress
         run: python tools/ci/test_prepare_progress.py
+      - name: Parallel runtime compilation and mixed-language link
+        run: python tools/ci/test_runtime_build.py --cc gcc
       - name: Generated C object-cache keys and locks
         run: python tools/ci/test_object_cache.py
       - name: Launcher dump validation and data-only repair
@@ -51,6 +55,11 @@ jobs:
         run: gcc -O2 -ffunction-sections -fdata-sections -Iruntime -Iruntime/khronos tools/ci/test_glq_diagnostics.c runtime/glq_gen.c -Wl,--gc-sections -o /tmp/test_glq_diagnostics && /tmp/test_glq_diagnostics
       - name: Check opt-in WSL OpenGL adapter validation
         run: gcc -std=c11 -Wall -Wextra -Werror -Iruntime tools/ci/test_wsl_gpu_guard.c -o /tmp/test_wsl_gpu_guard && /tmp/test_wsl_gpu_guard
+      - name: Keep draw sources until their staging copy completes (no driver)
+        run: |
+          gcc -std=gnu11 -O1 -ffunction-sections -fdata-sections -Iruntime -Iruntime/khronos tools/ci/test_draw_readback_lifetime.c runtime/gl_load.c -Wl,--gc-sections -lm -o /tmp/test_draw_readback
+          /tmp/test_draw_readback
+          SWR_GW_DELETE_NOW=1 /tmp/test_draw_readback immediate
       - name: Check compute readback selection and fallbacks
         run: gcc -std=c11 -Wall -Wextra -Werror -Iruntime tools/ci/test_compute_readback.c -o /tmp/test_compute_readback && /tmp/test_compute_readback
       - name: Shader seed parser on a made-up BNSH
@@ -103,6 +112,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: '3.14' }
+      - name: Easy Setup dependency refusal (native Windows, offline synthetic inputs)
+        run: python tools/ci/test_setup_download.py
       - name: Shader seed repair (Windows file and lock semantics)
         run: python tools/ci/test_shader_seed_repair.py
       - uses: actions/setup-dotnet@v4
@@ -122,6 +133,8 @@ jobs:
           x86_64-w64-mingw32-gcc -std=gnu17 -O2 -fno-strict-aliasing -fwrapv -Iruntime tools/ci/test_rsqrt_est.c -lm -o "$env:RUNNER_TEMP/test_rsqrt_est.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/test_rsqrt_est.exe"
+      - name: Parallel runtime compilation and mixed-language link
+        run: python tools/ci/test_runtime_build.py --cc x86_64-w64-mingw32-gcc
       - name: Generated C object-cache keys and locks
         run: python tools/ci/test_object_cache.py
       - name: Static ARM vector lane equivalence
@@ -223,6 +236,7 @@ jobs:
         run: |
           python3 tools/ci/test_prepare_dump.py
           python3 tools/ci/test_object_cache.py
+          python3 tools/ci/test_runtime_build.py --cc clang
           python3 tools/ci/test_arm64_helpers.py
           clang -std=gnu17 -w -fno-strict-aliasing -Iruntime tools/ci/test_mac_pages.c runtime/plat.c -o /tmp/test_mac_pages
           /tmp/test_mac_pages

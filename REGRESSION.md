@@ -28,6 +28,12 @@ For private-room retries, build and run `cc -std=gnu11 -O1 -Iruntime tools/ci/te
 It uses the real local service dispatch with synthetic players and checks the original seat, password,
 capacity and unchanged Gamesync state. It does not test an installed VPN or a full game's P2P traffic.
 
+Run `python tools/ci/test_setup_download.py` for Windows Easy Setup's dependency-download errors.
+The real manifest command, setup and downloader run on invented inputs with a stubbed HTTP response:
+GCC and G++ must both stop after one 451, without echoing the response or marking the install ready.
+A 403/503 followed by a checksum mismatch and valid response must still retry and verify.
+This test does not reproduce the country-message report in issue #37.
+
 Run `python tools/ci/test_prepare_dump.py` for the Windows compiler-selection regression (issues #32/#37):
 a synthetic Easy Setup build must select the installed GCC for both build steps despite a conflicting PATH.
 On native Windows after `setup.py --deps-only`, the same suite links the real LSFG wrapper and bundled
@@ -47,6 +53,13 @@ with Python 3.14 for the built-in zstd decoder. The suite uses invented local ar
 fixtures. It checks that valid extended effect controls are included, out-of-bounds or truncated data do
 not produce records, and the seed-repair paths preserve existing inputs. Windows, Linux and macOS CI run
 this check without a game dump or a GPU. See the [bounded playtest notes](docs/EXTENDED_SHADER_CONTROLS.md).
+For native-runtime build changes, run `python tools/ci/test_runtime_build.py --cc <native GCC or Clang>`.
+It compiles, links and runs a synthetic C/C++ program in a path with spaces (including two sources with the
+same basename), checks one-worker and mixed completion order, per-language flags, platform and optional
+library selection, and preservation of the previous executable on compile or link failure. For native
+coverage also build the shipped backend with `switchrecomp.py --build-runtime`; a mock platform test is
+not a substitute for its actual build. See the [build notes](DEVELOPER_GUIDE.md#building-the-native-runtime).
+
 For changes to generated-object reuse, run `python tools/ci/test_object_cache.py` from the source checkout
 with native GCC (the bundled MinGW GCC on Windows) or Clang on macOS. It uses small invented C inputs and
 no game data or GPU. A helper body or helper-only header edit should compile only the module; a shared
@@ -363,6 +376,15 @@ formats use `--expect no_program_binaries`; with no display use
 log, consume the crash-recovery marker, rewrite the INI, or create saves. Success
 applies only to the local seed and current driver, not every possible live variant.
 
+
+### Draw writeback lifetime (bug 54 follow-up)
+
+The CI check **Keep draw sources until their staging copy completes** drives the same
+`gbuf_writeback`, staging, fence submission and completion routines used by gameplay against
+a fake GL implementation. It exercises the 65th draw source, a full 256-copy batch, a draw
+spanning batches, overlapping in-flight and pending groups, an unsignaled poll and the explicit
+`SWR_GW_DELETE_NOW=1` control. Guest words and source ownership must both survive the rollover.
+These synthetic results do not verify the Windows AMD driver or a game launch on those cards.
 
 ### Native Windows compute readback (bug 42 follow-up)
 
