@@ -53,6 +53,11 @@ jobs:
         run: gcc -O2 -ffunction-sections -fdata-sections -Iruntime -Iruntime/khronos tools/ci/test_glq_diagnostics.c runtime/glq_gen.c -Wl,--gc-sections -o /tmp/test_glq_diagnostics && /tmp/test_glq_diagnostics
       - name: Check opt-in WSL OpenGL adapter validation
         run: gcc -std=c11 -Wall -Wextra -Werror -Iruntime tools/ci/test_wsl_gpu_guard.c -o /tmp/test_wsl_gpu_guard && /tmp/test_wsl_gpu_guard
+      - name: Keep draw sources until their staging copy completes (no driver)
+        run: |
+          gcc -std=gnu11 -O1 -ffunction-sections -fdata-sections -Iruntime -Iruntime/khronos tools/ci/test_draw_readback_lifetime.c runtime/gl_load.c -Wl,--gc-sections -lm -o /tmp/test_draw_readback
+          /tmp/test_draw_readback
+          SWR_GW_DELETE_NOW=1 /tmp/test_draw_readback immediate
       - name: Check compute readback selection and fallbacks
         run: gcc -std=c11 -Wall -Wextra -Werror -Iruntime tools/ci/test_compute_readback.c -o /tmp/test_compute_readback && /tmp/test_compute_readback
       - name: Shader seed parser on a made-up BNSH

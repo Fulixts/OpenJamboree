@@ -362,6 +362,15 @@ log, consume the crash-recovery marker, rewrite the INI, or create saves. Succes
 applies only to the local seed and current driver, not every possible live variant.
 
 
+### Draw writeback lifetime (bug 54 follow-up)
+
+The CI check **Keep draw sources until their staging copy completes** drives the same
+`gbuf_writeback`, staging, fence submission and completion routines used by gameplay against
+a fake GL implementation. It exercises the 65th draw source, a full 256-copy batch, a draw
+spanning batches, overlapping in-flight and pending groups, an unsignaled poll and the explicit
+`SWR_GW_DELETE_NOW=1` control. Guest words and source ownership must both survive the rollover.
+These synthetic results do not verify the Windows AMD driver or a game launch on those cards.
+
 ### Native Windows compute readback (bug 42 follow-up)
 
 Build and run `tools/ci/test_compute_readback.c` with `-Iruntime`. It checks explicit opt-outs,
