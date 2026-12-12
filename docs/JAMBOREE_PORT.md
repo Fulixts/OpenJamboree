@@ -13,7 +13,7 @@ Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.
 | Recompiled CPU: pairwise float add and word interleaves | FADDP .2S uses the hardware instruction on Apple Silicon and a static helper elsewhere. ZIP1/2 .2S/.4S retain their static templates on every host. The [regression procedure](../REGRESSION.md#static-faddpzip-vector-lanes) distinguishes a measured board-HUD gain from a sustained gameplay floor. |
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a mitigation is present; the crash signature still occurs on v0.4.15 and needs AMD validation; logs can name known queued OpenGL operations from the running build, not the cause). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
-| Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
+| Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55). While checking inputs, setup.log identifies which package the reader is checking (bug 71). |
 | Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link. Graphics-driver crashes preserve a bounded diagnostic summary, not raw queue data. Posting needs the player's own Submit (bug 62). Checked on Windows in background runs and via the print-only CLI on Linux; browser Submit not tested |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
@@ -56,6 +56,7 @@ Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.
 | Local Windows playtest builds | `_work/playtest-build.ps1` installs a successful build when the game is closed and stages it while the game is running |
 | macOS (Apple Silicon) | CI builds the SDL and headless runtimes. The arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. The launcher recognizes the optional shader CLI in the installed arm64 runtime (bug 52). **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
 | Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS, on a local build with bug 37's fix (the black-screen freeze and the lobby). Main only got that fix for Linux on 2026-12-06: v0.3.6 to v0.3.9 had it in the Windows code by mistake. the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In the old WSL2 software case it stopped before its first image (bug 34). WSLg on one verified RTX 3060 reached board/minigame at ~11–14 native FPS; an opt-in hardware check is available |
+| Nextendo Network | [Integration research](NEXTENDO.md), not implemented. Existing private LAN/VPN play does not use Nextendo accounts. |
 | Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). 2026-12-06: a whole party between the owner (Windows host) and a friend on Linux over ZeroTier; the friend dropped twice and rejoined, and the party went on (bug 44). Not tested with any VPN other than ZeroTier, nor on macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off. 2026-12-08: a friend's game left open idle in the plaza blocked the auto election (bug 56); an undecided peer idle over a minute no longer counts in the vote |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
@@ -1297,6 +1298,16 @@ and no frame skipping, the sampled compiler count fell from 1,738 to 125. The me
 11.9 vs. 12.1/s; this is not a 60 FPS result or proof of less visual stutter. Title animation timing differed.
 A 30 s positive-control run of the same patched runtime on llvmpipe kept the seed replay and wrote 387 driver binaries.
 
+### Bug 71: an early Easy Setup wait did not identify the active package reader step
+
+When setup displayed 1%, it waited for the metadata reader to return before printing which file it
+had checked. It now records three fixed log markers before each potentially slow step: preparing
+the package reader, reading base metadata, and reading update metadata. The new markers contain no
+paths, filenames or keys. These are log messages, not progress estimates, retries or timeouts.
+A v0.4.8 report described a 30-minute wait at 1% with no setup log. The cause of that wait remains unknown.
+For a repeat, the package version and the last stage marker (or last completed `--info` on older
+versions) plus the wait duration are enough to narrow the stage; omit paths, keys and game files.
+
 ### Bug 64: installation can look stuck at 45% during recompilation
 
 The 45% installation report attached a changelog, not the installer's output (see bug 55). At 45% the launcher analyzes
@@ -1598,6 +1609,11 @@ Note: the minigames and boards are NROs in `romfs/nro/NX_Release/`. The recompil
 
 2026-12-11, private-peer adapter: six local selector fixtures passed with simulated routes and
 interfaces, with and without UBSan. No packets were sent or routes changed; this was not a live VPN match.
+
+2026-12-12, bug 71: Windows and Linux/WSL setup entry points were run against a local synthetic
+reader held first on the base and then on the update. Its matching stage was already the last log
+line before each read returned, while the only progress event remained 1%. Both runs still rejected
+the synthetic unsupported update with exit 1. No real player installation was reproduced.
 
 2026-12-11, bug 67: four isolated, visible and muted Windows OpenGL launches on an RTX 3060.
 With the same populated application cache copied to two new paths, the window appeared at +0.51 s in
