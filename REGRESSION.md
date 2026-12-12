@@ -7,6 +7,11 @@ For shader-pack probes (bug 67), run `python tools/ci/test_warm_cache_probe.py` 
 The temporary-file test checks data-open counts, unusual paths and file removal. The separate runtime
 `tools/ci/test_shader_precompile.py` smoke must still reject a truncated binary and rebuild it.
 
+Easy Setup's early metadata diagnostics are covered by the same `python tools/ci/test_prepare_progress.py`
+command below. It builds a tiny native test reader (`CC` can name the C compiler). The actual setup CLI
+must flush the base/update stage to `games/setup.log` while the reader is still waiting, keep the 1%
+progress event unchanged, and reject an unsupported update. The fixtures never begin downloading or building.
+
 For the December player-report fixes, run `python tools/ci/test_prepare_progress.py` and build/run
 `gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o test_render_budget`. The former exercises
 real subprocess output and errors; the latter checks frame-rate admission and shader-queue pacing without game assets.
