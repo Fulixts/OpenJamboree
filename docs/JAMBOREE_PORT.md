@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -37,6 +37,7 @@ Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.
 | Save dates | **fixed** (bug 6): parties were dated 12/31/1969 |
 | Mode list backdrop | not reproduced: the gray panel seen there is the game's own Offline Data dialog |
 | Reading the user's dump in place | works (`game_dump=`), nothing copied |
+| Building the native runtime | Setup and the Windows playtest updater compile runtime sources in parallel, bounded at eight workers; the installed executable is unchanged on build failure. This is build time only (see the [build notes](../DEVELOPER_GUIDE.md#building-the-native-runtime)). |
 | Windows Easy Setup compiler | both builds use the installed GCC rather than a similarly named driver from PATH (bug 68) |
 | Setup after moving or losing game data | on a setup retry, a current build can recover its data or relink a verified local dump without recompiling; not a scan on every Play (bug 66) |
 | Dialog boxes, text bubbles, dice counters | **fixed** (bug 7): they were clipped away. Coin change popups ("-5" when buying at the shop) show too |

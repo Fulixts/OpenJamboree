@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Setup and developer rebuilds can compile the native runtime in parallel, up to eight sources at once.
+  This shortens the runtime build, not game-code translation or gameplay.
 - Windows: Play reaches the opening artwork sooner when the shader cache is already populated, without
   changing shader validation or touching saves (bug 67). Later white transitions are a separate issue.
 - A player retrying entry to their own existing seat in a full private online room is no longer told
