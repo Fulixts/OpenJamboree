@@ -384,7 +384,7 @@ instructions and compares it with the generic AdvSIMD decoder. Cover both source
 aliases, 64-bit forms' zero upper lanes, IEEE edge values, all four rounding modes, the complete
 CPU state and host FP exception flags. On ARM64, the incident's subnormal pair plus negative
 zero/infinity are also compared to a native FADDP instruction under all four rounding modes.
-On Apple Silicon only, the generated FADDP uses the common decoder; ZIP, other hosts and
+On Apple Silicon only, both execution paths use hardware FADDP .2S; ZIP, other hosts and
 the module ABI are unchanged. A mismatch prints the opcode, input/result bits and flags.
 
 For a performance regression check, rebuild the game, use the same copied save and visited
