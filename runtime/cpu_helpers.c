@@ -495,6 +495,14 @@ static u64 fcmpmask(int sel, f64 a, f64 b, int sz){
   return r? (sz? ~0ull : 0xFFFFFFFFull) : 0; }
 
 /* three-same, vector + scalar */
+/* Apple Silicon's generated FADDP disagreed with the generic decoder in the
+   native lane/FP-exception regression. Keep the common decoder on this host;
+   the independent ARM instruction check still verifies the subnormal case. */
+#if defined(__APPLE__) && defined(__aarch64__)
+void swr_vfaddp_2s_exact(CPU* c,u32 d,u32 n,u32 m){
+  (void)swr_simd(c,0,0x2e20d400u | (m<<16) | (n<<5) | d);
+}
+#else
 /* FADDP for 2S, emitted only for that exact static instruction.
    Use the generic path's same promoted addition and single rounding. */
 static f32 vfaddp_2s_lane(const V128* x){
@@ -506,6 +514,7 @@ void swr_vfaddp_2s_exact(CPU* c,u32 d,u32 n,u32 m){
   V128 r;r.f[0]=vfaddp_2s_lane(&c->v[n]);r.f[1]=vfaddp_2s_lane(&c->v[m]);
   r.d[1]=0;c->v[d]=r;
 }
+#endif
 
 static int simd_3same(CPU* c, u32 w, int scalar){
   int Q=(w>>30)&1, U=(w>>29)&1, size=(w>>22)&3, rm=(w>>16)&31, op=(w>>11)&31, rn=(w>>5)&31, rd=w&31;
