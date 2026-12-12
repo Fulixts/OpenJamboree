@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -37,7 +37,7 @@ Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.
 | Save dates | **fixed** (bug 6): parties were dated 12/31/1969 |
 | Mode list backdrop | not reproduced: the gray panel seen there is the game's own Offline Data dialog |
 | Reading the user's dump in place | works (`game_dump=`), nothing copied |
-| Windows Easy Setup compiler | both builds use the installed GCC rather than a similarly named driver from PATH (bug 68) |
+| Windows Easy Setup compiler | both builds use the installed GCC rather than a similarly named driver from PATH (bug 68); an HTTP 451 during compiler download stops setup with the status, without retry (bug 69) |
 | Setup after moving or losing game data | on a setup retry, a current build can recover its data or relink a verified local dump without recompiling; not a scan on every Play (bug 66) |
 | Dialog boxes, text bubbles, dice counters | **fixed** (bug 7): they were clipped away. Coin change popups ("-5" when buying at the shop) show too |
 | Characters missing (Mario in character select and on the board) | **fixed** with bug 7: all previews render |
@@ -1361,6 +1361,18 @@ compiler on PATH first (or TCC). The launcher now passes the installed GCC expli
 and game module. Manual compiler selection in the developer CLI and existing ready installations are unchanged.
 The selection failure is reproduced with a conflicting PATH; the original players' setups were not retested.
 
+### Bug 69: Easy Setup retried an HTTP 451 as a connection failure
+
+The Windows compiler download used four attempts on every HTTP error, including 451 (Unavailable For
+Legal Reasons). With an explicit 451, Setup now stops the request and shows the code and standard
+reason. The response body, custom reason, headers and redirect URL are not needed or shown. There is
+no alternate source or change to package verification. Ordinary 403 responses are not labeled as
+country restrictions.
+
+The offline regression runs the launcher's manifest command and both Windows dependency paths (GCC
+and G++) with a simulated 451. This does not show that a particular provider denied the player in
+issue #37: their attached output documents the later runtime link, not a failed HTTP request.
+
 ## 3. Features added
 
 - GitHub issue link on errors, 2026-12-08 (bug 62): a crash or fatal error asks "Open a GitHub issue with this
@@ -1684,6 +1696,8 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 | M19 | Alt-tab freeze (bug 58) | Put another window in front of the fullscreen game for a while, then come back, a few times. If it ever freezes again instead of resuming, leave it open a minute and send `SuperMarioPartyJamboree.log` (look for `mutex ... repaired (frozen owner)`) | pending |
 
 ## 8. Next steps
+For issue #37's separate country-message report, identify the setup stage, package/launcher version and
+exact short error or HTTP status before assigning a cause. No keys, game files, URLs or full log needed.
 Retest cold-scene pacing on the reporting GPUs, the 45% installation with a fresh authorized dump, and the
 AMD title-screen hang with the bug 61 build. A failed character-selection session needs its own log (bugs 63-64).
 Do not attribute a later white transition or a recorded no-frame menu stall to bug 67. Correlate

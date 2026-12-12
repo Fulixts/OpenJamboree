@@ -77,6 +77,9 @@ The easy way: the **[Recomp Launcher](https://recomplauncher.com)** (it installs
 the files below). The release zip has no `.exe` to double-click: the game exe is built on your PC. Without the
 launcher, unzip it and run `python\python.exe launcher\prepare.py ...` (the second command below) in that folder.
 
+If **Getting the compiler** stops with **HTTP 451**, the download request was declined for legal reasons.
+Setup cannot complete that download. The status alone does not identify the policy, country, or who applied it.
+
 By hand, on Windows or Linux (Python 3.9+; Linux also needs its build packages, see [`docs/PLATFORMS.md`](docs/PLATFORMS.md)):
 
 ```
