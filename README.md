@@ -124,6 +124,8 @@ your saves, precompile shaders, or increase the frame-rate target. [Details and 
 One player's game is the server; nobody needs a Nintendo account or an outside server. Tested 2026-12-06: a Windows
 host and a friend on Linux played a whole party over ZeroTier.
 
+Nextendo is a separate service, not an option in this build. See the [Nextendo integration research](docs/NEXTENDO.md).
+
 1. **Everyone installs the game** (Recomp Launcher or Setup above), from their own dump. Use the same release on every PC.
 2. **Put everyone on one network.** Easiest is ZeroTier: one person creates a free network at
    [my.zerotier.com](https://my.zerotier.com), everyone installs ZeroTier and joins its network ID, and the creator ticks
