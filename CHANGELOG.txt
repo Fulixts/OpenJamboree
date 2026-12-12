@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- The graphics-driver issue form keeps a recognized queued OpenGL operation when the log contains one.
+  It does not copy call arguments or the separate wait, or identify the cause of a crash (bug 62).
 - Online: the game log no longer fills with empty nonblocking UDP receive polls. Successful reads,
   real receive timeouts and other socket errors remain visible (bug 70).
 - Setup and developer rebuilds can compile the native runtime in parallel, up to eight sources at once.

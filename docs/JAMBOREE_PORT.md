@@ -14,7 +14,7 @@ Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: large draw batches now retain their source buffers until readback just like small ones; the crash signature still occurs on v0.4.15 and needs AMD validation; logs can name known queued OpenGL operations from the running build, not the cause). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55). While checking inputs, setup.log identifies which package the reader is checking (bug 71). |
-| Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link. Graphics-driver crashes preserve a bounded diagnostic summary, not raw queue data. Posting needs the player's own Submit (bug 62). Checked on Windows in background runs and via the print-only CLI on Linux; browser Submit not tested. Normal empty nonblocking UDP receives no longer crowd the log (bug 70). |
+| Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link. Graphics-driver reports include the known queued operation when available, not raw queue data. Posting needs the player's own Submit (bug 62). Checked on Windows in background runs and via the print-only CLI on Linux; browser Submit not tested. Normal empty nonblocking UDP receives no longer crowd the log (bug 70). |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
 | Freeze after alt-tabbing from fullscreen | **recovery added** (bug 58), owner check M19: after 6 s with no image and no GPU submits, the mutex heal also hands over mutexes whose owner is blocked in a wait, breaking the stuck nn::async worker cycle from the 2026-12-08 logs |
@@ -1284,6 +1284,11 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   runtime-relative wrapper, and whether per-call checking was active at that instant. It does not copy
   the raw diagnostic block, absolute addresses or payloads. Other failure types keep their usual
   scrubbed tail. This changes reporting, not AMD rendering or the driver.
+- **Queue label in the issue form (2026-12-12):** On v0.4.18 a synthetic driver fatal with a named replay
+  kept the runtime offset but lost the name in `--log ... --print`. The form now includes only an exact,
+  known replay label on a complete batch line. A wait is not a replay; a missing or unknown name leaves
+  the existing summary unchanged. This does not explain the RX 7900 XTX crash in #68, or establish
+  that the original log contained a label. No game, driver or player data was used to test the form.
 - **Checked:** see the playtest log (section 7) and `python launcher/report_issue.py --selftest` in CI:
   synthetic logs exercise the actual `--log ... --print` path, privacy, repeated sessions and the link cap.
 
