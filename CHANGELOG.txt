@@ -49,6 +49,8 @@ docs/JAMBOREE_PORT.md under the bug number.
   instead of replaying the entire installed seed on every launch. Other drivers keep their cache (bug 63).
 - Cold shader cache: background translation no longer takes a new time slice on every GPU submission.
   Dynamic resolution also discards stale headroom samples when shaders are pending (bug 63).
+- Easy Setup: at 1%, setup.log identifies whether the package reader is being prepared or checking
+  the base or update. This is a diagnostic only; the progress bar and file validation are unchanged.
 - First installation: after 45%, the launcher shows analysis, generated chunks, compiled files and linking
   instead of appearing idle throughout the game-code build (bug 64).
 - Reporting problems: when the game stops with an error it asks "Open a GitHub issue with this error?", and a failed
