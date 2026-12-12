@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -13,7 +13,7 @@ Last updated 2026-12-11. Keep this table current with every change (see `AGENTS.
 | Recompiled CPU: pairwise float add and word interleaves | Direct static templates for FADDP .2S and ZIP1/2 .2S/.4S; the [regression procedure](../REGRESSION.md#static-faddpzip-vector-lanes) distinguishes a measured board-HUD gain from a sustained gameplay floor. |
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a mitigation is present; the crash signature still occurs on v0.4.15 and needs AMD validation; logs can name known queued OpenGL operations from the running build, not the cause). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
-| Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55) |
+| Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55). While checking inputs, setup.log identifies which package the reader is checking (bug 71). |
 | Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link. Graphics-driver crashes preserve a bounded diagnostic summary, not raw queue data. Posting needs the player's own Submit (bug 62). Checked on Windows in background runs and via the print-only CLI on Linux; browser Submit not tested |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
@@ -1296,6 +1296,16 @@ and no frame skipping, the sampled compiler count fell from 1,738 to 125. The me
 11.9 vs. 12.1/s; this is not a 60 FPS result or proof of less visual stutter. Title animation timing differed.
 A 30 s positive-control run of the same patched runtime on llvmpipe kept the seed replay and wrote 387 driver binaries.
 
+### Bug 71: an early Easy Setup wait did not identify the active package reader step
+
+When setup displayed 1%, it waited for the metadata reader to return before printing which file it
+had checked. It now records three fixed log markers before each potentially slow step: preparing
+the package reader, reading base metadata, and reading update metadata. The new markers contain no
+paths, filenames or keys. These are log messages, not progress estimates, retries or timeouts.
+A v0.4.8 report described a 30-minute wait at 1% with no setup log. The cause of that wait remains unknown.
+For a repeat, the package version and the last stage marker (or last completed `--info` on older
+versions) plus the wait duration are enough to narrow the stage; omit paths, keys and game files.
+
 ### Bug 64: installation can look stuck at 45% during recompilation
 
 The 45% installation report attached a changelog, not the installer's output (see bug 55). At 45% the launcher analyzes
@@ -1585,6 +1595,11 @@ Note: the minigames and boards are NROs in `romfs/nro/NX_Release/`. The recompil
 
 2026-12-11, private-peer adapter: six local selector fixtures passed with simulated routes and
 interfaces, with and without UBSan. No packets were sent or routes changed; this was not a live VPN match.
+
+2026-12-12, bug 71: Windows and Linux/WSL setup entry points were run against a local synthetic
+reader held first on the base and then on the update. Its matching stage was already the last log
+line before each read returned, while the only progress event remained 1%. Both runs still rejected
+the synthetic unsupported update with exit 1. No real player installation was reproduced.
 
 2026-12-11, bug 67: four isolated, visible and muted Windows OpenGL launches on an RTX 3060.
 With the same populated application cache copied to two new paths, the window appeared at +0.51 s in
