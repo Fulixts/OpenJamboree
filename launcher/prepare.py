@@ -188,7 +188,11 @@ def nsp_meta(tool, keys, nsp):
 
 
 def check_inputs(tool, keys, base, update):
-    b, u = nsp_meta(tool, keys, base), nsp_meta(tool, keys, update)
+    # Log before the synchronous reader runs: its exit status tells us nothing while it is still busy.
+    print('setup: reading base package metadata (--info)', flush=True)
+    b = nsp_meta(tool, keys, base)
+    print('setup: reading update package metadata (--info)', flush=True)
+    u = nsp_meta(tool, keys, update)
     if b[0] == PATCH and u[0] == TITLE:
         fail('The base game and the update are swapped: pick the base game .nsp first and the update second.')
     if b[0] == PATCH: fail('The file picked as the base game is the update (%s). Pick the base game .nsp.' % PATCH)
@@ -431,6 +435,7 @@ def main():
 
     # 0) the right files, before anything slow
     progress(0.01, 'Checking your copy of the game')
+    print('setup: preparing the game package reader', flush=True)
     tool = nsp_extract()
     check_inputs(tool, a.keys, a.base, a.update)
 
