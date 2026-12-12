@@ -194,8 +194,10 @@ def graphics_selftest():
         def table(file, name):
             src = (runtime / file).read_text(encoding='utf-8')
             return re.search(r'\b' + name + r'\s*\[\s*\]\s*=\s*\{(.*?)\};', src, re.S)[1]
-        manual = re.findall(r'\{\s*\w+\s*,\s*"(gl[A-Za-z0-9]+)"\s*\}', table('glq.c', 'manual'))
-        generated = re.findall(r'\bOP\s*\(\s*(gl[A-Za-z0-9]+)\s*\)', table('glq_gen.c', 'ops'))
+        # Compare all literals/identifiers, not only names matching the current runtime label syntax.
+        manual = re.findall(r'\{\s*\w+\s*,\s*"([^"]*)"\s*\}', table('glq.c', 'manual'))
+        ops = '\n'.join(line for line in table('glq_gen.c', 'ops').splitlines() if not line.lstrip().startswith('#'))
+        generated = re.findall(r'\bOP\s*\(\s*(\w+)\s*\)', ops, re.ASCII)
         assert manual and generated and set(manual + generated) == QUEUE_OPERATIONS, 'GL replay allowlist drift'
 
     def sample(card, offset, signal, state):
