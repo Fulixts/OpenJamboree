@@ -3,6 +3,7 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- The online play guide now distinguishes private LAN/VPN play from proposed Nextendo integration. No online mode changed.
 - Apple Silicon: pairwise float addition no longer raises a spurious invalid-operation flag in the case 350 regression.
 - Windows: Play reaches the opening artwork sooner when the shader cache is already populated, without
   changing shader validation or touching saves (bug 67). Later white transitions are a separate issue.
