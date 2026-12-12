@@ -24,6 +24,7 @@
 
 #define CLOSESOCK closesocket
 #define SOCK_ERR WSAGetLastError()
+#define SOCK_WOULD_BLOCK WSAEWOULDBLOCK
 #else
 #include <sys/socket.h>
 #include <sys/ioctl.h>
@@ -43,6 +44,7 @@ typedef int SOCKET;
 #define SOCKET_ERROR (-1)
 #define CLOSESOCK close
 #define SOCK_ERR errno
+#define SOCK_WOULD_BLOCK EWOULDBLOCK
 #endif
 
 extern const char* ini_value(const char*, const char*);
@@ -631,7 +633,7 @@ static int do_poll(u8* pf, int n, int timeout_ms){
     if(re){ cnt++; memcpy(pf+i*8+6,&re,2); } }
   return cnt; }
 
-int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
+static int bsd_call(IpcCtx* c, int* nonblocking_recvfrom){
   /* SWR_DUMP_GRPC=1: every 15 s, the status of the last gRPC calls (a call that fails inside the game shows here) */
   { static int dg=-1; static u64 last; if(dg<0) dg=getenv("SWR_DUMP_GRPC")!=NULL;
     if(dg){ u64 now=plat_ns(); if(!last) last=now; if(now-last>15000000000ull){ last=now; void grpc_status_dump(void); LOG("lan: last gRPC statuses:\n"); grpc_status_dump(); } } }
@@ -695,7 +697,8 @@ int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
       if(r<0) bsd_fail(c,0); else bsd_ret(c,r,0); return 0; }
     case 9: {
       if(!fd_ok(fd)){ bsd_ret(c,-1,9); out32(c,0); return 0; }
-      u32 fl=in32(c,4); buf_out(c,0,&a,&s); buf_out(c,1,&b,&bs); int t=one_call_nonblock(fd,fl);
+      u32 fl=in32(c,4); *nonblocking_recvfrom=g_fd[fd].nonblock || (fl&0x80);
+      buf_out(c,0,&a,&s); buf_out(c,1,&b,&bs); int t=one_call_nonblock(fd,fl);
       struct sockaddr_in from; socklen_t frl=sizeof from;
       int r=recvfrom(g_fd[fd].s,(char*)GP(a),(int)s,host_flags(fl),(struct sockaddr*)&from,&frl); restore_block(fd,t);
       if(r<0){ bsd_fail(c,0); out32(c,0); return 0; }
@@ -838,6 +841,19 @@ int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
   }
   { static int said; if(said<20){ said++; LOG("lan: bsd cmd %u not handled\n",c->cmd); } }
   bsd_ret(c,-1,95); return 0; }
+
+/* Keep the guest reply unmodified. An empty nonblocking RecvFrom is normal polling;
+   on a blocking socket the same errno can signal a receive timeout and must remain visible. */
+int lan_bsd_disp(SvcObj* o, IpcCtx* c){ (void)o;
+  int nonblocking_recvfrom=0;
+  int r=bsd_call(c,&nonblocking_recvfrom);
+  if(c->out_size>=8 && c->cmd){
+    i32 ret; u32 er; memcpy(&ret,c->out,4); memcpy(&er,c->out+4,4);
+    if(!nonblocking_recvfrom || ret!=-1 || er!=lx_errno(SOCK_WOULD_BLOCK,0))
+      LOG("lan: bsd cmd %u -> %d errno %u\n",c->cmd,ret,er);
+  }
+  return r;
+}
 
 /* nifm answers that agree with the adapter LDN uses (network byte order here) */
 u32 lan_nifm_ip_nbo(void){ return htonl(lan_ip()); }

@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Online: the game log no longer fills with empty nonblocking UDP receive polls. Successful reads,
+  real receive timeouts and other socket errors remain visible (bug 70).
 - Setup and developer rebuilds can compile the native runtime in parallel, up to eight sources at once.
   This shortens the runtime build, not game-code translation or gameplay.
 - The OpenGL renderer now keeps draw buffers alive through readback even when a batch has over

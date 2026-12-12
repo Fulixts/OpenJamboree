@@ -16,6 +16,14 @@ For the December player-report fixes, run `python tools/ci/test_prepare_progress
 `gcc -Wall -Werror -Iruntime tools/ci/test_render_budget.c -o test_render_budget`. The former exercises
 real subprocess output and errors; the latter checks frame-rate admission and shader-queue pacing without game assets.
 
+For the guest BSD receive path, this Linux loopback fixture checks 50,000 nonblocking polls, a blocking
+timeout, another command, an invalid descriptor and both nonempty and empty datagrams. It needs no game data:
+```sh
+gcc -std=gnu17 -O1 -ffunction-sections -fdata-sections -Iruntime -Iruntime/opus/include \
+  tools/ci/test_lan_bsd_log.c runtime/lan.c runtime/plat.c runtime/ipc.c \
+  -Wl,--gc-sections,--wrap=logf_,--wrap=ipc_backtrace -o /tmp/oj-bsd-log && /tmp/oj-bsd-log
+```
+
 For private-room retries, build and run `cc -std=gnu11 -O1 -Iruntime tools/ci/test_room_rejoin.c -o /tmp/oj-room && /tmp/oj-room`.
 It uses the real local service dispatch with synthetic players and checks the original seat, password,
 capacity and unchanged Gamesync state. It does not test an installed VPN or a full game's P2P traffic.

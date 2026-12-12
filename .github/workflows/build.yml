@@ -70,6 +70,12 @@ jobs:
         run: python launcher/report_issue.py --selftest
       - name: LAN adapter detection (ZeroTier, Hamachi, Radmin, Tailscale, WireGuard)
         run: gcc -Wall -Iruntime tools/ci/test_lan_kind.c -o /tmp/test_lan_kind && /tmp/test_lan_kind
+      - name: BSD service logging and UDP receive replies (loopback only)
+        run: |
+          gcc -std=gnu17 -O1 -ffunction-sections -fdata-sections -Iruntime -Iruntime/opus/include \
+            tools/ci/test_lan_bsd_log.c runtime/lan.c runtime/plat.c runtime/ipc.c \
+            -Wl,--gc-sections,--wrap=logf_,--wrap=ipc_backtrace -o /tmp/oj-bsd-log
+          /tmp/oj-bsd-log
       - name: Private online room rejoin and capacity
         run: gcc -std=gnu11 -O1 -Iruntime tools/ci/test_room_rejoin.c -o /tmp/test_room_rejoin && /tmp/test_room_rejoin
       - name: LAN adapter follows the private peer route (no packets)
