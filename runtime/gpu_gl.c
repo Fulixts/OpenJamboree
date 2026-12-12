@@ -27,6 +27,7 @@ static __thread int t_gpu_thread;   /* GL context owner */
 static const char* volatile g_gpu_phase; static volatile u64 g_gpu_phase_t0;   /* what the GPU thread is on, for the stall report */
 extern int gpu_chan_submit(u64* e, u32 n, u32 channel, u32 incs, u32 wait_id, u32 wait_val); extern int gpu_chan_pump_all(void); static int g_parked_any;
 static void sub_done(u32 id, u32 n);
+void cs_flush_pending(void);
 static void cs_complete(int wait); static void cs_kick_async(void); static int cs_inflight(void); static void cs_submit_done(u32 id, u32 n); static void cs_stale_check(void);
 static u64 g_gpu_busy; static u64 st_tex_ok, st_tex_null, st_tex_mismatch, st_tex_rt;
 
@@ -2364,22 +2365,29 @@ extern volatile int g_cs_any;
 /* buffers a draw's shaders write (atomics, stores) go back to guest memory after the draw, same as compute output.
    tomodachi's depth pass does atomicMax per screen tile and the culling compute after it reads that, without it the
    compute only saw the reset values and objects popped in and out */
-static struct { GLuint buf; u64 addr; u32 size, wbase; int slot; } g_gw[24]; static int g_ngw; static GLuint g_gwmb[3]; static int g_gw_full[3];
+enum { GW_DRAW_MAX=3*8, CS_BATCH_MAX=256, GW_RETIRE_MAX=CS_BATCH_MAX+GW_DRAW_MAX-1 };
+static struct { GLuint buf; u64 addr; u32 size, wbase; int slot; } g_gw[GW_DRAW_MAX]; static int g_ngw; static GLuint g_gwmb[3]; static int g_gw_full[3];
 /* buffers a draw wrote, deleted only once the readback that copies from them landed: deleting them right after
    queuing that copy is legal GL, but AMD's driver crashes about 3 s in at the first such readback (bug 54, a suspect;
    SWR_GW_DELETE_NOW=1 deletes at once as before). pend: since the last kick, fl: covered by the fence in flight */
-static GLuint g_gw_dead_pend[64], g_gw_dead_fl[64]; static int g_gw_npend, g_gw_nfl;
+/* Record ownership after all copies for this draw were queued. A staging rollover in the middle
+   of a draw can leave up to GW_DRAW_MAX-1 already-copied sources in the new retirement group. */
+static GLuint g_gw_dead_pend[GW_RETIRE_MAX], g_gw_dead_fl[GW_RETIRE_MAX]; static int g_gw_npend, g_gw_nfl;
 static void gw_dead_free(GLuint* l, int* n){ if(*n) glDeleteBuffers(*n,l); *n=0; }
 static void gbuf_writeback(void){
   static int off=-1; if(off<0) off=getenv("SWR_NO_DRAW_WRITEBACK")!=NULL;   /* =1: draws' writes stay on the GPU */
   if(!g_ngw || off){ g_ngw=0; return; }
+  static int now=-1; if(now<0) now=getenv("SWR_GW_DELETE_NOW")!=NULL;
+  /* A draw contributes at most one owned name per staged write. If even the full retirement
+     capacity would be crossed, the 256-copy staging group would roll over in this draw anyway:
+     drain it at the draw boundary, not by deleting still-pending sources. */
+  if(!now && g_gw_npend>GW_RETIRE_MAX-g_ngw) cs_flush_pending();
   glMemoryBarrier(0x00000200|0x00002000 /* BUFFER_UPDATE | SHADER_STORAGE */);
   for(int k=0;k<g_ngw;k++) cs_stage_push(g_gw[k].buf,g_gw[k].size,g_gw[k].addr,g_gw_full[g_gw[k].slot]? 0 : g_gwmb[g_gw[k].slot],g_gw[k].wbase);
   for(int k=0;k<g_ngw;k++){ /* a fresh buffer for the next draw so it doesn't wait on this one */
-    for(int s=0;s<3;s++) for(int i=0;i<8;i++) if(g_sbuf[s][i]==g_gw[k].buf){
-      static int now=-1; if(now<0) now=getenv("SWR_GW_DELETE_NOW")!=NULL;
-      if(now || g_gw_npend>=64) glDeleteBuffers(1,&g_sbuf[s][i]); else g_gw_dead_pend[g_gw_npend++]=g_sbuf[s][i];
-      g_sbuf[s][i]=0; } }
+    GLuint id=g_gw[k].buf; int owned=0;
+    for(int s=0;s<3;s++) for(int i=0;i<8;i++) if(g_sbuf[s][i]==id){ g_sbuf[s][i]=0; owned=1; }
+    if(owned){ if(now) glDeleteBuffers(1,&id); else g_gw_dead_pend[g_gw_npend++]=id; } }
   g_ngw=0; }
 
 /* the size of a global buffer from the words after its pointer in c0: NVN packs {pointer, size (32 bit), 0}. native
@@ -2407,7 +2415,7 @@ static void bind_gbufs(int stage, Sh* s){
         if(addr) gmem_read(addr,tmp,size); else memset(tmp,0,size);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER,g_sbuf[slot][i]); glBufferData(GL_SHADER_STORAGE_BUFFER,size,tmp,GL_STREAM_DRAW); } }
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER,slot*8+i,g_sbuf[slot][i]);
-    if(wr && g_ngw<24){ wbase[i]=nw; wsize[i]=size/4; nw+=(size/4+31)/32; g_gw[g_ngw].buf=g_sbuf[slot][i]; g_gw[g_ngw].addr=addr; g_gw[g_ngw].size=size; g_gw[g_ngw].wbase=wbase[i]; g_gw[g_ngw].slot=slot; g_ngw++; } }
+    if(wr && g_ngw<GW_DRAW_MAX){ wbase[i]=nw; wsize[i]=size/4; nw+=(size/4+31)/32; g_gw[g_ngw].buf=g_sbuf[slot][i]; g_gw[g_ngw].addr=addr; g_gw[g_ngw].size=size; g_gw[g_ngw].wbase=wbase[i]; g_gw[g_ngw].slot=slot; g_ngw++; } }
   if(s->si.gbuf_wmask){   /* header + bits (zeroed) for swr_wmark; with 8 buffers there's no binding left: whole ranges go back */
     g_gw_full[slot]= s->si.ngbuf>=8;
     if(!g_gw_full[slot]){
@@ -3340,8 +3348,6 @@ static Sh* mesh_run(GpuChannel* ch, u32* r, u64 code, u32 count, u32* ni){
   glUseProgram(0); g_pipe_on=0; mb_reset(); st_mesh++;
   trace_note("TASK/MESH %u task(s) x %u mesh slots, %u threads, %u lines, %u vertices, %u primitives, task %llx mesh %llx\n",ntask,cap,mth,nl,maxv,maxp,(unsigned long long)taddr,(unsigned long long)maddr);
   *ni=(u32)nmi; return mesh_vs(lc,nl); }
-
-void cs_flush_pending(void);
 
 static u32 gs_vertices_for_topology(u32 topology){
   switch(topology){
@@ -4818,7 +4824,7 @@ void gpu_gl_dump_rts(void){ if(!g_gl) return; Work k; memset(&k,0,sizeof k); k.k
 /* moff: where the dispatch's write bits for this buffer sit in the same staging buffer (0 = none, copy it all) */
 typedef struct { u64 addr; u32 off, size, moff; } CsPend;
 static GLuint g_cs_stage; static u32 g_cs_stage_cap, g_cs_stage_used; static int g_cs_npend;
-static CsPend g_cs_pend[256];
+static CsPend g_cs_pend[CS_BATCH_MAX];
 static const u8* g_cs_stage_map;   /* g_cs_stage's persistent mapping, NULL = read back by a driver call */
 
 /* bug 34: the AMD Windows driver (RX 9070, RX 7800 XT, Adrenalin 26.11.2) crashed at the same spot in both
@@ -4851,7 +4857,7 @@ static int cs_pmap_on(void){
 
 /* the readback is async: at the end of every submit the staging copy gets a fence and we pick it up when it's
    signaled. only a real read of that memory (draw, texture, DMA, another compute) has to wait */
-static struct { GLuint buf; u32 cap, used; GLsync fence; int n; const u8* map; CsPend p[256]; } g_cs_fl;   /* in flight */
+static struct { GLuint buf; u32 cap, used; GLsync fence; int n; const u8* map; CsPend p[CS_BATCH_MAX]; } g_cs_fl;   /* in flight */
 
 static u64 g_cs_lo=~0ull, g_cs_hi;   /* bounds of everything pending/in flight, for a quick reject */
 static u64 g_cs_fl_t0;   /* when the copy in flight was kicked */
@@ -5036,7 +5042,7 @@ static int cs_gpu_src(u64 a, u64 n, GLuint* buf, u32* off){
    bits (wmb at word wbase, 0 = no bits: the whole range goes back) */
 static void cs_stage_push(GLuint src, u32 size, u64 addr, GLuint wmb, u32 wbase){
   u32 mb= wmb? (size/4+31)/32*4 : 0, dsz=(size+15)&~15u;
-  if(g_cs_npend>=256 || g_cs_stage_used+dsz+mb>(32u<<20)) cs_flush_pending();
+  if(g_cs_npend>=CS_BATCH_MAX || g_cs_stage_used+dsz+mb>(32u<<20)) cs_flush_pending();
   u32 need=g_cs_stage_used+dsz+mb;
   if(!g_cs_stage || need>g_cs_stage_cap){ /* growing: read back what's pending first */
     cs_flush_pending(); u32 nc=g_cs_stage_cap? g_cs_stage_cap*2 : (1u<<20); while(nc<dsz+mb) nc*=2;

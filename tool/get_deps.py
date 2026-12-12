@@ -6,7 +6,7 @@
 # pysdl2-dll wheel on PyPI). started by setup.py (windows, after it got python) or setup.py (linux).
 #   get_deps.py           everything that's missing
 #   get_deps.py gcc|sdl   only that
-import hashlib, io, json, os, shutil, sys, tarfile, tempfile, time, urllib.request, zipfile
+import hashlib, io, json, os, shutil, sys, tarfile, tempfile, time, urllib.error, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, 'tool', 'pylib'))   # zstandard for pythons older than 3.14
@@ -66,6 +66,10 @@ SDL3_WIN = ('https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/
 LIB = os.path.join(HERE, 'lib')
 
 
+class DownloadLegallyUnavailable(OSError):
+    """An HTTP 451 from the origin or an intermediary; do not retry this response."""
+
+
 def fetch(url, sha, cache, tries=4):
     if os.path.isfile(cache) and (not sha or hashlib.sha256(open(cache, 'rb').read()).hexdigest() == sha):
         return open(cache, 'rb').read()
@@ -76,9 +80,15 @@ def fetch(url, sha, cache, tries=4):
             if sha and hashlib.sha256(data).hexdigest() != sha:
                 raise IOError('the download is damaged (checksum)')
             os.makedirs(os.path.dirname(cache), exist_ok=True)
-            open(cache, 'wb').write(data)
+            with open(cache, 'wb') as f: f.write(data)
             return data
         except Exception as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code == 451:
+                # Do not echo response-controlled reason/body/redirect URLs into the public issue form.
+                e.close()
+                raise DownloadLegallyUnavailable(
+                    'Download refused: HTTP 451 (Unavailable For Legal Reasons). '
+                    'The server or an intermediary declined this request. Setup will not retry it.') from None
             if t == tries - 1: raise
             print('  %s, trying again...' % e); time.sleep(2 * (t + 1))
 
@@ -269,6 +279,8 @@ def install_gcc(force=False):
         for i, (p, sha) in enumerate(PKGS.items()):
             print('  [%2d/%d] %s' % (i + 1, total, p.split('/')[-1])); sys.stdout.flush()
             relocate(unpack(get(p, sha)), DEST)
+    except DownloadLegallyUnavailable as e:
+        print(e); return 1
     except Exception as e:
         print('\n  the download failed: %s' % e)
         print('  check the internet connection and run it again (what was downloaded is kept)')

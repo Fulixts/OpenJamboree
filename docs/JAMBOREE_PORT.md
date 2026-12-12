@@ -11,7 +11,7 @@ Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.
 | --- | --- |
 | Boot, loading screen | Windows gets to the opening artwork sooner with a populated shader cache (bug 67); brief white transitions are still visible |
 | Recompiled CPU: pairwise float add and word interleaves | FADDP .2S uses the hardware instruction on Apple Silicon and a static helper elsewhere. ZIP1/2 .2S/.4S retain their static templates on every host. The [regression procedure](../REGRESSION.md#static-faddpzip-vector-lanes) distinguishes a measured board-HUD gain from a sustained gameplay floor. |
-| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: a mitigation is present; the crash signature still occurs on v0.4.15 and needs AMD validation; logs can name known queued OpenGL operations from the running build, not the cause). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
+| Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: large draw batches now retain their source buffers until readback just like small ones; the crash signature still occurs on v0.4.15 and needs AMD validation; logs can name known queued OpenGL operations from the running build, not the cause). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55). While checking inputs, setup.log identifies which package the reader is checking (bug 71). |
 | Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link. Graphics-driver crashes preserve a bounded diagnostic summary, not raw queue data. Posting needs the player's own Submit (bug 62). Checked on Windows in background runs and via the print-only CLI on Linux; browser Submit not tested |
@@ -38,7 +38,7 @@ Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.
 | Mode list backdrop | not reproduced: the gray panel seen there is the game's own Offline Data dialog |
 | Reading the user's dump in place | works (`game_dump=`), nothing copied |
 | Building the native runtime | Setup and the Windows playtest updater compile runtime sources in parallel, bounded at eight workers; the installed executable is unchanged on build failure. This is build time only (see the [build notes](../DEVELOPER_GUIDE.md#building-the-native-runtime)). |
-| Windows Easy Setup compiler | both builds use the installed GCC rather than a similarly named driver from PATH (bug 68) |
+| Windows Easy Setup compiler | both builds use the installed GCC rather than a similarly named driver from PATH (bug 68); an HTTP 451 during compiler download stops setup with the status, without retry (bug 69) |
 | Setup after moving or losing game data | on a setup retry, a current build can recover its data or relink a verified local dump without recompiling; not a scan on every Play (bug 66) |
 | Dialog boxes, text bubbles, dice counters | **fixed** (bug 7): they were clipped away. Coin change popups ("-5" when buying at the shop) show too |
 | Characters missing (Mario in character select and on the board) | **fixed** with bug 7: all previews render |
@@ -1139,6 +1139,14 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   this snapshot, even with per-call checking active, does not identify the driver fault by itself.
   Real queued draw and bind records with fake driver callbacks passed without hardware. No AMD retest.
 
+- **2026-12-12, retention on large batches**: the deferred-deletion workaround covered only the
+  first 64 draw sources even though 256 copies fit in a staging batch. The 65th live source was
+  deleted by the caller before any fence. Early deletion is legal OpenGL; the defect was that the
+  workaround promised not to do it by default. The bound now follows the staging capacity, plus up
+  to 23 sources belonging to a draw spanning two batches. The explicit immediate-delete control
+  and the driver's existing timeout handling are unchanged. This does not identify the crash's
+  cause: the reports do not show whether any of their batches exceeded 64 live draw sources.
+
 ### Bug 55: a failed setup's Recomp Launcher report carried `CHANGELOG.txt` instead of a log (fixed)
 
 - **Evidence** (developer hub, 2026-12-08): two "Won't run" reports from a failed setup had a log attached, and both
@@ -1372,6 +1380,18 @@ did not pass its path to either build: the recompiler's automatic search could c
 compiler on PATH first (or TCC). The launcher now passes the installed GCC explicitly for both the runtime
 and game module. Manual compiler selection in the developer CLI and existing ready installations are unchanged.
 The selection failure is reproduced with a conflicting PATH; the original players' setups were not retested.
+
+### Bug 69: Easy Setup retried an HTTP 451 as a connection failure
+
+The Windows compiler download used four attempts on every HTTP error, including 451 (Unavailable For
+Legal Reasons). With an explicit 451, Setup now stops the request and shows the code and standard
+reason. The response body, custom reason, headers and redirect URL are not needed or shown. There is
+no alternate source or change to package verification. Ordinary 403 responses are not labeled as
+country restrictions.
+
+The offline regression runs the launcher's manifest command and both Windows dependency paths (GCC
+and G++) with a simulated 451. This does not show that a particular provider denied the player in
+issue #37: their attached output documents the later runtime link, not a failed HTTP request.
 
 ### macOS CI follow-up: Apple Silicon pairwise-add equivalence
 
@@ -1607,6 +1627,11 @@ Note: the minigames and boards are NROs in `romfs/nro/NX_Release/`. The recompil
 
 ## 7. Playtest log (found, not all fixed yet)
 
+2026-12-12, bug 54: no-driver regression, not a playtest. On main the 65th draw source was deleted
+before any fence. With the fix, 795 synthetic copies (562 draw sources) through the real staging
+code used five fences, preserved every word and released no source early. No AMD GPU, driver or
+game assets were used.
+
 2026-12-11, private-peer adapter: six local selector fixtures passed with simulated routes and
 interfaces, with and without UBSan. No packets were sent or routes changed; this was not a live VPN match.
 
@@ -1713,6 +1738,8 @@ Review images are in `_work/save-library/review-2026-11-26` (local only, not com
 | M19 | Alt-tab freeze (bug 58) | Put another window in front of the fullscreen game for a while, then come back, a few times. If it ever freezes again instead of resuming, leave it open a minute and send `SuperMarioPartyJamboree.log` (look for `mutex ... repaired (frozen owner)`) | pending |
 
 ## 8. Next steps
+For issue #37's separate country-message report, identify the setup stage, package/launcher version and
+exact short error or HTTP status before assigning a cause. No keys, game files, URLs or full log needed.
 Retest cold-scene pacing on the reporting GPUs, the 45% installation with a fresh authorized dump, and the
 AMD title-screen hang with the bug 61 build. A failed character-selection session needs its own log (bugs 63-64).
 Do not attribute a later white transition or a recorded no-frame menu stall to bug 67. Correlate
@@ -1774,7 +1801,10 @@ mutex repairs and whether play resumed (owner check M19).
 24. Bugs 42 and 54: the early driver crash signature has recurred on v0.4.15; this is distinct from the
     RX 6800 XT title hang. A relative wrapper offset needs the **same locally built runtime** to name it;
     the CI build of the same release is not a reliable symbol match. The cause and a fix still need
-    verification on the affected AMD hardware. Also wanted: the RX 6600 player's log (low FPS, wrong
+    verification on the affected AMD hardware. For a normal play session on a new build, record the
+    exact build ID, GPU/driver and whether it reached the title; if it stopped naturally, only the
+    sanitized operation line is needed, not a dump. Do not assume the batch-retention fix cured it.
+    Also wanted: the RX 6600 player's log (low FPS, wrong
     textures, 2026-12-07) and the Linux hybrid laptop's log with the NVIDIA card (stuck on the first loading screen).
 25. Bug 44: the friend's log (and `SWR_ONLINE_UDP=1` on both) from the next party with a drop.
 26. Bug 45: update v0.3.11 to v0.4.0 in the Recomp Launcher and see the setup step run (and whether it asks for the

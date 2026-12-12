@@ -51,7 +51,9 @@ def deps_windows():
     if not os.path.isfile(os.path.join(gcc, 'x86_64-w64-mingw32-gcc.exe')):
         run([sys.executable, '-u', os.path.join(HERE, 'tool', 'get_deps.py'), 'gcc'], 'GCC 16.2 from conda-forge')
     if not os.path.isfile(os.path.join(gcc, 'x86_64-w64-mingw32-g++.exe')):
-        say('> G++ 16.2 from conda-forge'); g.relocate(g.unpack(g.get(*GXX_WIN)), g.DEST)
+        say('> G++ 16.2 from conda-forge')
+        try: g.relocate(g.unpack(g.get(*GXX_WIN)), g.DEST)
+        except g.DownloadLegallyUnavailable as e: raise SystemExit(str(e)) from None
     return os.path.join(gcc, 'x86_64-w64-mingw32-gcc.exe')
 
 
