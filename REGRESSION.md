@@ -388,8 +388,10 @@ After setup, run `python tools/ci/test_static_simd_lanes.py --cc cc` (use the pa
 `x86_64-w64-mingw32-gcc` on Windows, or clang on macOS). This generates C from synthetic
 instructions and compares it with the generic AdvSIMD decoder. Cover both source/destination
 aliases, 64-bit forms' zero upper lanes, IEEE edge values, all four rounding modes, the complete
-CPU state and host FP exception flags. The normal macOS arm64 test also executes representative
-instructions on actual ARM. The dynamic interpreter and the module ABI are unchanged.
+CPU state and host FP exception flags. On ARM64, the incident's subnormal pair plus negative
+zero/infinity are also compared to a native FADDP instruction under all four rounding modes.
+On Apple Silicon only, both execution paths use hardware FADDP .2S; ZIP, other hosts and
+the module ABI are unchanged. A mismatch prints the opcode, input/result bits and flags.
 
 For a performance regression check, rebuild the game, use the same copied save and visited
 shader/texture cache, and compare the same live Mega Wiggler Turn 1 Dice Block HUD plus a real
