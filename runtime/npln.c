@@ -196,6 +196,7 @@ static void nu_note(u64 id, u64 nsa){ mmlk(); NUser* u=nu_get(id,1); if(u && nsa
 static Ticket* tk_find(const char* name){ for(Ticket* t=g_tk;t;t=t->next) if(!strcmp(t->name,name)) return t; return NULL; }
 static Session* ss_find(const char* name){ for(Session* s=g_ss;s;s=s->next) if(!strcmp(s->name,name)) return s; return NULL; }
 static Session* ss_id(int id){ for(Session* s=g_ss;s;s=s->next) if(s->id==id) return s; return NULL; }
+static int ss_plaza_group(const Session* s){ return s && strstr(s->config,"BqP4"); }
 static int ss_has(const Session* s, const char* user){ for(int i=0;i<s->nu;i++) if(!strcmp(s->user[i],user)) return 1; return 0; }
 static void ss_add(Session* s, const Ticket* t){
   for(int i=0;i<t->nu && s->nu<MM_USERS;i++){ if(ss_has(s,t->user[i])) continue;
@@ -218,7 +219,7 @@ static void props_merge(Session* s, const u8* def, size_t dn){
   o=0; while(pb_next(at,an,1,&o,&kv,&kn)){ pb_bytes(&out,1,kv,kn); if(kv_key(kv,kn,key,sizeof key)) LOG("online: room %s takes %s from the search\n",s->name,key); }
   free(s->props); s->props=out.p; s->propn=out.n; }
 
-static void gs_room_docs(const Session* s);   /* Gamesync: the user session documents of a room (below) */
+static void gs_room_docs(const Session* s, int direct_join);   /* Gamesync: the user session documents of a room (below) */
 
 /* settles pending tickets (lock held; called from every stream poll) */
 static void mm_tick(void){
@@ -228,7 +229,7 @@ static void mm_tick(void){
       Session* s=calloc(1,sizeof *s); s->id=g_ssid++; s->born=now; snprintf(s->config,sizeof s->config,"%s",t->config);
       snprintf(s->name,sizeof s->name,"%s/gameSessions/%08x",*t->parent? t->parent : "tenants/current",s->id);
       if(t->propn){ s->props=malloc(t->propn); memcpy(s->props,t->props,t->propn); s->propn=t->propn; }
-      snprintf(s->pw,sizeof s->pw,"%s",t->pw); ss_add(s,t); s->next=g_ss; g_ss=s; t->state=2; t->session=s->id; gs_room_docs(s);
+      snprintf(s->pw,sizeof s->pw,"%s",t->pw); ss_add(s,t); s->next=g_ss; g_ss=s; t->state=2; t->session=s->id; gs_room_docs(s,0);
       LOG("online: matchmaking opened room %s for %s\n",s->name,t->user[0]); continue; }
   }
   /* matchmaking tickets searching with the same config are grouped: at once when they fill a room, or when two or
@@ -249,7 +250,7 @@ static void mm_tick(void){
       snprintf(s->name,sizeof s->name,"%s/gameSessions/%08x",*t->parent? t->parent : "tenants/current",s->id); s->next=g_ss; g_ss=s; }
     if(ng && grp[0]->nu) props_merge(s,grp[0]->defs[0],grp[0]->defn[0]);
     for(int i=0;i<ng;i++){ ss_add(s,grp[i]); grp[i]->state=3; grp[i]->session=s->id; }
-    gs_room_docs(s);
+    gs_room_docs(s,0);
     LOG("online: matchmaking put %d player(s) in room %s (%d/%d)\n",users,s->name,s->nu,mm_size()); } }
 
 /* a JWT-shaped matchmaking id token (unsigned placeholder signature): the SDK may decode it */
@@ -353,7 +354,7 @@ static int gamesession(const char* m, const u8* q, size_t n, PB* out){
   if(!strcmp(m,"CreateGameSessionShortAlias")){ const u8* a; size_t an; char gs[96]="", nm[128];
     /* {parent 1, game_session_short_alias 2 {game_session 2}} -> GameSessionShortAlias {name 1, game_session 2, expire_time 3} */
     if(pb_get(q,n,2,&a,&an,NULL)) pb_getstr(a,an,2,gs,sizeof gs);
-    mmlk(); Session* s=ss_find(gs); int group= s && strstr(s->config,"BqP4"); pm_unlock(&g_mmlk);
+    mmlk(); Session* s=ss_find(gs); int group=ss_plaza_group(s); pm_unlock(&g_mmlk);
     if(!group && !atoi(ini_value("online_short_alias","0"))) return -1;
     alias_name(gs,nm,sizeof nm);
     pb_str(out,1,nm); pb_str(out,2,gs); pb_seconds(out,3,(i64)time(NULL)+3600); LOG("online: short alias %s for %s\n",nm,gs); return 0; }
@@ -412,7 +413,7 @@ static int gamesession(const char* m, const u8* q, size_t n, PB* out){
     else {
       if(!retry) ss_add(s,&t);
       matched_msgs(out,1,s,&t); PB g={0}; session_msg(&g,s); pb_msg(out,2,&g);
-      if(!retry) gs_room_docs(s); /* keep the existing Gamesync state on a pure retry */
+      if(!retry) gs_room_docs(s,1); /* keep the existing Gamesync state on a pure retry */
     }
     pm_unlock(&g_mmlk);
     LOG("online: %s joins group %s -> %s\n",t.nu? t.user[0] : "?",nm,st==5? "no such group" : st==7? "wrong password" : st==9? "full" : "joined");
@@ -539,7 +540,8 @@ static void gd_merge(const char* nm, const u8* f, size_t fn){   /* lock held: f'
   pb_need(&nf,fn); memcpy(nf.p+nf.n,f,fn); nf.n+=fn; gd_put(nm,nf.p? nf.p : (const u8*)"",nf.n); free(nf.p); }
 static void gd_del(const char* nm){
   for(GDoc** pp=&g_gd;*pp;pp=&(*pp)->next) if(!strcmp((*pp)->name,nm)){ GDoc* d=*pp; *pp=d->next; gd_changed(nm); free(d->f); free(d); return; } }
-static void gs_room_docs(const Session* s){
+static void gs_room_docs(const Session* s, int direct_join){
+  int plaza_join=direct_join && ss_plaza_group(s);
   gslk();
   if(s->id!=g_gs_room){ while(g_gd){ GDoc* d=g_gd; g_gd=d->next; free(d->f); free(d); } g_ngv=0; g_gs_room=s->id; }
   for(int i=0;i<s->nu;i++){ char nm[64]; snprintf(nm,sizeof nm,"docs/__us/%02x",i);
@@ -551,9 +553,12 @@ static void gs_room_docs(const Session* s){
   { extern u32 online_host_ip(void); u32 ip=online_host_ip(); char host[32]; snprintf(host,sizeof host,"%u.%u.%u.%u",ip>>24,(ip>>16)&255,(ip>>8)&255,ip&255);
     PB f={0}; kv_str(&f,"gsid",s->name); kv_str(&f,"addr",ini_value("online_relay_addr","")); kv_int(&f,"p",atoi(ini_value("online_relay_port","0")));   /* Pia relay server: none, players connect directly */ kv_str(&f,"mcn",s->config); kv_int(&f,"maxu",mm_size()); kv_arr(&f,"rs");
     gd_put("docs/__gs/f",f.p? f.p : (const u8*)"",f.n); free(f.p);
-    PB m={0}; kv_bool(&m,"cp",s->nu<mm_size()); kv_bool(&m,"ip",1);   /* public: bex lets a joiner stay only when cp and ip are both set (IsSessionEntry); 0 made the plaza PC group guest leave right after Join End */ kv_str(&m,"pw",""); kv_bool(&m,"ebf",1); kv_int(&m,"bfmin",2); kv_int(&m,"bfmax",mm_size());
-    kv_mapraw(&m,"prp",s->props,s->propn);
-    gd_put("docs/__gs/s",m.p? m.p : (const u8*)"",m.n); free(m.p); }
+    /* A direct plaza join only adds a seat. The admitted guest checks the room's cp/ip *after* that; vacancy is
+       already enforced by Query/JoinGameSession. Keep host-written state, including its later party-start flags. */
+    if(!plaza_join || !gd_find("docs/__gs/s")){
+      PB m={0}; kv_bool(&m,"cp",plaza_join || s->nu<mm_size()); kv_bool(&m,"ip",1); kv_str(&m,"pw","");
+      kv_bool(&m,"ebf",1); kv_int(&m,"bfmin",2); kv_int(&m,"bfmax",mm_size()); kv_mapraw(&m,"prp",s->props,s->propn);
+      gd_put("docs/__gs/s",m.p? m.p : (const u8*)"",m.n); free(m.p); } }
   gd_publish(); pm_unlock(&g_gslk);
   LOG("online: gamesync room %s: %d user session document(s)\n",s->name,s->nu); }
 

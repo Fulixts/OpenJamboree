@@ -24,9 +24,11 @@ gcc -std=gnu17 -O1 -ffunction-sections -fdata-sections -Iruntime -Iruntime/opus/
   -Wl,--gc-sections,--wrap=logf_,--wrap=ipc_backtrace -o /tmp/oj-bsd-log && /tmp/oj-bsd-log
 ```
 
-For private-room retries, build and run `cc -std=gnu11 -O1 -Iruntime tools/ci/test_room_rejoin.c -o /tmp/oj-room && /tmp/oj-room`.
-It uses the real local service dispatch with synthetic players and checks the original seat, password,
-capacity and unchanged Gamesync state. It does not test an installed VPN or a full game's P2P traffic.
+For private-room retries and plaza admission, build and run `cc -std=gnu11 -O1 -Iruntime tools/ci/test_room_rejoin.c -o /tmp/oj-room && /tmp/oj-room`.
+It uses the real local service dispatch and synthetic players. It covers a same-seat retry, two
+successive groups with the host role swapped, admission to the last of two or four seats, host settings,
+subscriber updates on join and at party start, passwords, capacity and a separate worldwide matchmaking
+control. It does not test an installed VPN or a full game's P2P traffic.
 
 Run `python tools/ci/test_setup_download.py` for Windows Easy Setup's dependency-download errors.
 The real manifest command, setup and downloader run on invented inputs with a stubbed HTTP response:
