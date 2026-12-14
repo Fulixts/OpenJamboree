@@ -76,7 +76,7 @@ jobs:
             tools/ci/test_lan_bsd_log.c runtime/lan.c runtime/plat.c runtime/ipc.c \
             -Wl,--gc-sections,--wrap=logf_,--wrap=ipc_backtrace -o /tmp/oj-bsd-log
           /tmp/oj-bsd-log
-      - name: Private online room rejoin and capacity
+      - name: Private online room rejoin, plaza admission and capacity
         run: gcc -std=gnu11 -O1 -Iruntime tools/ci/test_room_rejoin.c -o /tmp/test_room_rejoin && /tmp/test_room_rejoin
       - name: LAN adapter follows the private peer route (no packets)
         run: gcc -std=gnu11 -O1 -ffunction-sections -fdata-sections -Iruntime tools/ci/test_lan_route.c runtime/lan.c -Wl,--gc-sections,--wrap=getifaddrs,--wrap=freeifaddrs,--wrap=socket,--wrap=connect,--wrap=getsockname,--wrap=close -o /tmp/oj-route && /tmp/oj-route

@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-14. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -57,7 +57,7 @@ Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.
 | macOS (Apple Silicon) | CI builds the SDL and headless runtimes. The arm64 helper test (494 instructions bit-exact), page test and GL provider test pass. The launcher recognizes the optional shader CLI in the installed arm64 runtime (bug 52). **Not played**: no dump on the dev Mac. `docs/MACOS.md` |
 | Linux (X11) | played through on a real Linux PC with an NVIDIA GPU (RTX 3060, driver 620) inside a Wolf/Docker streaming container: boot, title, menus and an online party over ZeroTier with a Windows host, at 60 FPS, on a local build with bug 37's fix (the black-screen freeze and the lobby). Main only got that fix for Linux on 2026-12-06: v0.3.6 to v0.3.9 had it in the Windows code by mistake. the release package sets the game up again (bug 33: 15 min on 16 threads in WSL2). The Esc menu now builds and runs on Linux too (keyboard, mouse, Back+Start on a pad; Esc no longer quits there), SDL2 comes from the package's `lib/` when the system has none, and `SWR_BACKGROUND=1` shows no window. In the old WSL2 software case it stopped before its first image (bug 34). WSLg on one verified RTX 3060 reached board/minigame at ~11–14 native FPS; an opt-in hardware check is available |
 | Nextendo Network | [Integration research](NEXTENDO.md), not implemented. Existing private LAN/VPN play does not use Nextendo accounts. |
-| Multiplayer between PCs | **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). 2026-12-06: a whole party between the owner (Windows host) and a friend on Linux over ZeroTier; the friend dropped twice and rejoined, and the party went on (bug 44). Not tested with any VPN other than ZeroTier, nor on macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off. 2026-12-08: a friend's game left open idle in the plaza blocked the auto election (bug 56); an undecided peer idle over a minute no longer counts in the vote |
+| Multiplayer between PCs | The last admitted plaza player now retains the host's room-entry state (bug 72, service-level tests only). **First party between two real PCs** (2026-12-04, owner on Windows, friend on Linux in Docker, ZeroTier): matched through Mario Party > Todo o mundo (random search, two CPUs filled the room), then the friend dropped at the turn-order dice roll (bug 38, cause not found; the log was lost). On 2026-12-05, after the Linux thread-stack fix (bug 37), the same kind of party with a Linux friend in a Wolf/Docker container played through. `online_host=auto` now picks the host by itself (bug 38 section). Earlier: online (host's game as the server) plays full parties with two copies on one PC over ZeroTier. Adapter detection now covers Hamachi, Radmin VPN, Tailscale and WireGuard, networks without broadcast and the Linux socket options (bug 27). A friend can join without the host's IP (`online_host=auto`), the friend's game tests that the host answers, the host's game checks the Windows firewall and can fix it (bug 28), and each install is its own online account (bug 29). 2026-12-06: a whole party between the owner (Windows host) and a friend on Linux over ZeroTier; the friend dropped twice and rejoined, and the party went on (bug 44). Not tested with any VPN other than ZeroTier, nor on macOS. Local wireless (ldn) is implemented but has never been seen in use by this game version. Plaza PC groups (2026-12-05, bug 40): the friend sees the host's group, joins and stays in it, and the party starts from the group and plays round 1 (two copies on one PC); a two-PC run is not checked yet. Minijogos dinâmicos needs Joy-Con motion, so leave it off. 2026-12-08: a friend's game left open idle in the plaza blocked the auto election (bug 56); an undecided peer idle over a minute no longer counts in the vote |
 | Owner checks | M1-M10, M12 and M13 pending. The owner confirmed M11 on the updated runtime (section 7) |
 
 Fastest path to a board with a save (keys): + skips the intro, Q+E at the title, A through the plaza, then in the
@@ -480,6 +480,25 @@ New entrants, multi-user requests and password checks keep the normal rules. Ver
 issued identity on the real service over TLS/HTTP2: host and peer discovered each other, joined, disconnected
 their RPC transport and retried using auto or explicit host. A third player could not join the full room.
 This was a controlled two-address loopback test, not a new two-PC ZeroTier, VPN or full gameplay test.
+
+### Bug 72: a successful last-seat plaza join published a closed entry state
+
+- In the plaza the game reads both `cp` and `ip` **after** joining (bug 40). On v0.4.18 two synthetic
+  clients opened two successive groups on the production room service. Both players appeared in
+  the roster; at 2/2 the newly admitted player read `cp=false, ip=true`. At 2/4 the entry flags
+  stayed open, but a mutable backfill setting the host wrote before admission reverted to its default.
+- A direct plaza `JoinGameSession` now updates the roster without regenerating an existing
+  `docs/__gs/s`. If it must seed that state on admission, the join itself is not a reason to mark
+  it closed. Vacancy and password enforcement remain in matchmaking: full groups are not listed,
+  new arrivals cannot overfill them, and an existing member's retry still returns the same seat.
+  The host's party-start write still closes the entry flags and notifies watchers. Automatic worldwide
+  matchmaking follows the previous path, even when its ticket names a BqP4 configuration.
+- Local validation: two client processes over loopback using the production TLS/HTTP2/gRPC handler,
+  two successive groups with and without changing hosts, and a reconnect between groups. Dispatcher
+  regression also covers the fourth of four seats, streamed membership and state changes, and the
+  worldwide control. No GUI, Windows gameplay, second PC or VPN was tested. GitHub #73 reports a
+  stop while connecting, with a receive reset in the excerpt. It does not establish that this bug caused it.
+
 ### Online adapter follow-up: a known peer selected the wrong interface
 
 Subnet or adapter preference could select the wrong local source for a configured peer with a /32

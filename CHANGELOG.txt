@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- Online plaza groups: taking the last seat no longer makes the room service mark the admitted
+  player's entry as closed, or overwrite the host's room settings. Full rooms stay full (bug 72).
 - Online: the game log no longer fills with empty nonblocking UDP receive polls. Successful reads,
   real receive timeouts and other socket errors remain visible (bug 70).
 - Setup and developer rebuilds can compile the native runtime in parallel, up to eight sources at once.
