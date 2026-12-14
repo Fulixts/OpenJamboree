@@ -12,6 +12,6 @@ void glq_swap(void);                        /* queued swap, never more than one 
 int glq_worker_current(void);               /* worker context current + bypass the queue on this thread */
 u64  glq_thread_cpu_ns(void);   /* CPU time used by the GL thread so far */
 void glq_sync_report(char* out, size_t cap, u32 frames);   /* worst blocking GL calls since the last report */
-void glq_stall_report(char* out, size_t cap);   /* GL thread state for the stall dump */
+int glq_stall_report(char* out, size_t cap);   /* snapshot: returns 1 only inside the automatic post-call glFinish check */
 void glq_wd_mark(u32 id); int glq_wd_probe(void); int glq_wd_done(u32 id);   /* GPU watchdog fences */
 #endif

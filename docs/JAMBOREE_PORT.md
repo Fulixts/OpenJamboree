@@ -5,7 +5,7 @@ The runtime source in `runtime/` is patched here; every change is in git (`git l
 
 ## 1. Status
 
-Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.md`).
+Last updated 2026-12-14. Keep this table current with every change (see `AGENTS.md`).
 
 | Area | State |
 | --- | --- |
@@ -14,7 +14,7 @@ Last updated 2026-12-12. Keep this table current with every change (see `AGENTS.
 | Graphics cards | tested on NVIDIA. AMD: upstream 1.0.5's crash fixes taken (bug 42), but recent AMD cards still crash inside the driver about 3 s in (bug 54: large draw batches now retain their source buffers until readback just like small ones; the crash signature still occurs on v0.4.15 and needs AMD validation; logs can name known queued OpenGL operations from the running build, not the cause). First AMD player report (RX 6600, 2026-12-07): runs, with low FPS and some textures wrong; no log yet. AMD on Windows now uses driver exclusive mode like Intel (bug 61: an RX 6800 XT hung at the title). Laptops with two GPUs ask the driver for the dedicated one (bug 59) |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape from the Esc menu (Graphics), applied live, HUD kept at its shape (bug 47), on Windows and Linux. OpenGL only: with renderer=vulkan or eden the picture stays 16:9 (bug 50). Not yet played by the owner |
 | Setup from the Recomp Launcher | an unpacking failure now says why (keys, disk full, damaged .nsp, permission) instead of `exit 3762504530` (bug 48). The Windows zip has no exe of its own: `README.txt` opens with how to start it, and packaging fails without the files the launcher runs (bug 53). The setup step writes `games/setup.log`, so a failed setup's report carries a log (bug 55). While checking inputs, setup.log identifies which package the reader is checking (bug 71). |
-| Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link. Graphics-driver reports include the known queued operation when available, not raw queue data. Posting needs the player's own Submit (bug 62). Checked on Windows in background runs and via the print-only CLI on Linux; browser Submit not tested. Normal empty nonblocking UDP receives no longer crowd the log (bug 70). |
+| Problem reports | a fatal error or crash asks to open a prefilled GitHub issue (log excerpt scrubbed of user name, home folder and nickname), a failed setup prints the link. Graphics-driver reports include a known queued operation and can identify its automatic post-call check if sampled there; no raw queue data. Posting needs the player's own Submit (bug 62). Checked on Windows in background runs and via the print-only CLI on Linux; browser Submit not tested. Normal empty nonblocking UDP receives no longer crowd the log (bug 70). |
 | On-screen text | some sentences drawn with letters missing now and then (bug 43, open) |
 | White screen freeze after the loading screen | **fixed** (bug 1) |
 | Freeze after alt-tabbing from fullscreen | **recovery added** (bug 58), owner check M19: after 6 s with no image and no GPU submits, the mutex heal also hands over mutexes whose owner is blocked in a wait, breaking the stuck nn::async worker cycle from the 2026-12-08 logs |
@@ -1115,8 +1115,8 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   the first readback at 3.09 s comes from there, the log counts no compute dispatch), and the copies into the
   staging buffer.
 - **Added** (`glq.c`, `main.c`): when the game crashes inside a graphics driver, it leaves `<game>.gl_check` next to
-  the exe. The next start removes it and, for its first 40 s, ends every queued OpenGL call with `glFinish`, so a
-  driver crash happens in the call that caused it; the crash report then says the "call at" is that call.
+  the exe. The next start removes it and, for its first 40 s, follows each queued OpenGL call with `glFinish`.
+  The report records the queue callback, not necessarily the instruction or cause of a driver failure.
   `tools/glq_call_name.py <runtime exe> <offset>` turns the offset into the GL function name. `SWR_GL_CHECK=<seconds>`
   forces it. The player only has to start the game a second time and send that log.
 - **Suspect 1 changed** (`gpu_gl.c`, `gbuf_writeback`): the buffers a draw wrote are no longer deleted right after
@@ -1146,6 +1146,18 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   to 23 sources belonging to a draw spanning two batches. The explicit immediate-delete control
   and the driver's existing timeout handling are unchanged. This does not identify the crash's
   cause: the reports do not show whether any of their batches exceeded 64 live draw sources.
+
+- **2026-12-14, check phase (diagnostics only).** The Windows CI runtime on tag v0.4.18 and the
+  independent Windows build of PR #69 have byte-identical text sections. In those executables
+  `runtime+b9290` is the indexed instanced draw replay callback, not a compute-readback wrapper.
+  The same number appears in #68/#71/#72/#74/#76, but a game is built locally: no matching
+  player executable or original named queue line is supplied there, and identical offsets alone
+  cannot attribute a call to any of those users. In the unmodified diagnostic, a fake driver
+  sampled during the draw and during its automatic post-call `glFinish` produced identical
+  queue lines. The record now stays named as before, with a separate fixed phase only when the
+  worker was sampled in the automatic check. A fake-driver replay through the real crash
+  formatter and print-only issue helper distinguished these two phases without copying the
+  producer's unrelated wait. No GL order or driver setting changed. No Radeon test or crash fix.
 
 ### Bug 55: a failed setup's Recomp Launcher report carried `CHANGELOG.txt` instead of a log (fixed)
 

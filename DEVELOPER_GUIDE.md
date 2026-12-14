@@ -68,6 +68,10 @@ snapshot has no known label, leave it unknown and retain the existing offset (bu
 The standalone issue helper uses an exact copy of the two replay-name tables. When changing either
 table, update `QUEUE_OPERATIONS` in `launcher/report_issue.py` and run that script's `--selftest`
 in a source checkout. The helper never puts the adjacent GPU-thread wait into the operation field.
+An optional `OpenGL worker phase: post-call glFinish check` on the next line means the record had
+already returned and the worker was sampled in its automatic check. An explicit game glFinish,
+the check merely being enabled, or an older log without the marker cannot establish that phase.
+The phase is a snapshot of the worker, not the faulting thread's instruction or the cause.
 
 ## 2. Building
 

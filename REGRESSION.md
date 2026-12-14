@@ -42,7 +42,9 @@ SPIRV-Cross archive with the selected compiler and launches the tiny smoke execu
 For bug 54, on Linux run
 `gcc -O2 -ffunction-sections -fdata-sections -Iruntime -Iruntime/khronos tools/ci/test_glq_diagnostics.c runtime/glq_gen.c -Wl,--gc-sections -o /tmp/test_glq_diagnostics && /tmp/test_glq_diagnostics`.
 Real queue producers and benign fake GL callbacks check that the snapshot names the queued draw/bind rather than
-a different GPU wait; unknown/idle operations are not attributed. This is not an AMD driver or gameplay test.
+a different GPU wait; unknown/idle operations are not attributed. With the per-call check enabled
+the draw returns before the fake automatic finish observes its phase; explicit, disabled and expired
+checks must not produce a false phase. This is not an AMD driver or gameplay test.
 
 Run `python tools/ci/test_prepare_dump.py` for install recovery (bug 66). A still-matching executable/code
 library must not be rebuilt just to recover data. Extraction, validation and relinking failures must not
@@ -152,7 +154,8 @@ crash must preserve this run's driver and queue diagnostics in the printed issue
 command and private-name data, and fit the 7,000-character URL limit. An ordinary setup failure keeps its
 scrubbed tail. Known manual and generated replay labels pass through the print-only CLI; absent, unknown,
 malformed, clipped and wait-only fields must not add a name. In a source checkout the same selftest
-compares the exact allowlist with both C replay tables. It does not open a browser or submit a report.
+compares the exact allowlist with both C replay tables. A fixed phase line may follow its own queue
+record; orphaned, stale, malformed or unrelated text must not supply it. No browser or submission.
 
 ### Level 1m: macOS arm64 (no game data)
 

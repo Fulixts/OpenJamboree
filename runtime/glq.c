@@ -29,8 +29,8 @@ static volatile u32 g_lock;
 static volatile u64 g_swaps_sent, g_swaps_done;
 
 static void q_wrap_ex(void* p){ (void)p; }
-/* main.c (defined there: macOS builds have no glq.c): until this time each queued call ends with glFinish, so a driver crash happens in the call that caused it and
-   the crash report's "call at runtime+X" names it (bug 54). 0 = off */
+/* main.c (defined there: macOS builds have no glq.c): until this time an automatic glFinish follows
+   each queued call. Its observation helps localize work, not identify a driver's cause (bug 54). 0 = off */
 extern u64 g_gl_check_until; extern void (APIENTRY *r_glFinish)(void);
 
 static void q_lock(void){ while(__atomic_exchange_n(&g_lock,1,__ATOMIC_ACQUIRE)){ while(__atomic_load_n(&g_lock,__ATOMIC_RELAXED)) ; } }
@@ -388,13 +388,26 @@ void* glq_proc(const char* n){
    turns: the GL thread holds the lock while it runs a batch, the compile thread while it compiles */
 static PMutex g_drv; static volatile int g_drv_on;
 static volatile int g_drv_who;   /* 1 while the GL thread is inside the driver, for the stall report */
-static volatile u64 g_batch_t0; static void (* volatile g_cur_ex)(void*);
+static volatile u64 g_batch_t0; static void (*g_cur_ex)(void*);
+/* Non-NULL only around the diagnostic glFinish. One sampled pointer says both which
+   record just returned and why the GL worker is in the driver, even for another thread. */
+static void (*g_postcheck_ex)(void*);
 void glq_excl(void){ if(g_drv_on) return; pm_init(&g_drv); __atomic_store_n(&g_drv_on,1,__ATOMIC_RELEASE); }
 int glq_drv_lock(void){ if(!__atomic_load_n(&g_drv_on,__ATOMIC_ACQUIRE)) return 0; pm_lock(&g_drv); return 1; }
 void glq_drv_unlock(void){ pm_unlock(&g_drv); }
 
 /* ---------- GL thread */
 static int g_start_ok;
+
+static inline void q_replay_one(QHdr* hd){
+  __atomic_store_n(&g_cur_ex,hd->ex,__ATOMIC_RELAXED);
+  hd->ex(hd->data);
+  if(g_gl_check_until && plat_ns()<g_gl_check_until){
+    __atomic_store_n(&g_postcheck_ex,hd->ex,__ATOMIC_RELEASE);
+    r_glFinish();
+    __atomic_store_n(&g_postcheck_ex,NULL,__ATOMIC_RELEASE);
+  }
+}
 
 static void gl_thread(void* arg){ (void)arg;
   { extern void plat_thread_high_priority(void); plat_thread_high_priority(); }
@@ -418,15 +431,15 @@ static void gl_thread(void* arg){ (void)arg;
       pm_lock(&g_qm); __atomic_store_n(&g_sleeping,1,__ATOMIC_RELEASE);
       if(__atomic_load_n(&g_qh,__ATOMIC_ACQUIRE)==t) pc_wait(&g_qc,&g_qm, g_vf_list? 500000 : 2000000);
       __atomic_store_n(&g_sleeping,0,__ATOMIC_RELEASE); pm_unlock(&g_qm); continue; }
-    int lk=glq_drv_lock(); g_drv_who=1; g_cur_ex=NULL; g_batch_t0=plat_ns();
+    int lk=glq_drv_lock(); g_drv_who=1; __atomic_store_n(&g_cur_ex,NULL,__ATOMIC_RELAXED); g_batch_t0=plat_ns();
     while(t!=h){
       QHdr* hd=(QHdr*)(g_q+t%Q_CAP); u32 sz=hd->size;
-      g_cur_ex=hd->ex; hd->ex(hd->data); if(g_gl_check_until && plat_ns()<g_gl_check_until) r_glFinish();
+      q_replay_one(hd);
       if(hd->big) free(hd->data);
       t+=sz; __atomic_store_n(&g_qt,t,__ATOMIC_RELEASE);
       if(((++n)&255)==0){ /* a fence poll is not the preceding queued operation */
-        if(g_vf_list){ g_cur_ex=NULL; q_poll_fences(); }
-        if(g_wd_probe){ g_cur_ex=NULL; q_wd_poll(); } } }
+        if(g_vf_list){ __atomic_store_n(&g_cur_ex,NULL,__ATOMIC_RELAXED); q_poll_fences(); }
+        if(g_wd_probe){ __atomic_store_n(&g_cur_ex,NULL,__ATOMIC_RELAXED); q_wd_poll(); } } }
     g_batch_t0=0; g_drv_who=0; if(lk) glq_drv_unlock();
   } }
 
@@ -443,12 +456,15 @@ static const char* glq_replay_name(void (*ex)(void*)){
 }
 
 /* one line for the stall dump: is the GL thread stuck inside the driver, idle, or waiting for the driver lock */
-void glq_stall_report(char* out, size_t cap){
-  if(!cap) return;
-  out[0]=0; if(!g_active){ snprintf(out,cap,"off"); return; }
+int glq_stall_report(char* out, size_t cap){
+  if(!cap) return 0;
+  out[0]=0; if(!g_active){ snprintf(out,cap,"off"); return 0; }
+  int in_postcheck=0;
   u64 h=__atomic_load_n(&g_qh,__ATOMIC_ACQUIRE), t=__atomic_load_n(&g_qt,__ATOMIC_ACQUIRE), b0=g_batch_t0;
   snprintf(out,cap,"%.1f KB queued, ",(h-t)/1024.0); size_t o=strlen(out);
-  if(b0){ char m[64]; u64 off=0; void (*ex)(void*)=g_cur_ex;
+  if(b0){ char m[64]; u64 off=0;
+    void (*ex)(void*)=__atomic_load_n(&g_postcheck_ex,__ATOMIC_ACQUIRE);
+    if(ex) in_postcheck=1; else ex=__atomic_load_n(&g_cur_ex,__ATOMIC_RELAXED);
     snprintf(out+o,cap-o,"in a batch for %.0f ms",(plat_ns()-b0)/1e6);
     if(ex){ const char* name=glq_replay_name(ex); o=strlen(out);
       if(!plat_addr_module((u64)(uintptr_t)ex,m,sizeof m,&off)) snprintf(m,sizeof m,"?");
@@ -456,7 +472,8 @@ void glq_stall_report(char* out, size_t cap){
   else if(h!=t) snprintf(out+o,cap-o,"waiting for the driver lock");
   else snprintf(out+o,cap-o,"idle%s",g_vf_list? ", polling fences" : "");
   u64 w0=g_wait_t0; const char* wn=g_wait_name; size_t l=strlen(out);
-  if(w0 && l<cap) snprintf(out+l,cap-l,", the GPU thread waits on it for %.0f ms (%s)",(plat_ns()-w0)/1e6,wn? wn : "sync call"); }
+  if(w0 && l<cap) snprintf(out+l,cap-l,", the GPU thread waits on it for %.0f ms (%s)",(plat_ns()-w0)/1e6,wn? wn : "sync call");
+  return in_postcheck; }
 
 int glq_start(void){
   if(getenv("SWR_NO_GLQ") || !backend_glq_ok()) return 0;

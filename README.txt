@@ -201,7 +201,9 @@ notice) that the recompiler and every recompiled game show when they start.
   error?". Yes opens your browser on a prefilled report (your user name, home
   folder and online nickname removed) and the log's folder: drag the .log into
   the report and press Submit. Nothing is sent before you press Submit, and you
-  need a GitHub account. A failed setup ends with the same link instead
+  need a GitHub account. Graphics reports can distinguish the automatic check after
+  a queued call; this does not identify what caused a driver crash.
+  A failed setup ends with the same link instead
   (games\setup.log).
 
 --------------------------------------------------------------------------------

@@ -78,9 +78,9 @@ glUseProgram glUseProgramStages glVertexAttrib4f glVertexAttribDivisor glVertexA
 glVertexAttribPointer glViewport glViewportIndexedf
 """.split())
 # glq_stall_report's complete batch record. The optional wait is recognized, never copied.
-NAMED_BATCH = re.compile(
+QUEUE_BATCH = re.compile(
     r'OpenGL thread: [0-9]+\.[0-9] KB queued, in a batch for [0-9]+ ms '
-    r'\(call at runtime\+[0-9a-f]{1,8}\), queued operation: (gl[A-Za-z0-9]+)'
+    r'\(call at runtime\+[0-9a-f]{1,8}\)(?:, queued operation: (gl[A-Za-z0-9]+))?'
     r'(?:, the GPU thread waits on it for [0-9]+ ms \((?:gl[A-Za-z0-9]+|sync call)\))?')
 STAMP = re.compile(r'^\[[ \d.]+\]\s*')
 
@@ -110,6 +110,7 @@ def graphics_crash(lines):
                     if fields.get('module') == dll: where += ' +' + fields['offset']
                     rows.append('Driver: ' + where)
                 if 'queue' in fields: rows.append('OpenGL queue: ' + fields['queue'])
+                if fields.get('postcheck'): rows.append('OpenGL worker phase: post-call glFinish check (context only)')
                 if 'checked' in fields: rows.append('Per-call check: active at crash')
                 result = slice(boot, n if header_end is None else header_end), dll, rows or ['No recognized crash details.']
             active = None
@@ -120,12 +121,19 @@ def graphics_crash(lines):
             if m:
                 state = m[1]
                 call = re.search(r'\(call at runtime\+([0-9a-f]{1,8})\)', msg, re.ASCII)
+                batch = QUEUE_BATCH.fullmatch(msg) if len(line) < MAX_LINE else None
                 if state == 'in a batch' and call:
                     state += ' (runtime+' + call[1] + ')'
-                    op = NAMED_BATCH.fullmatch(msg) if len(line) < MAX_LINE else None
-                    if op and op[1] in QUEUE_OPERATIONS:
-                        state += '; queued operation: ' + op[1] + ' (context only)'
+                    if batch and batch[1] in QUEUE_OPERATIONS:
+                        state += '; queued operation: ' + batch[1] + ' (context only)'
                 active['queue'] = state
+                active['postcheck'] = False
+                # Keep the existing queue line unchanged, including for older report helpers. Only the
+                # immediately following fixed marker can describe this snapshot; never copy a log suffix.
+                active['phase_line'] = n + 1 if batch and (not batch[1] or batch[1] in QUEUE_OPERATIONS) else -1
+            if (len(line) < MAX_LINE and msg == 'OpenGL worker phase: post-call glFinish check'
+                    and active.get('phase_line') == n):
+                active['postcheck'] = True
             if msg.startswith('each OpenGL call was being checked:'):
                 active['checked'] = True
     return result
@@ -246,6 +254,23 @@ def graphics_selftest():
                        field + 'glBindBuffer, private-suffix', field + 'glBindBuffer' + wait + ' private-value'):
             body = queue_body(prefix + suffix)
             assert 'OpenGL queue: in a batch (runtime+aa)' in body and 'queued operation:' not in body
+        # A separate fixed line after the same canonical queue record keeps older helpers compatible.
+        marker = '[   1.01]   OpenGL worker phase: post-call glFinish check'
+        def with_mark(state, *phase_lines, prior=(), insert=1):
+            recent = sample('phase test', 'cc', -2, state)
+            qi = next(i for i, l in enumerate(recent) if 'OpenGL thread: ' in l)
+            recent[qi+insert:qi+insert] = phase_lines
+            return urllib.parse.parse_qs(urllib.parse.urlsplit(printed_url(list(prior)+recent)).query)['body'][0]
+        for state in (prefix, prefix+field+draw+wait):
+            marked = with_mark(state,marker)
+            assert 'OpenGL worker phase: post-call glFinish check (context only)' in marked
+            assert 'glGetError' not in marked and ('queued operation: '+draw in marked)==(draw in state)
+        for bad in (with_mark(prefix,marker+' and private-suffix'), with_mark(prefix,marker,insert=2),
+                    with_mark(prefix,marker,insert=0), with_mark('idle',marker),
+                    with_mark(prefix,marker+' '*MAX_LINE+'private-suffix'),
+                    with_mark(prefix+field+'glSecret',marker),with_mark(prefix+field+draw),
+                    with_mark(prefix,marker,'[ 1.01] OpenGL thread: idle')):
+            assert 'OpenGL worker phase:' not in bad
         previous = sample('old card', 'bb', 1, prefix + field + draw)
         for state in ('idle' + field + draw, 'waiting for the driver lock' + field + draw,
                       'in a batch without a call' + field + draw,
