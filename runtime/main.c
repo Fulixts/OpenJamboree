@@ -273,7 +273,9 @@ void crash_report(void* host_pc, void* fault, int sig){
   char mod[64]=""; u64 moff=0;
   if(plat_addr_module((u64)(size_t)host_pc,mod,sizeof mod,&moff))
     logf_(0,"  in %s +%llx, %s\n",mod,(unsigned long long)moff,t? "on a game thread" : "on a runtime thread (GPU, audio or window)");
-  { extern void glq_stall_report(char*,size_t); char g[256]; glq_stall_report(g,sizeof g); logf_(0,"  OpenGL thread: %s\n",g); }
+  { extern int glq_stall_report(char*,size_t); char g[256]; int finishing=glq_stall_report(g,sizeof g);
+    /* Single existing log write: keep the lines adjacent even if another worker logs. */
+    logf_(0,"  OpenGL thread: %s\n%s",g,finishing? "  OpenGL worker phase: post-call glFinish check\n" : ""); }
   { extern u64 g_gl_check_until; if(g_gl_check_until && plat_ns()<g_gl_check_until)
       logf_(0,"  each OpenGL call was being checked: the queued operation is context, not proof of a driver fault in that call (offsets require this exact executable)\n"); }
   { extern void gl_driver_messages(char*,size_t); char g[400]; gl_driver_messages(g,sizeof g); logf_(0,"  video driver messages: %s\n",g); }

@@ -58,7 +58,7 @@ Built on **SwitchRecomp by MZ Labs** (AGPL v3), with fixes for this game. See [`
 | Local multiplayer | one controller per player on Windows and Linux (from upstream 1.0.6), one Joy-Con each in motion minigames; not yet checked with real controllers |
 | Widescreen | 16:10, 21:9, 32:9 or the window's shape in the Esc menu's Graphics tab, HUD kept at its shape (OpenGL); not yet played |
 | Button prompts | Follow the active Xbox or Nintendo Switch Pro Controller on Windows OpenGL, including the board turn menu and balloon destination selector |
-| Problem reports | a crash or fatal error asks "Open a GitHub issue with this error?" and a failed setup prints the link: a prefilled issue (your user name, home folder and nickname removed) that only your own Submit sends. Checked on Windows; the Linux question (zenity/kdialog) not run yet |
+| Problem reports | a crash or fatal error asks "Open a GitHub issue with this error?" and a failed setup prints the link: a prefilled issue (your user name, home folder and nickname removed) that only your own Submit sends. A graphics-driver report can show a known queued operation and whether the worker was in the automatic check after it, not arguments or a diagnosis. Checked on Windows; the Linux question (zenity/kdialog) not run yet |
 | macOS (Apple Silicon) | builds, component tests pass; not played with the game (no dump on the dev Mac) |
 | Known issues | first entry to some boards stalls for a few seconds; occasional small lag spikes; full parties and board events still to test (see the playtest log in the port notes) |
 
@@ -154,8 +154,21 @@ from the PC that had them.
 ## Reporting a problem
 
 Something wrong with the Recomp Launcher (Easy Setup, update, launch) or the game? Open an issue with the
-**Recomp Launcher problem** form: https://github.com/Fulixts/OpenJamboree/issues/new/choose. Never attach
+**[Recomp Launcher problem form](https://github.com/Fulixts/OpenJamboree/issues/new/choose)**. Never attach
 `prod.keys`, `.nsp` or game files.
+
+**Windows graphics crashes:** A report forwarded from Recomp Launcher may show only the end of the log.
+If there is already an OpenJamboree issue for that session, add missing details there instead of filing a duplicate.
+If the game's own report preview for that failed session is still available, use it to check the fields below.
+Otherwise, read that session's existing `SuperMarioPartyJamboree.log` locally, if you still have it. Share only:
+
+- The graphics driver version, if listed on the `OpenGL:` line (not just the OpenGL API version).
+- The driver DLL name and its `+offset`: the `Driver:` field under **Graphics crash details**, or the name and
+  relative offset on the `in …dll +…` line for that graphics-driver crash. Do not copy memory addresses.
+- The `OpenGL worker phase:` value only if it was recorded. Older builds may not have this field.
+
+Leave missing fields unknown; an access violation alone does not identify a driver fault. Do not rerun the game
+or attach the full log or a crash dump for this report, even if the launcher offers to do so.
 
 ## Never commit or share
 

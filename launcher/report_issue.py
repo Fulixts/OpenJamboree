@@ -11,6 +11,7 @@ import argparse, getpass, glob, os, re, subprocess, sys, urllib.parse, webbrowse
 
 NEW_ISSUE = 'https://github.com/Fulixts/OpenJamboree/issues/new'
 MAX_URL = 7000      # GitHub refuses much longer links (about 8 KB)
+MAX_LINE = 300      # diagnostic lines clipped to this size cannot establish an exact operation label
 TAIL = 60           # log lines before the error
 HEADER = re.compile(r'^(\[[ \d.]+\] )?(SwitchRecomp - |build: |system: |OpenGL: |code: |OpenJamboree setup |disk: )')
 NOISE = re.compile(r'^(\[[ \d.]+\] )?(hle: |module )')   # boot listings that say nothing about an error
@@ -45,6 +46,42 @@ DRIVER_ERROR = 'The game crashed inside the graphics driver'
 # Recognized graphics modules only. Other DLL or executable names can be personal file names.
 DRIVER_DLL = (r'(?:atio6axx|atioglxx|amdvlk(?:32|64)|nvoglv(?:32|64)|nvoglnt|'
               r'ig(?:9|11|12)icd(?:32|64)|ig(?:xelp|lhx)icd(?:32|64)|opengl32)\.dll')
+# Static replay names only, not the whole GL API or the separate GPU-thread wait. The launcher
+# can run without runtime sources; the checkout selftest checks this copy against both C tables.
+QUEUE_OPERATIONS = frozenset("""
+glActiveTexture glAttachShader glBeginQuery glBindBuffer glBindBufferBase glBindBufferRange
+glBindFramebuffer glBindImageTexture glBindProgramPipeline glBindSampler glBindSamplers
+glBindTexture glBindTextures glBindVertexArray glBlendColor glBlendEquationSeparatei
+glBlendFuncSeparatei glBlitFramebuffer glBufferData glBufferStorage glBufferSubData
+glCheckFramebufferStatus glClear glClearBufferfi glClearBufferfv glClearBufferiv glClearBufferuiv
+glClearColor glClearDepth glClearStencil glClearTexImage glClipControl glColorMask glColorMaski
+glCompileShader glCompressedTexSubImage2D glCompressedTexSubImage3D glCopyBufferSubData
+glCopyImageSubData glCreateProgram glCreateShader glCullFace glDebugMessageCallback
+glDeleteBuffers glDeleteFramebuffers glDeleteProgram glDeleteShader glDeleteTextures glDepthFunc
+glDepthMask glDepthRangeIndexed glDisable glDisableVertexAttribArray glDisablei glDispatchCompute
+glDrawArrays glDrawArraysInstancedBaseInstance glDrawBuffer glDrawBuffers
+glDrawElementsInstancedBaseVertexBaseInstance glEnable glEnableVertexAttribArray glEnablei
+glEndQuery glFinish glFlush glFramebufferTexture glFramebufferTexture2D glFramebufferTextureLayer
+glFrontFace glGenProgramPipelines glGenQueries glGenerateMipmap glGetBufferSubData glGetError
+glGetProgramBinary glGetProgramInfoLog glGetProgramResourceIndex glGetProgramiv
+glGetQueryObjectui64v glGetShaderInfoLog glGetShaderiv glGetString glGetStringi glGetTexImage
+glGetUniformBlockIndex glGetUniformLocation glGetnTexImage glLineWidth glLinkProgram glLogicOp
+glMapBufferRange glMaxShaderCompilerThreadsARB glMaxShaderCompilerThreadsKHR glMemoryBarrier
+glPixelStorei glPointSize glPolygonMode glPolygonOffset glPrimitiveRestartIndex glProgramBinary
+glProgramParameteri glProgramUniform4fv glProvokingVertex glReadBuffer glReadPixels
+glSampleCoverage glSamplerParameterf glSamplerParameterfv glSamplerParameteri glScissor
+glScissorIndexed glShaderSource glShaderStorageBlockBinding glStencilFuncSeparate
+glStencilMaskSeparate glStencilOpSeparate glTexImage2D glTexParameterf glTexParameteri
+glTexParameteriv glTexStorage2D glTexStorage3D glTexSubImage2D glTexSubImage3D glTextureView
+glUniform1f glUniform1i glUniform1iv glUniform4fv glUniform4iv glUniformBlockBinding glUnmapBuffer
+glUseProgram glUseProgramStages glVertexAttrib4f glVertexAttribDivisor glVertexAttribIPointer
+glVertexAttribPointer glViewport glViewportIndexedf
+""".split())
+# glq_stall_report's complete batch record. The optional wait is recognized, never copied.
+QUEUE_BATCH = re.compile(
+    r'OpenGL thread: [0-9]+\.[0-9] KB queued, in a batch for [0-9]+ ms '
+    r'\(call at runtime\+[0-9a-f]{1,8}\)(?:, queued operation: (gl[A-Za-z0-9]+))?'
+    r'(?:, the GPU thread waits on it for [0-9]+ ms \((?:gl[A-Za-z0-9]+|sync call)\))?')
 STAMP = re.compile(r'^\[[ \d.]+\]\s*')
 
 
@@ -73,6 +110,7 @@ def graphics_crash(lines):
                     if fields.get('module') == dll: where += ' +' + fields['offset']
                     rows.append('Driver: ' + where)
                 if 'queue' in fields: rows.append('OpenGL queue: ' + fields['queue'])
+                if fields.get('postcheck'): rows.append('OpenGL worker phase: post-call glFinish check (context only)')
                 if 'checked' in fields: rows.append('Per-call check: active at crash')
                 result = slice(boot, n if header_end is None else header_end), dll, rows or ['No recognized crash details.']
             active = None
@@ -83,8 +121,19 @@ def graphics_crash(lines):
             if m:
                 state = m[1]
                 call = re.search(r'\(call at runtime\+([0-9a-f]{1,8})\)', msg, re.ASCII)
-                if state == 'in a batch' and call: state += ' (runtime+' + call[1] + ')'
+                batch = QUEUE_BATCH.fullmatch(msg) if len(line) < MAX_LINE else None
+                if state == 'in a batch' and call:
+                    state += ' (runtime+' + call[1] + ')'
+                    if batch and batch[1] in QUEUE_OPERATIONS:
+                        state += '; queued operation: ' + batch[1] + ' (context only)'
                 active['queue'] = state
+                active['postcheck'] = False
+                # Keep the existing queue line unchanged, including for older report helpers. Only the
+                # immediately following fixed marker can describe this snapshot; never copy a log suffix.
+                active['phase_line'] = n + 1 if batch and (not batch[1] or batch[1] in QUEUE_OPERATIONS) else -1
+            if (len(line) < MAX_LINE and msg == 'OpenGL worker phase: post-call glFinish check'
+                    and active.get('phase_line') == n):
+                active['postcheck'] = True
             if msg.startswith('each OpenGL call was being checked:'):
                 active['checked'] = True
     return result
@@ -93,27 +142,29 @@ def graphics_crash(lines):
 def build_url(log_text, title, log_name, user=None, nick=''):
     """the new-issue link, at most MAX_URL characters: the oldest tail lines go first when it is too long"""
     # scrubbed whole before the 300-character cut, so a cut can't leave half a nickname or key the scrub misses
-    lines = [scrub(l.rstrip(), user, nick)[:300] for l in log_text.splitlines() if l.strip()]
+    lines = [scrub(l.rstrip(), user, nick)[:MAX_LINE] for l in log_text.splitlines() if l.strip()]
     crash = graphics_crash(lines)
     details = None
     if crash:
         header_slice, dll, details = crash
         lines = lines[header_slice]  # never take headers out of a free-form crash dump
-        # The production name is known. A renamed diagnostic file can contain a person's name.
-        if log_name not in ('SuperMarioPartyJamboree.log', 'setup.log'): log_name = 'game log'
         # Do not reintroduce paths, registers, thread names or command buffers via the tail or fatal message.
         if title.startswith(('Error: ' + DRIVER_ERROR, DRIVER_ERROR)):
             title = 'Error: ' + DRIVER_ERROR + ((' (' + dll + ').') if dll else '.')
     header = [l for l in lines[:400] if HEADER.match(l)][:8]
     tail = [] if crash else [l for l in lines if not HEADER.match(l) and not NOISE.match(l)][-TAIL:]
     title = scrub(title, user, nick).strip()[:120] or 'Problem report'
+    if crash:
+        attachment = ('Do not attach a full log or dump or rerun the game for this report. '
+                      'If an issue already exists for this session, add only recorded driver details there.')
+    else:
+        attachment = 'Please also drag the full `%s` into this box (its folder opened next to this page).' % log_name
     while True:
         body = ('**What were you doing when it happened?**\n\n\n'
                 '**Error**\n```\n%s\n```\n**System**\n```\n%s\n```\n**%s**\n```\n%s\n```\n'
-                'Please also drag the full `%s` into this box (its folder opened next to this page). '
-                'Your user name and nickname were removed from the lines above.\n'
+                '%s Your user name and nickname were removed from the lines above.\n'
                 % (title, '\n'.join(header), 'Graphics crash details' if crash else 'Last log lines',
-                   '\n'.join(details if crash else tail), log_name))
+                   '\n'.join(details if crash else tail), attachment))
         url = NEW_ISSUE + '?' + urllib.parse.urlencode({'labels': 'bug', 'title': title, 'body': scrub(body, user, nick)},
                                                        quote_via=urllib.parse.quote)
         if len(url) <= MAX_URL: return url
@@ -147,6 +198,18 @@ def report(log, title=None):
 def graphics_selftest():
     import pathlib, tempfile
 
+    # In a source checkout, fail if either replay table changes without updating the allowlist.
+    runtime = pathlib.Path(__file__).resolve().parents[1] / 'runtime'
+    if (runtime / 'glq.c').is_file() and (runtime / 'glq_gen.c').is_file():
+        def table(file, name):
+            src = (runtime / file).read_text(encoding='utf-8')
+            return re.search(r'\b' + name + r'\s*\[\s*\]\s*=\s*\{(.*?)\};', src, re.S)[1]
+        # Compare all literals/identifiers, not only names matching the current runtime label syntax.
+        manual = re.findall(r'\{\s*\w+\s*,\s*"([^"]*)"\s*\}', table('glq.c', 'manual'))
+        ops = '\n'.join(line for line in table('glq_gen.c', 'ops').splitlines() if not line.lstrip().startswith('#'))
+        generated = re.findall(r'\bOP\s*\(\s*(\w+)\s*\)', ops, re.ASCII)
+        assert manual and generated and set(manual + generated) == QUEUE_OPERATIONS, 'GL replay allowlist drift'
+
     def sample(card, offset, signal, state):
         return [
             '[   0.00] SwitchRecomp - Test',
@@ -165,11 +228,67 @@ def graphics_selftest():
     new = sample('test card', 'cc', -2, 'in a batch for 3 ms (call at runtime+aa), private-suffix')
     with tempfile.TemporaryDirectory() as td:
         p = pathlib.Path(td) / 'private-player-name.log'
-        p.write_text('\n'.join(old + new), encoding='utf-8')
-        printed = subprocess.check_output([sys.executable, __file__, '--log', str(p), '--print'], text=True)
-    url = printed.splitlines()[-1]
+        def printed_url(lines):
+            p.write_text('\n'.join(lines), encoding='utf-8')
+            out = subprocess.check_output([sys.executable, __file__, '--log', str(p), '--print'], text=True)
+            url = out.splitlines()[-1]
+            assert len(url) <= MAX_URL
+            return url
+
+        url = printed_url(old + new)
+        prefix = 'in a batch for 3 ms (call at runtime+aa)'
+        field = ', queued operation: '
+        wait = ', the GPU thread waits on it for 9 ms (glGetError)'
+        draw = 'glDrawElementsInstancedBaseVertexBaseInstance'
+        def queue_body(state, prior=()):
+            recent = sample('test card', 'cc', -2, state)
+            link = printed_url(list(prior) + [l.replace('nvoglv64.dll', 'atio6axx.dll') for l in recent])
+            body = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)['body'][0]
+            assert 'private-' not in body and 'glGetError' not in body and 'glSecret' not in body
+            return body
+
+        for name, suffix in (('glBindBuffer', wait), (draw, '')):
+            body = queue_body(prefix + field + name + suffix)
+            assert ('OpenGL queue: in a batch (runtime+aa); queued operation: ' + name + ' (context only)') in body
+        # A syntactically valid GL name such as glGetIntegerv is not necessarily a replay label.
+        for suffix in ('', wait, field, field + 'glSecret', field + 'glGetIntegerv',
+                       field + 'glBindBufferExtra', field + 'glBindBuffer(42)', field + 'glBindBuffer/private-value',
+                       field + 'glBindBuffer, private-suffix', field + 'glBindBuffer' + wait + ' private-value'):
+            body = queue_body(prefix + suffix)
+            assert 'OpenGL queue: in a batch (runtime+aa)' in body and 'queued operation:' not in body
+        # A separate fixed line after the same canonical queue record keeps older helpers compatible.
+        marker = '[   1.01]   OpenGL worker phase: post-call glFinish check'
+        def with_mark(state, *phase_lines, prior=(), insert=1):
+            recent = sample('phase test', 'cc', -2, state)
+            qi = next(i for i, l in enumerate(recent) if 'OpenGL thread: ' in l)
+            recent[qi+insert:qi+insert] = phase_lines
+            return urllib.parse.parse_qs(urllib.parse.urlsplit(printed_url(list(prior)+recent)).query)['body'][0]
+        for state in (prefix, prefix+field+draw+wait):
+            marked = with_mark(state,marker)
+            assert 'OpenGL worker phase: post-call glFinish check (context only)' in marked
+            assert 'glGetError' not in marked and ('queued operation: '+draw in marked)==(draw in state)
+        for bad in (with_mark(prefix,marker+' and private-suffix'), with_mark(prefix,marker,insert=2),
+                    with_mark(prefix,marker,insert=0), with_mark('idle',marker),
+                    with_mark(prefix,marker+' '*MAX_LINE+'private-suffix'),
+                    with_mark(prefix+field+'glSecret',marker),with_mark(prefix+field+draw),
+                    with_mark(prefix,marker,'[ 1.01] OpenGL thread: idle')):
+            assert 'OpenGL worker phase:' not in bad
+        previous = sample('old card', 'bb', 1, prefix + field + draw)
+        for state in ('idle' + field + draw, 'waiting for the driver lock' + field + draw,
+                      'in a batch without a call' + field + draw,
+                      prefix.replace('runtime+aa', 'private-module+aa') + field + draw,
+                      prefix.replace('runtime+aa', 'runtime+0123456789abcdef') + field + draw,
+                      prefix + ', private-text' + field + draw):
+            body = queue_body(state, prior=previous)
+            assert 'queued operation:' not in body and draw not in body
+        # A 300-character clip after a valid name must not turn the prefix of an invalid label into a match.
+        plain = '[   1.01]   OpenGL thread: 0.3 KB queued, ' + prefix + field + draw
+        padded = prefix.replace('3 ms', '1' * (MAX_LINE - len(plain) + 1) + ' ms')
+        assert 'queued operation:' not in queue_body(padded + field + draw + 'Extra')
     body = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)['body'][0]
     assert len(url) <= MAX_URL and '**Graphics crash details**' in body
+    assert 'Do not attach a full log or dump or rerun the game' in body and 'drag the full' not in body
+    assert 'private-player-name.log' not in body
     for need in ('Signal: -2', 'Driver: nvoglv64.dll +cc', 'OpenGL queue: in a batch (runtime+aa)',
                  'Per-call check: active at crash', 'test card'):
         assert need in body, need

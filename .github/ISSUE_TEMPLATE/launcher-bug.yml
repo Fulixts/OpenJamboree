@@ -49,5 +49,6 @@ body:
     attributes:
       label: Logs and screenshots
       description: |
-        Drag in a screenshot of the error. If the game started, also attach `games/SuperMarioPartyJamboree.log`
-        and `SuperMarioPartyJamboree.prev.log` (the run before) from the install folder.
+        For a Windows graphics crash, use the [short reporting checklist](https://github.com/Fulixts/OpenJamboree#reporting-a-problem)
+        instead of attaching logs or a dump. If a field is missing, leave it unknown.
+        For other problems, include the relevant error lines or a screenshot; remove personal details before posting.
