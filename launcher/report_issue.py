@@ -148,21 +148,23 @@ def build_url(log_text, title, log_name, user=None, nick=''):
     if crash:
         header_slice, dll, details = crash
         lines = lines[header_slice]  # never take headers out of a free-form crash dump
-        # The production name is known. A renamed diagnostic file can contain a person's name.
-        if log_name not in ('SuperMarioPartyJamboree.log', 'setup.log'): log_name = 'game log'
         # Do not reintroduce paths, registers, thread names or command buffers via the tail or fatal message.
         if title.startswith(('Error: ' + DRIVER_ERROR, DRIVER_ERROR)):
             title = 'Error: ' + DRIVER_ERROR + ((' (' + dll + ').') if dll else '.')
     header = [l for l in lines[:400] if HEADER.match(l)][:8]
     tail = [] if crash else [l for l in lines if not HEADER.match(l) and not NOISE.match(l)][-TAIL:]
     title = scrub(title, user, nick).strip()[:120] or 'Problem report'
+    if crash:
+        attachment = ('Do not attach a full log or dump or rerun the game for this report. '
+                      'If an issue already exists for this session, add only recorded driver details there.')
+    else:
+        attachment = 'Please also drag the full `%s` into this box (its folder opened next to this page).' % log_name
     while True:
         body = ('**What were you doing when it happened?**\n\n\n'
                 '**Error**\n```\n%s\n```\n**System**\n```\n%s\n```\n**%s**\n```\n%s\n```\n'
-                'Please also drag the full `%s` into this box (its folder opened next to this page). '
-                'Your user name and nickname were removed from the lines above.\n'
+                '%s Your user name and nickname were removed from the lines above.\n'
                 % (title, '\n'.join(header), 'Graphics crash details' if crash else 'Last log lines',
-                   '\n'.join(details if crash else tail), log_name))
+                   '\n'.join(details if crash else tail), attachment))
         url = NEW_ISSUE + '?' + urllib.parse.urlencode({'labels': 'bug', 'title': title, 'body': scrub(body, user, nick)},
                                                        quote_via=urllib.parse.quote)
         if len(url) <= MAX_URL: return url
@@ -285,6 +287,8 @@ def graphics_selftest():
         assert 'queued operation:' not in queue_body(padded + field + draw + 'Extra')
     body = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)['body'][0]
     assert len(url) <= MAX_URL and '**Graphics crash details**' in body
+    assert 'Do not attach a full log or dump or rerun the game' in body and 'drag the full' not in body
+    assert 'private-player-name.log' not in body
     for need in ('Signal: -2', 'Driver: nvoglv64.dll +cc', 'OpenGL queue: in a batch (runtime+aa)',
                  'Per-call check: active at crash', 'test card'):
         assert need in body, need

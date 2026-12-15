@@ -194,13 +194,17 @@ notice) that the recompiler and every recompiled game show when they start.
   comes from <game>_nvn\cache. On Linux it also needs, once:
       sudo sysctl vm.mmap_min_addr=0
 
-  If something goes wrong: send MyGame.log (next to the exe); the session before
+  If something goes wrong: MyGame.log is next to the exe; the session before
   it is MyGame.prev.log. The F5 trace
   goes to the captures\ folder. performance.txt summarizes slow frames.
   When the game stops with an error it asks "Open a GitHub issue with this
   error?". Yes opens your browser on a prefilled report (your user name, home
-  folder and online nickname removed) and the log's folder: drag the .log into
-  the report and press Submit. Nothing is sent before you press Submit, and you
+  folder and online nickname removed) and the log's folder. For a graphics crash,
+  use that session's report preview if still available, or check its existing log
+  locally. Share only the driver version, driver module +offset and worker phase
+  if recorded. Leave missing fields unknown. Do not attach a full log or dump or
+  repeat the run. Add details to an existing issue rather than filing another.
+  Review before posting. Nothing is sent before you press Submit, and you
   need a GitHub account. Graphics reports can distinguish the automatic check after
   a queued call; this does not identify what caused a driver crash.
   A failed setup ends with the same link instead

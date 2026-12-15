@@ -154,8 +154,21 @@ from the PC that had them.
 ## Reporting a problem
 
 Something wrong with the Recomp Launcher (Easy Setup, update, launch) or the game? Open an issue with the
-**Recomp Launcher problem** form: https://github.com/Fulixts/OpenJamboree/issues/new/choose. Never attach
+**[Recomp Launcher problem form](https://github.com/Fulixts/OpenJamboree/issues/new/choose)**. Never attach
 `prod.keys`, `.nsp` or game files.
+
+**Windows graphics crashes:** A report forwarded from Recomp Launcher may show only the end of the log.
+If there is already an OpenJamboree issue for that session, add missing details there instead of filing a duplicate.
+If the game's own report preview for that failed session is still available, use it to check the fields below.
+Otherwise, read that session's existing `SuperMarioPartyJamboree.log` locally, if you still have it. Share only:
+
+- The graphics driver version, if listed on the `OpenGL:` line (not just the OpenGL API version).
+- The driver DLL name and its `+offset`: the `Driver:` field under **Graphics crash details**, or the name and
+  relative offset on the `in …dll +…` line for that graphics-driver crash. Do not copy memory addresses.
+- The `OpenGL worker phase:` value only if it was recorded. Older builds may not have this field.
+
+Leave missing fields unknown; an access violation alone does not identify a driver fault. Do not rerun the game
+or attach the full log or a crash dump for this report, even if the launcher offers to do so.
 
 ## Never commit or share
 

@@ -3,6 +3,8 @@ OpenJamboree (Super Mario Party Jamboree on Switch2Recomp 0.4.1) - fork Fulixts/
 Newest first. Every change adds its line here (see AGENTS.md); details, evidence and causes are in
 docs/JAMBOREE_PORT.md under the bug number.
 
+- The reporting guide explains which short graphics-crash fields to add to a forwarded launcher report,
+  without a repeat run or a full log attachment.
 - Graphics crash reports distinguish the automatic post-call OpenGL check from the command it followed,
   when the worker is observed in that check. This is context, not a Radeon crash fix (bug 54).
 - The graphics-driver issue form keeps a recognized queued OpenGL operation when the log contains one.

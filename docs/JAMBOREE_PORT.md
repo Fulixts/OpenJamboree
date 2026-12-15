@@ -1282,8 +1282,10 @@ Upstream's bug 29 (its PR #17), cherry-picked on 2026-12-03 (`d3f96ad`, `dec96d1
   replaces `C:\Users\<name>`, `/home/<name>`, `/Users/<name>` and `/root`, the user name as a whole word anywhere (each log line is scrubbed whole before its 300-character cut),
   the `nickname=` from the `.ini` next to the log (not the default `Player`), and any run of 32+ hex digits
   (`prod.keys` values) with placeholders. There is no token and no API call: the player's browser opens the form and
-  only their Submit posts it, with their own GitHub login. The body asks them to drag the full log in; the log's
-  folder opens next to the page.
+  only their Submit posts it, with their own GitHub login. The log's folder opens next to the page.
+  The graphics form asks for no log attachment; other reports retain their existing attachment prompt.
+  RecompLauncher 0.95.0-beta.2 shows a short log tail, which can omit the crash context even if the native
+  form kept it. The player-facing checklist uses only details already recorded for the same session.
   - Setup (`prepare.py`): a failure prints the link as its last lines (the launcher shows the last 10). Run by hand
     from a console, it asks `[y/N]` before opening the browser.
   - Game (`plat.c` `fatal()`, where the crash handler's "The game crashed..." also ends): the error box becomes a
